@@ -155,8 +155,19 @@ JSON yedekten geri yükleme mevcut yolla çalışır. (`allowBackup=false` kalı
   önce 4c yedeği alınır, sonra kaldır-kur yapılır, sonra yedek geri yüklenir. Bu sıra README'ye ve PR açıklamasına adım adım yazılır.
 - README: "Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin."
 
+**4e. Eski "Duruşma Takvimi" uygulamasından alınanlar.** Kullanıcı kararı (28.11.2026): iki uygulama birleşir, eski
+`com.serdar.durusma` kaldırılır. Eski uygulama verisini bilgisayardaki köprü sunucusundan (De Jure Desktop + `server.mjs`) çektiği
+için bilgisayar kapalıyken çalışmıyordu; bu bağımlılık **taşınmaz** (AGENTS.md kural 2). Yalnız şu iki özellik yerel olarak eklenir:
+- **Ana ekran widget'ı** (`AppWidgetProvider`, ayrı yerel kod; ağ yok): bugün ve sonraki 7 günün duruşmaları ile son günü yaklaşan
+  süreler (en çok 8 satır, tarih + mahkeme + esas no; müvekkil adı yok). Veri, uygulama her kaydettiğinde yerel bir JSON özetine
+  yazılır ve widget yenilenir; widget'a dokununca uygulama açılır.
+- **Sabah özeti bildirimi**: her gün 08:00'de (Ayarlar'dan değiştirilebilir, kapatılabilir) "Bugün N duruşma, M süre bitiyor" tek
+  bildirimi. Bildirimde müvekkil adı yazılmaz. Gün boşsa bildirim gönderilmez.
+- README'ye: "Eski Duruşma Takvimi uygulaması kaldırılabilir; kaldırmak De Jure'u ve telefon takvimini etkilemez."
+
 **Kabul ölçütü:** `npm test` geçer; testler (yerel eklentiler taklit edilerek): resume'da 15 dk kuralı, taraf dosyası değişince yeniden
-içe aktarma / değişmeyince atlama / erişilemeyince uyarı, günlük yedeğin yazılması ve 10 yedek sınırı. APK imzalı derlenir.
+içe aktarma / değişmeyince atlama / erişilemeyince uyarı, günlük yedeğin yazılması ve 10 yedek sınırı, widget özetinin
+doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş günde bildirim gönderilmemesi. APK imzalı derlenir.
 
 ## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[ ]`
 
