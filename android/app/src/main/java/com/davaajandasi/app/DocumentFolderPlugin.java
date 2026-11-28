@@ -270,6 +270,56 @@ public class DocumentFolderPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void folderInfo(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        if (uriStr == null || uriStr.trim().isEmpty()) {
+            call.reject("Klasör URI bilgisi eksik.");
+            return;
+        }
+        try {
+            Uri treeUri = Uri.parse(uriStr.trim());
+            ContentResolver resolver = getContext().getContentResolver();
+            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+            String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            };
+            long folderModified = 0L;
+            String name = null;
+            try (Cursor c = resolver.query(docUri, proj, null, null, null)) {
+                if (c != null && c.moveToFirst()) {
+                    int idxName = c.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                    int idxMod = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                    if (idxName >= 0 && !c.isNull(idxName)) {
+                        name = c.getString(idxName);
+                    }
+                    if (idxMod >= 0 && !c.isNull(idxMod)) {
+                        folderModified = c.getLong(idxMod);
+                    }
+                }
+            }
+            // "Bilgisayardan son veri" yalnızca taraf dosyası veya otomatik süre dosyasıdır;
+            // dava-ajandasi-yedek.json gibi uygulama çıktıları bu zamanı değiştirmez.
+            DocMatch newest = findNewestChild(resolver, treeUri, globToPattern("dava-taraflari*.csv"));
+            DocMatch auto = findNewestChild(resolver, treeUri, globToPattern("otomatik-sureler*.json"));
+            if (auto != null && (newest == null || auto.lastModified >= newest.lastModified)) {
+                newest = auto;
+            }
+            long newestModified = newest != null ? newest.lastModified : 0L;
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("name", name != null && !name.trim().isEmpty() ? name.trim() : queryFolderName(resolver, treeUri));
+            ret.put("folderLastModified", folderModified);
+            ret.put("newestFileLastModified", newestModified);
+            ret.put("lastModified", Math.max(folderModified, newestModified));
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Klasör bilgisi okunamadı: " + ex.getMessage(), ex);
+        }
+    }
+
+    @PluginMethod
     public void writeFile(PluginCall call) {
         String uriStr = call.getString("uri", "");
         String fileName = call.getString("fileName", "");
