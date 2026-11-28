@@ -13,10 +13,18 @@ const kontrol = (ad, kosul, detay = '') => {
   if (!kosul) hata++;
 };
 
+const gunEkle = n => {
+  const d = new Date();
+  d.setDate(d.getDate() + n);
+  const p = x => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+
 const tarayici = await chromium.launch();
 const sayfa = await tarayici.newPage();
 await sayfa.goto(pathToFileURL(join(kok, 'index.html')).href);
 
+// 1) Mevcut temel kabul testleri (ornek-takvim.csv + ornek-takvim-saat-degisti.csv)
 const s = await sayfa.evaluate(([a, b]) => {
   localStorage.clear();
   const A = window.__ajanda;
@@ -25,9 +33,20 @@ const s = await sayfa.evaluate(([a, b]) => {
   const say1 = A.S.items.length;
   const onInc = A.S.items.filter(i => i.type === 'on_inceleme').length;
   const kisisel = A.S.items.some(i => /berber|doğum/i.test(i.title + i.notes));
+  A.renderImportReport(r1);
+  const rep1Html = document.querySelector('#importReport').innerHTML;
+  const rep1Text = document.querySelector('#importReport').textContent;
+
   const r2 = A.importRows(A.parseCSV(b));
+  A.renderImportReport(r2);
+  const rep2Text = document.querySelector('#importReport').textContent;
   const durusma = A.S.items.filter(i => i.no === '2026/5' && i.type === 'durusma');
-  return { r1, say1, onInc, kisisel, say2: A.S.items.length, durusma: durusma.map(i => i.date + ' ' + i.time) };
+  return {
+    r1, r2, say1, onInc, kisisel,
+    say2: A.S.items.length,
+    durusma: durusma.map(i => i.date + ' ' + i.time),
+    rep1Html, rep1Text, rep2Text
+  };
 }, [oku('ornek-takvim.csv'), oku('ornek-takvim-saat-degisti.csv')]);
 
 kontrol('3 "Ön İnceleme" kaydının hepsi içe alındı', s.onInc === 3, `bulunan: ${s.onInc}`);
@@ -35,6 +54,188 @@ kontrol('İki takvimdeki aynı duruşma tek kayıt', s.r1.dup >= 1, `çift ayık
 kontrol('Kişisel satırlar ajandaya girmedi', !s.kisisel);
 kontrol('Saat değişince kayıt sayısı artmadı', s.say2 === s.say1, `önce ${s.say1}, sonra ${s.say2}`);
 kontrol('Duruşma saati 11:30 olarak güncellendi', s.durusma.length === 1 && s.durusma[0] === '2026-12-10 11:30', JSON.stringify(s.durusma));
+kontrol('Saat güncellemesi raporda gösterildi', s.r2.updated === 1 && s.rep2Text.includes('güncellendi (saat 10:00 → 11:30)'), s.rep2Text);
+kontrol('Atlanan kişisel satırlar açılır listede göründü', s.rep1Html.includes('<details') && s.rep1Text.includes('Berber') && s.rep1Text.includes('doğum günü'));
+
+// 2) Adım 1a: Türkçe büyük/küçük harf duyarlılığı (İ/ı/Ö/Ü/Ş/Ç/Ğ)
+const trCase = await sayfa.evaluate(() => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0; for (const k in A.S.cases) delete A.S.cases[k];
+  const csv = [
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    '2099-03-10,09:30,ÖN İNCELEME — Örnek 1. İş Mahkemesi — 2026/11,,',
+    '2099-03-11,10:00,DURUŞMA — Örnek 2. İdare Mahkemesi — 2026/22,,',
+    '2099-03-12,11:00,KEŞİF,Örnek 5. İcra Müdürlüğü,2026/33 sayılı dosya',
+    '2099-03-13,,[TARİH KONTROLÜ] Cevap dilekçesi — Örnek 3. Asliye Hukuk Mahkemesi — 2026/44,,'
+  ].join('\n');
+  const rep = A.importRows(A.parseCSV(csv));
+  return {
+    rep,
+    types: A.S.items.map(i => i.type),
+    infazKind: A.kindOf('İstanbul 1. İnfaz Hakimliği'),
+    cocukKind: A.kindOf('ÇOCUK MAHKEMESİ')
+  };
+});
+kontrol('Büyük Türkçe harfli (ÖN İNCELEME, DURUŞMA, KEŞİF, TARİH KONTROLÜ) kayıtlar alındı',
+  trCase.rep.added === 4 && trCase.rep.skipped === 0 &&
+  trCase.types.includes('on_inceleme') && trCase.types.includes('durusma') &&
+  trCase.types.includes('kesif') && trCase.types.includes('sure'),
+  JSON.stringify(trCase));
+kontrol('kindOf Türkçe İ/Ç harflerini doğru sınıflandırdı',
+  trCase.infazKind === 'ceza' && trCase.cocukKind === 'ceza',
+  JSON.stringify({ infaz: trCase.infazKind, cocuk: trCase.cocukKind }));
+
+// 3) Adım 1b: Olası erteleme (kaldır / ikisini de tut) ve "kaynakta artık yok"
+const d20 = gunEkle(20);
+const d22 = gunEkle(22);
+const d35 = gunEkle(35);
+const d40 = gunEkle(40);
+const d50 = gunEkle(50);
+
+const erteleme = await sayfa.evaluate(([d20, d22, d35, d40, d50]) => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0; for (const k in A.S.cases) delete A.S.cases[k];
+  const csv1 = [
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    `${d20},10:00,Duruşma — Örnek 4. Asliye Hukuk Mahkemesi — 2026/88,,`,
+    `${d22},11:00,Ön İnceleme — Örnek 8. Asliye Ticaret Mahkemesi — 2026/99,,`,
+    `${d50},14:00,Duruşma — Örnek 10. Sulh Hukuk Mahkemesi — 2026/77,,`
+  ].join('\n');
+  A.importRows(A.parseCSV(csv1));
+
+  const csv2 = [
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    `${d35},10:30,Duruşma — Örnek 4. Asliye Hukuk Mahkemesi — 2026/88,,`,
+    `${d40},11:15,Ön İnceleme — Örnek 8. Asliye Ticaret Mahkemesi — 2026/99,,`
+  ].join('\n');
+  const rep2 = A.importRows(A.parseCSV(csv2));
+  A.renderImportReport(rep2);
+  const onceSayi = A.S.items.length;
+  const raporMetin = document.querySelector('#importReport').textContent;
+
+  // "Eskiyi kaldır" düğmesine tıkla (2026/88 için)
+  const p88 = rep2.postponements.find(p => p.no === '2026/88');
+  const btnKaldir = document.querySelector(`[data-postpone-remove="${p88.oldId}"]`);
+  btnKaldir.click();
+  const sonraKaldirSayi = A.S.items.length;
+  const kalan88 = A.S.items.filter(i => i.no === '2026/88').map(i => i.date);
+
+  // "İkisini de tut" düğmesine tıkla (2026/99 için)
+  const p99 = rep2.postponements.find(p => p.no === '2026/99');
+  const btnTut = document.querySelector(`[data-postpone-keep="${p99.oldId}"]`);
+  btnTut.click();
+  const kalan99 = A.S.items.filter(i => i.no === '2026/99').map(i => i.date);
+  const kayip77 = A.S.items.filter(i => i.no === '2026/77').length;
+
+  return { rep2, onceSayi, sonraKaldirSayi, kalan88, kalan99, kayip77, raporMetin };
+}, [d20, d22, d35, d40, d50]);
+
+kontrol('Olası erteleme otomatik silinmedi ve raporda gösterildi',
+  erteleme.rep2.postponements.length === 2 && erteleme.onceSayi === 5 &&
+  erteleme.raporMetin.includes('Olası erteleme'),
+  JSON.stringify({ p: erteleme.rep2.postponements.length, once: erteleme.onceSayi }));
+kontrol('Olası ertelemede "Eskiyi kaldır" eski kaydı sildi, yenisini tuttu',
+  erteleme.sonraKaldirSayi === 4 && erteleme.kalan88.length === 1 && erteleme.kalan88[0] === d35,
+  JSON.stringify(erteleme.kalan88));
+kontrol('Olası ertelemede "İkisini de tut" iki kaydı da korudu',
+  erteleme.kalan99.length === 2 && erteleme.kalan99.includes(d22) && erteleme.kalan99.includes(d40),
+  JSON.stringify(erteleme.kalan99));
+kontrol('Kaynakta artık olmayan ileri tarihli kayıt silinmedi ve raporlandı',
+  erteleme.kayip77 === 1 && erteleme.rep2.missing.some(m => m.no === '2026/77') &&
+  erteleme.raporMetin.includes('Kaynakta artık yok'),
+  JSON.stringify(erteleme.rep2.missing));
+
+// 4) Adım 1b: localStorage geçişi (eski şema -> v2) ve eski yedek geçişi
+await sayfa.evaluate(() => {
+  const eskiVeri = {
+    items: [{
+      id: 'eski1',
+      key: 'durusma|2099-06-15|10:00|örnek 1. asliye hukuk mahkemesi|2026/5|',
+      type: 'durusma',
+      date: '2099-06-15',
+      time: '10:00',
+      title: 'Duruşma',
+      court: 'Örnek 1. Asliye Hukuk Mahkemesi',
+      no: '2026/5',
+      notes: '',
+      done: false,
+      src: 'csv',
+      caseKey: 'örnek 1. asliye hukuk mahkemesi|2026/5'
+    }],
+    cases: {
+      'örnek 1. asliye hukuk mahkemesi|2026/5': {
+        court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/5',
+        client: 'Örnek Müvekkil', opponent: '', subject: '', notes: ''
+      }
+    },
+    log: [],
+    lastSync: null,
+    backup: null
+  };
+  localStorage.setItem('davaAjandasi.v1', JSON.stringify(eskiVeri));
+});
+await sayfa.reload();
+const gecis = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const yeniAnahtar = A.S.items[0]?.key;
+  const rSaat = A.importRows(A.parseCSV('Tarih,Saat,Başlık,Yer,Açıklama\n2099-06-15,11:30,Duruşma — Örnek 1. Asliye Hukuk Mahkemesi — 2026/5,,'));
+  const yedek = {
+    v: 1,
+    items: [{
+      id: 'y1',
+      key: 'durusma|2099-07-01|09:00|örnek 2. iş mahkemesi|2026/10|',
+      type: 'durusma', date: '2099-07-01', time: '09:00', title: 'Duruşma',
+      court: 'Örnek 2. İş Mahkemesi', no: '2026/10', notes: '', done: false, src: 'csv'
+    }],
+    cases: {}
+  };
+  const yedekGecis = A.migrateState(yedek);
+  return {
+    schemaVersion: A.S.schemaVersion,
+    yeniAnahtar,
+    itemCount: A.S.items.length,
+    updatedTime: A.S.items[0]?.time,
+    rSaat,
+    yedekGecis,
+    yedekKey: yedek.items[0].key
+  };
+});
+kontrol('localStorage eski şemadan v2 şemasına geçiş yaptı ve saat güncellemesini eşledi',
+  gecis.schemaVersion === 2 &&
+  gecis.yeniAnahtar === 'durusma|örnek 1. asliye hukuk mahkemesi|2026/5|2099-06-15' &&
+  gecis.itemCount === 1 && gecis.updatedTime === '11:30' && gecis.rSaat.updated === 1 &&
+  gecis.yedekGecis && gecis.yedekKey === 'durusma|örnek 2. iş mahkemesi|2026/10|2099-07-01',
+  JSON.stringify(gecis));
+
+// 5) Adım 1c: Başlığında duruşma/inceleme/keşif/mahkeme/esas geçip atlanan satırda kırmızı uyarı
+const supheli = await sayfa.evaluate(() => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0; for (const k in A.S.cases) delete A.S.cases[k];
+  const csv = [
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    '2099-08-10,14:00,Toplantı: Mahkeme dosyası esas değerlendirmesi,,',
+    '2099-08-11,16:00,Diş hekimi randevusu,,'
+  ].join('\n');
+  const rep = A.importRows(A.parseCSV(csv));
+  A.renderImportReport(rep);
+  const errEl = document.querySelector('#importReport .err');
+  const detEl = document.querySelector('#importReport details');
+  return {
+    rep,
+    hasErr: Boolean(errEl),
+    errText: errEl ? errEl.textContent : '',
+    detOpen: Boolean(detEl && detEl.open),
+    detText: detEl ? detEl.textContent : ''
+  };
+});
+kontrol('Şüpheli atlanan satır için kırmızı uyarı ve açık atlananlar listesi gösterildi',
+  supheli.rep.suspectSkipped.length === 1 && supheli.hasErr && supheli.detOpen &&
+  supheli.detText.includes('Mahkeme dosyası esas değerlendirmesi') &&
+  supheli.detText.includes('Diş hekimi randevusu'),
+  JSON.stringify(supheli));
 
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
