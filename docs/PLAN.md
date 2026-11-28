@@ -194,3 +194,21 @@ Bu adıma kullanıcı onayı olmadan başlanmaz.
 > **28.11.2026 güncellemesi:** Telefon–PC senkronu için Syncthing seçildi; ayrı Wi-Fi tetikleyici kodu yazılmayacak.
 > Adım 5 ve sonrası (uygulama köprüleri, paylaş menüsü, duruşma günü kartı, masraf defteri vb.) için sıra ve kapsam
 > `docs/YOL-HARITASI.md` içindedir. Ayrıntılı şartname, sırası gelen adım için buraya eklenir.
+
+## Adım 6 — Dava kartından uygulamalara köprü  `[ ]`  (dal: `adim-6-uygulama-kopruleri`)
+
+Kaynak: `docs/YOL-HARITASI.md` Adım 6.
+- Dava kartında ve süre/duruşma kartında "Uygulamada aç" satırı: UYAP (`com.adalet`), UYAP Editör (`tr.gov.uyap.editor`),
+  De Jure (`com.dejure`), e-Tebligat (`tr.gov.ptt.etebligat`), e-Duruşma (`tr.gov.adalet.edurusma`), Avukat Portalı (Chrome'da URL).
+  Paket adları ve portal adresi tek bir ayar nesnesinde (`APP_BRIDGES`) durur; portal adresi Ayarlar'dan değiştirilebilir.
+- Düğmeye basınca önce `"<Mahkeme> <Esas No>"` panoya kopyalanır, "Esas no kopyalandı" kısa uyarısı çıkar, sonra uygulama açılır.
+- Düğme etiketi çalışma anında Android'den okunur (`PackageManager.getApplicationLabel`); uygulama kurulu değilse düğme gösterilmez.
+  Tarayıcıda (Capacitor yokken) düğmeler gizlenir, yalnız "Esas noyu kopyala" kalır.
+- Yeni yerel eklenti `AppLauncherPlugin` (Java, yeni üçüncü taraf bağımlılık yok): `isInstalled({pkg})`, `label({pkg})`,
+  `launch({pkg})` (`getLaunchIntentForPackage`), `openUrl({url})` (yalnız `https://`, `ACTION_VIEW`). Pano için resmî
+  `@capacitor/clipboard` eklentisi kullanılabilir. `targetSdkVersion 34` olduğu için `AndroidManifest.xml`'e bu paketler `<queries>` ile eklenir.
+- Uygulama ağ isteği yapmaz; yalnız intent ile başka uygulamayı açar.
+- Ek (Adım 5'ten): Veri sekmesinde "Ajanda verisi klasörü en son değişme zamanı" gösterilir.
+
+**Kabul ölçütü:** `npm test` geçer; eklenti taklit edilerek: kurulu olmayan uygulamanın düğmesi görünmez, düğmeye basınca pano metni
+`"<Mahkeme> <Esas No>"` olur ve `launch` doğru paketle çağrılır, `openUrl` `https://` dışını reddeder, pano metninde taraf adı yoktur. APK imzalı derlenir.
