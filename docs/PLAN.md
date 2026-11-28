@@ -32,7 +32,7 @@ duruşma/inceleme/keşif/mahkeme/esas geçip yine de atlanan satır varsa kırm�
 - Saat değişikliği içeren ikinci içe aktarmada kayıt sayısı artmaz, saat güncellenir.
 - Kişisel satırlar (berber, doğum günü) atlanır ve raporda listelenir.
 
-## Adım 2 — Android uygulaması ve De Jure bağlantısı  `[ ]`  (dal: `adim-2-android`)
+## Adım 2 — Android uygulaması ve De Jure bağlantısı  `[x]`  (dal: `adim-2-android`)
 
 Hedef cihaz: Samsung Galaxy Note 9, Android 10 (API 29). `minSdkVersion` 29 veya altı olmalı.
 - Capacitor ile `index.html`'i saran Android projesi kur (`android/` klasörü). `npm run build:android` ile hata ayıklama APK'sı üretilsin.

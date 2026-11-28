@@ -202,8 +202,8 @@ const gecis = await sayfa.evaluate(() => {
     yedekKey: yedek.items[0].key
   };
 });
-kontrol('localStorage eski şemadan v2 şemasına geçiş yaptı ve saat güncellemesini eşledi',
-  gecis.schemaVersion === 2 &&
+kontrol('localStorage eski şemadan yeni şemaya geçiş yaptı ve saat güncellemesini eşledi',
+  gecis.schemaVersion >= 2 &&
   gecis.yeniAnahtar === 'durusma|örnek 1. asliye hukuk mahkemesi|2026/5|2099-06-15' &&
   gecis.itemCount === 1 && gecis.updatedTime === '11:30' && gecis.rSaat.updated === 1 &&
   gecis.yedekGecis && gecis.yedekKey === 'durusma|örnek 2. iş mahkemesi|2026/10|2099-07-01',
@@ -380,6 +380,203 @@ kontrol('syncNotifications kanalı oluşturdu, eski bekleyenleri temizledi ve ye
   androidSonuc.notifCalls.scheduled.length >= 1 &&
   androidSonuc.nSync.scheduled >= 1,
   JSON.stringify(androidSonuc.nSync));
+
+// 7) Adım 2b: İşlem kaydı ("İşlemi yaptım" / "Geri al"), vekâlet sıfatı, taraf rehberi, v3 geçişi ve bildirim gizliliği
+const adim2b = await sayfa.evaluate(([takvimCsv, dosyaListesiCsv, d10, d15]) => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0;
+  for (const k in A.S.cases) delete A.S.cases[k];
+  A.S.directory = { items: [], lastImport: null };
+  A.S.log.length = 0;
+
+  // Önce takvim CSV + ileri tarihli bir süre yükle
+  A.importRows(A.parseCSV(takvimCsv));
+  A.importRows(A.parseCSV([
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    `${d15},,[Tarih kontrolü] İstinaf başvurusu — Örnek 1. Asliye Hukuk Mahkemesi — 2026/5,,`
+  ].join('\n')));
+
+  const sureItem = A.S.items.find(i => i.type === 'sure' && i.no === '2026/5' && i.date === d15);
+  const caseKey5 = sureItem.caseKey;
+
+  // "İşlemi yaptım" uygula
+  A.recordAction({
+    itemId: sureItem.id,
+    date: d10,
+    channel: 'UYAP',
+    desc: "İstinaf dilekçesi UYAP'tan gönderildi"
+  });
+  const doneAfterAction = sureItem.done;
+  const actionsAfterAction = [...A.S.cases[caseKey5].actions];
+  const notifCountWhileDone = A.buildNotifications([sureItem]).length;
+
+  // Aynı süre kaynaktan tekrar gelirse tamamlandı durumu korunmalı
+  A.importRows(A.parseCSV([
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    `${d15},,[Tarih kontrolü] İstinaf başvurusu — Örnek 1. Asliye Hukuk Mahkemesi — 2026/5,,`
+  ].join('\n')));
+  const doneAfterResync = sureItem.done;
+
+  // Geri al: süre tekrar açılır, işlem kaydı silinmeden "geri alındı" olur
+  A.undoDoneItem(sureItem.id);
+  const doneAfterUndo = sureItem.done;
+  const undoneFlag = A.S.cases[caseKey5].actions[0].undone === true;
+
+  // Vekâlet sıfatı türetme kontrolleri
+  const vekTuret = {
+    sanik: A.deriveVekalet([{ ad: 'A', rol: 'sanık', muvekkil: true }]),
+    supheli: A.deriveVekalet([{ ad: 'B', rol: 'şüpheli', muvekkil: true }]),
+    davaci: A.deriveVekalet([{ ad: 'C', rol: 'davacı', muvekkil: true }]),
+    katilan: A.deriveVekalet([{ ad: 'D', rol: 'katılan', muvekkil: true }])
+  };
+
+  // Elle taraf ekleme (6. Tüketici dışında bir kartta, ör. 2026/171)
+  const k171 = Object.keys(A.S.cases).find(k => k.endsWith('|2026/171'));
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector(`[data-case="${k171}"]`).click();
+  document.querySelector('#pName').value = 'Elle Müvekkil';
+  document.querySelector('#pRole').value = 'katılan';
+  document.querySelector('#pClient').checked = true;
+  document.querySelector('#pAdd').click();
+  document.querySelector('#pName').value = 'Elle Karşı';
+  document.querySelector('#pRole').value = 'sanık';
+  document.querySelector('#pClient').checked = false;
+  document.querySelector('#pAdd').click();
+  document.querySelector('#cSave').click();
+  const elleOzet = A.casePartySummary(A.S.cases[k171]);
+
+  // Dosya listesi CSV içe aktar
+  const beforeCaseCount = Object.keys(A.S.cases).length;
+  const dirRep1 = A.importDirectoryRows(A.parseCSV(dosyaListesiCsv));
+  const afterCaseCount = Object.keys(A.S.cases).length;
+
+  const c5 = A.S.cases[caseKey5];
+  const k201 = Object.keys(A.S.cases).find(k => k.endsWith('|2023/201'));
+  const c201 = A.S.cases[k201];
+
+  // Dolu kart üzerine yazılmamalı, farklı bilgi raporlanmalı
+  c5.code = 'ESKI-KOD';
+  c5.vekalet = 'Özel Davacı Vekili';
+  const dirRepConflict = A.importDirectoryRows(A.parseCSV(dosyaListesiCsv));
+  const preservedVek = c5.vekalet;
+  const preservedCode = c5.code;
+
+  // Rehberdeki eşleşmeyen dosya (İstanbul Anadolu 6. Tüketici 2026/301), sonradan gelen takvim kaydını otomatik doldurmalı
+  A.importRows(A.parseCSV([
+    'Tarih,Saat,Başlık,Yer,Açıklama',
+    `${d15},11:00,Duruşma — Anadolu 6. Tüketici Mahkemesi — 2026/301,,`
+  ].join('\n')));
+  const k301 = Object.keys(A.S.cases).find(k => k.endsWith('|2026/301'));
+  const c301 = A.S.cases[k301];
+
+  // Bildirim metinlerinde taraf/müvekkil adı olmamalı
+  const notifs = A.buildNotifications(A.S.items);
+  const notifText = notifs.map(n => n.title + ' ' + n.body).join(' | ');
+  const hasPartyInNotif = /Örnek Müvekkil|Karşı Şirket|Ali Örnek|Zeynep Örnek|Elle Müvekkil/.test(notifText);
+
+  // Davalar sekmesinde arama ve "Taraf bilgisi eksik dosyalar" süzgeci
+  document.querySelector('#caseQ').value = 'Zeynep Örnek';
+  document.querySelector('#caseQ').dispatchEvent(new Event('input'));
+  const searchByPartyCount = document.querySelectorAll('#caseList .case').length;
+  document.querySelector('#caseQ').value = 'M0000-D003';
+  document.querySelector('#caseQ').dispatchEvent(new Event('input'));
+  const searchByCodeCount = document.querySelectorAll('#caseList .case').length;
+  document.querySelector('#caseQ').value = '';
+  document.querySelector('#caseQ').dispatchEvent(new Event('input'));
+  document.querySelector('#caseMissingParties').checked = true;
+  document.querySelector('#caseMissingParties').dispatchEvent(new Event('change'));
+  const missingFilterCount = document.querySelectorAll('#caseList .case').length;
+  document.querySelector('#caseMissingParties').checked = false;
+  document.querySelector('#caseMissingParties').dispatchEvent(new Event('change'));
+
+  // Belirsiz mahkeme eşleşmesi testi
+  A.S.cases['istanbul anadolu 1. asliye hukuk mahkemesi|2026/505'] = { court: 'İstanbul Anadolu 1. Asliye Hukuk Mahkemesi', no: '2026/505', client: '', opponent: '', subject: '', notes: '' };
+  A.S.cases['istanbul 1. asliye hukuk mahkemesi|2026/505'] = { court: 'İstanbul 1. Asliye Hukuk Mahkemesi', no: '2026/505', client: '', opponent: '', subject: '', notes: '' };
+  const ambRep = A.importDirectoryRows([
+    ['Mahkeme', 'Esas No', 'Müvekkil'],
+    ['1. Asliye Hukuk Mahkemesi', '2026/505', 'Belirsiz Müvekkil']
+  ]);
+
+  // Rehberi sil (dolu kartlar korunur)
+  A.clearDirectory();
+  const dirAfterClear = A.S.directory.items.length;
+  const c301StillFilled = c301.parties.length > 0;
+
+  // Eski v2 client/opponent verisinin v3 geçişte korunması
+  const v2State = {
+    schemaVersion: 2,
+    items: [],
+    cases: {
+      'örnek 1. asliye hukuk mahkemesi|2024/1': {
+        court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2024/1',
+        client: 'Eski Müvekkil', opponent: 'Eski Karşı', subject: '', notes: ''
+      }
+    }
+  };
+  A.migrateState(v2State);
+  const v3Case = v2State.cases['örnek 1. asliye hukuk mahkemesi|2024/1'];
+
+  return {
+    doneAfterAction, actionsCount: actionsAfterAction.length, notifCountWhileDone,
+    doneAfterResync, doneAfterUndo, undoneFlag,
+    vekTuret, elleOzet,
+    beforeCaseCount, afterCaseCount, dirRep1,
+    c5Opp: c5.parties.filter(p => !p.muvekkil),
+    c5Other: c5.otherParties,
+    c5Vek: A.caseVekalet(c5),
+    c201Vek: A.caseVekalet(c201),
+    c201Clients: c201.parties.filter(p => p.muvekkil),
+    dirRepConflict, preservedVek, preservedCode,
+    c301: c301 ? { code: c301.code, vek: A.caseVekalet(c301), parties: c301.parties } : null,
+    hasPartyInNotif,
+    searchByPartyCount, searchByCodeCount, missingFilterCount,
+    ambRep,
+    dirAfterClear, c301StillFilled,
+    v3StateOk: v2State.schemaVersion === 3 && v3Case.client === 'Eski Müvekkil' && v3Case.opponent === 'Eski Karşı' &&
+      v3Case.parties.some(p => p.ad === 'Eski Müvekkil' && p.muvekkil) &&
+      v3Case.parties.some(p => p.ad === 'Eski Karşı' && !p.muvekkil)
+  };
+}, [oku('ornek-takvim.csv'), oku('ornek-dosya-listesi.csv'), d10, d15]);
+
+kontrol('"İşlemi yaptım" süreyi tamamladı, bildirimden çıkardı, kart geçmişine yazdı ve yeniden senkronda korundu',
+  adim2b.doneAfterAction === true && adim2b.actionsCount === 1 &&
+  adim2b.notifCountWhileDone === 0 && adim2b.doneAfterResync === true,
+  JSON.stringify({ done: adim2b.doneAfterAction, resync: adim2b.doneAfterResync, act: adim2b.actionsCount }));
+
+kontrol('"Geri al" süreyi yeniden açtı ve işlem kaydını silmeden "geri alındı" olarak işaretledi',
+  adim2b.doneAfterUndo === false && adim2b.undoneFlag === true);
+
+kontrol('Elle eklenen taraf ve türetilen vekâlet sıfatları doğru çalıştı',
+  adim2b.vekTuret.sanik === 'Sanık müdafii' && adim2b.vekTuret.supheli === 'Şüpheli müdafii' &&
+  adim2b.vekTuret.davaci === 'Davacı vekili' && adim2b.vekTuret.katilan === 'Katılan vekili' &&
+  adim2b.elleOzet === 'Müvekkil: Elle Müvekkil (Katılan vekili) · Karşı: Elle Karşı',
+  JSON.stringify({ vek: adim2b.vekTuret, ozet: adim2b.elleOzet }));
+
+kontrol('Dosya listesi CSV mevcut kartları doldurdu, parantez içi ";" bölünmedi ve eşleşmeyenler yeni kart açmadı',
+  adim2b.dirRep1.filled === 2 && adim2b.dirRep1.directoryOnly === 2 &&
+  adim2b.afterCaseCount === adim2b.beforeCaseCount &&
+  adim2b.c5Opp.length === 1 && adim2b.c5Opp[0].ad === 'Karşı Şirket Ltd.' &&
+  adim2b.c5Other.length === 1 && adim2b.c5Other[0].ad === 'Örnek Üçüncü Kişi' &&
+  adim2b.c201Clients.length === 2 && adim2b.c201Vek === 'Sanık müdafii (CMK)',
+  JSON.stringify({ rep: adim2b.dirRep1, opp: adim2b.c5Opp, other: adim2b.c5Other }));
+
+kontrol('Dosya listesi dolu kart bilgisinin üzerine yazmadı, belirsiz eşleşmeyi atladı',
+  adim2b.preservedVek === 'Özel Davacı Vekili' && adim2b.preservedCode === 'ESKI-KOD' &&
+  adim2b.dirRepConflict.conflicts.length >= 1 &&
+  adim2b.ambRep.ambiguous.length === 1 && adim2b.ambRep.filled === 0,
+  JSON.stringify({ conf: adim2b.dirRepConflict.conflicts, amb: adim2b.ambRep.ambiguous }));
+
+kontrol('Rehberdeki dosya sonradan gelen takvim kaydını toleranslı mahkeme adıyla otomatik doldurdu ve rehber silinebildi',
+  adim2b.c301 && adim2b.c301.code === 'M0000-D003' && adim2b.c301.vek === 'Davacı vekili' &&
+  adim2b.c301.parties.some(p => p.ad === 'Zeynep Örnek' && p.muvekkil) &&
+  adim2b.dirAfterClear === 0 && adim2b.c301StillFilled,
+  JSON.stringify(adim2b.c301));
+
+kontrol('Eski client/opponent verisi v3 geçişte korundu; arama taraf ve kodla buldu; bildirimlerde taraf adı yok',
+  adim2b.v3StateOk && adim2b.searchByPartyCount === 1 && adim2b.searchByCodeCount === 1 &&
+  adim2b.missingFilterCount >= 1 && !adim2b.hasPartyInNotif,
+  JSON.stringify({ v3: adim2b.v3StateOk, p: adim2b.searchByPartyCount, c: adim2b.searchByCodeCount, m: adim2b.missingFilterCount, n: adim2b.hasPartyInNotif }));
 
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');

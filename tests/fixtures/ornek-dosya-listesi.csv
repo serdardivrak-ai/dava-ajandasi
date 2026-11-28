@@ -1,0 +1,5 @@
+﻿Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak
+M0000-D001,Örnek 1. Asliye Hukuk Mahkemesi,2026/5,Örnek Müvekkil A.Ş.,Davacı,,Karşı Şirket Ltd. (Davalı; İhbar Olunan),Örnek Üçüncü Kişi (Fer'i Müdahil),Aktif,Derdest,De Jure
+M0000-D002,Örnek 19. Ağır Ceza Mahkemesi,2023/201,Ali Örnek; Veli Örnek,Sanık; Müşteki Sanık,Sanık müdafii (CMK),Ayşe Örnek (Müşteki),Mehmet Örnek (Sanık),Aktif,Derdest,UYAP
+M0000-D003,İstanbul Anadolu 6. Tüketici,2026/301,Zeynep Örnek,Davacı,,Örnek Mağaza A.Ş. (Davalı),,Aktif,Derdest,Excel
+M0000-D004,Örnek 3. İş Mahkemesi,2026/404,Hasan Örnek,Davacı,,Örnek Fabrika Ltd. (Davalı),,Aktif,Derdest,Excel
