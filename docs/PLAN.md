@@ -78,7 +78,15 @@ esas no ve "Ceza/Hukuk Dava Dosyası" ibaresi var. Bu yüzden taraflar iki yolda
 - Rapor: kaç kart güncellendi, kaç yeni kart, kaç satır eşleşmedi/atlandı (Adım 1 rapor biçimiyle).
 - `tests/fixtures/ornek-dosya-listesi.csv` (uydurma) eklenir.
 
-**Kabul ölçütü:** `npm test` geçer ve şunları doğrular: elle eklenen taraf ve türetilen sıfat kartta görünür;
+**İşlem kaydı (kullanıcının kendi yaptığı işler):** Kullanıcı yaptığı işi ajandaya not olarak düşer, iş listeden temizlenir.
+- Her süre kaydında ve dava kartında **"İşlemi yaptım"** düğmesi: tarih (varsayılan bugün), kanal (UYAP, fiziki,
+  e-posta/KEP, diğer; varsayılan UYAP) ve kısa açıklama (ör. "İstinaf dilekçesi UYAP'tan gönderildi").
+- Süre kaydından yapılırsa o süre **tamamlandı** olur, açık süreler ve kritik süreler listesinden düşer, bildirimi iptal edilir.
+- Dava kartında bu işlemler tarih sırasıyla **"Yapılan işlemler"** geçmişi olarak görünür; süreden bağımsız serbest işlem de eklenebilir.
+- Tamamlanmış süre geri alınabilir (yanlış dokunuşa karşı); geri alınınca işlem kaydı silinmez, "geri alındı" diye işaretlenir.
+- İşlem kaydı CSV/takvim senkronunda **ezilmez**; aynı süre kaynaktan tekrar gelse bile tamamlandı durumu korunur.
+
+**Kabul ölçütü:** `npm test` geçer ve şunları doğrular: "İşlemi yaptım" süreyi tamamlar, açık listelerden düşürür, kart geçmişine yazar ve yeniden senkronda korunur; elle eklenen taraf ve türetilen sıfat kartta görünür;
 dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eski `client`/`opponent` verisi geçişte
 korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. APK yeniden derlenir.
 
