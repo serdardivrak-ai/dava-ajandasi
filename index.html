@@ -129,6 +129,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <!-- ÖZET -->
 <section id="ozet" class="on">
   <div class="stats" id="stats"></div>
+  <div id="pendingShareBox" class="card warn" style="display:none"></div>
   <div class="grid">
     <div class="card"><h2>Bugün</h2><div id="todayList"></div></div>
     <div class="card"><h2>Önümüzdeki 7 gün</h2><div id="weekList"></div></div>
@@ -310,6 +311,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
+<dialog id="shareDlg"><div id="shareBody"></div></dialog>
 
 <script>
 (function(){
@@ -369,7 +371,7 @@ function ensureSettingsDefaults(s){
     if(!/^\d{1,2}:\d{2}$/.test(String(s.settings.morningSummary.time||'')))s.settings.morningSummary.time='08:00';
   }
 }
-let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}
   try{syncWidgetSummary();}catch(e){}
@@ -434,6 +436,29 @@ const SURE_REJIMLERI={
   MADDI:'Hak düşürücü / zamanaşımı / özel kanun süresi',
   YOK:'Adli tatil uygulanmaz (diğer)'
 };
+
+// Adım 7: "Ne tebliğ edildi?" listesi. Botun _EVRAK_TURLERI ad eşlemesiyle aynıdır;
+// yalnızca adlandırma içindir, süre içermez (bot/ajanda_cekirdek.py:127-149).
+const PAYLASIM_EVRAK_TURLERI={
+  gerekcelikarar:'Gerekçeli karar',
+  kisakarar:'Kısa karar',
+  arakarar:'Ara karar',
+  kesinsure:'Kesin süre / muhtıra',
+  durusmazapti:'Duruşma zaptı',
+  davadilekcesi:'Dava dilekçesi',
+  cevapdilekcesi:'Cevap dilekçesi',
+  cevabacevap:'Cevaba cevap dilekçesi',
+  'ikinci cevap':'İkinci cevap dilekçesi',
+  istinafdilekcesi:'İstinaf dilekçesi',
+  temyizdilekcesi:'Temyiz dilekçesi',
+  odemeemri:'Ödeme emri',
+  icraemri:'İcra emri',
+  bilirkisiraporu:'Bilirkişi raporu',
+  iddianame:'İddianame',
+  davetiye:'Davetiye',
+  diger:'Diğer / türü belirsiz'
+};
+const TK_7A_NOTU='7201 s. TK m.7/a: ulaştığı tarihi izleyen 5. günün sonunda tebliğ sayılır';
 
 // HMK m.103/1 bentleri (birebir)
 const HMK_103_REASONS=[
@@ -690,6 +715,95 @@ function findMatchingRecord(court,no,candidates){
   return {status:'none',matches:[]};
 }
 
+/* ---------- Adım 7: paylaşılan metinden çıkarım (saf; dış veri opts ile gelir) ---------- */
+function parseSharedText(text,fileName,opts={}){
+  const ham=String(text||'').normalize('NFC');
+  const dosya=String(fileName||'').trim();
+  const bugun=/^\d{4}-\d{2}-\d{2}$/.test(String(opts.today||''))?opts.today:todayS();
+  const mahkemeler=(opts.courts||[]).map(c=>String(c||'').normalize('NFC').trim()).filter(Boolean);
+  const tumKartlar=(opts.cases&&typeof opts.cases==='object')?opts.cases:{};
+  const NO='((?:19|20)\\d{2}\\s*\\/\\s*\\d{1,6})';
+  const temizNo=s=>String(s||'').replace(/\s*\/\s*/,'/');
+
+  // "K." / "Karar No" esas sanılmaz; "Esas" / "E." önekli olan önceliklidir.
+  const kararNolari=new Set();
+  for(const m of ham.matchAll(new RegExp('(?:^|[\\s(])(?:karar\\s*(?:no|numarası)?|k\\.)\\s*[:.]?\\s*'+NO,'giu'))){
+    kararNolari.add(temizNo(m[1]));
+  }
+  let esasNo='';
+  for(const m of ham.matchAll(new RegExp('(?:^|[\\s(])(?:esas\\s*(?:no|numarası)?|e\\.)\\s*[:.]?\\s*'+NO,'giu'))){
+    esasNo=temizNo(m[1]);break;
+  }
+  if(!esasNo){
+    for(const m of ham.matchAll(new RegExp(NO,'g'))){
+      const aday=temizNo(m[1]);
+      if(!kararNolari.has(aday)){esasNo=aday;break;}
+    }
+  }
+
+  // Mahkeme serbest metinden uydurulmaz; yalnız bilinen adlarla eşleşir.
+  const parcalar=[];
+  for(const m of ham.matchAll(/[^\n.;:]{0,90}(?:Mahkemesi|İcra Dairesi)/giu)){
+    const p=m[0].replace(/^[\s,;:(]+/,'').trim();
+    if(p.length>=4)parcalar.push(p);
+  }
+  const hamNorm=norm(ham);
+  const mahkeme=mahkemeler.find(k=>parcalar.some(p=>courtsMatch(p,k))||hamNorm.includes(normCourtCore(k)))||'';
+
+  const uyarilar=[],notlar=[];
+  if(parcalar.length&&mahkemeler.length&&!mahkeme)uyarilar.push('Mahkeme rehberde yok; dava seçin.');
+  const uets=/yeni\s+elektronik\s+tebligat|uets|e[\s-]?tebligat/iu.test(ham);
+  const gecerliTarih=s=>{
+    const m=/(\d{1,2})\.(\d{1,2})\.(\d{4})/.exec(String(s||''));
+    if(!m)return '';
+    const g=+m[1],a=+m[2],y=+m[3],d=new Date(y,a-1,g);
+    return (d.getFullYear()===y&&d.getMonth()===a-1&&d.getDate()===g)?ymd(d):'';
+  };
+  // Açık "tebliğ tarihi" varsa o tarih esas alınır (+5 uygulanmaz).
+  const acikTebligM=/(?:tebliğ|teblig)\s*tarihi\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu.exec(ham);
+  const acikTebligTarihi=acikTebligM?gecerliTarih(acikTebligM[1]):'';
+  let ulasmaTarihi='';
+  // +5 gün yalnız ulaşma/ulaştı/teslim tarihine uygulanır.
+  for(const rx of [
+    /(?:ulaşma|teslim)\s*(?:tarihi)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu,
+    /(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:tarihinde)?\s*(?:ulaştı|teslim edildi)/iu,
+    /(?:ulaştı|teslim edildi)\s*(?:tarih(?:i)?)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu
+  ]){
+    const m=rx.exec(ham);
+    if(m){ulasmaTarihi=gecerliTarih(m[1]);if(ulasmaTarihi)break;}
+  }
+  const herIki=Boolean(acikTebligTarihi&&ulasmaTarihi);
+  let tebligTarihi='';
+  if(acikTebligTarihi){
+    tebligTarihi=acikTebligTarihi;
+    notlar.push('Metindeki tebliğ tarihi kullanıldı');
+  }else if(ulasmaTarihi){
+    if(uets){
+      tebligTarihi=ymd(addDays(parseD(ulasmaTarihi),5));
+      notlar.push(TK_7A_NOTU);
+    }else{
+      tebligTarihi=ulasmaTarihi;
+      notlar.push('Fiziki tebligat: teslim tarihi tebliğ tarihi sayıldı');
+      uyarilar.push('Tebliğ tarihini kontrol edin');
+    }
+  }else{
+    tebligTarihi=bugun;
+    uyarilar.push('Tebliğ tarihini kontrol edin');
+  }
+  if(herIki)uyarilar.push('Metinde hem ulaşma hem tebliğ tarihi var; kontrol edin');
+
+  const kartlar=Object.keys(tumKartlar).filter(k=>tumKartlar[k]&&typeof tumKartlar[k]==='object');
+  let adaylar=[];
+  if(esasNo)adaylar=kartlar.filter(k=>String(tumKartlar[k].no||'').trim()===esasNo&&(!mahkeme||courtsMatch(tumKartlar[k].court,mahkeme)));
+  if(!adaylar.length&&esasNo){
+    adaylar=kartlar.filter(k=>String(tumKartlar[k].no||'').trim()===esasNo);
+    if(adaylar.length&&mahkeme)uyarilar.push('Mahkeme eşleşmedi; esas noya göre dava önerildi.');
+  }
+  if(!adaylar.length&&mahkeme)adaylar=kartlar.filter(k=>courtsMatch(tumKartlar[k].court,mahkeme));
+
+  return {esasNo,kararNo:[...kararNolari][0]||'',mahkeme,tebligTarihi,ulasmaTarihi,uyarilar,notlar,adaylar,fileName:dosya};
+}
+
 function partiesSig(arr){
   return (arr||[]).map(p=>norm(p.ad)+'|'+normalizeRole(p.rol)+'|'+(p.muvekkil?1:0)).sort().join(';');
 }
@@ -784,6 +898,13 @@ function migrateState(s,force=false){
   if(!Array.isArray(s.log))s.log=[];
   if(!('lastSync' in s))s.lastSync=null;
   if(!('backup' in s))s.backup=null;
+  if(!('pendingShare' in s))s.pendingShare=null;
+  // Bekleyen paylaşımda yalnız çıkarım sonucu tutulur; paylaşılan tam metin asla saklanmaz.
+  if(s.pendingShare&&typeof s.pendingShare==='object'){
+    const p=s.pendingShare;
+    if(!p.parsed||typeof p.parsed!=='object')s.pendingShare=null;
+    else delete p.text;
+  }
   ensureSettingsDefaults(s);
   if(!force&&(s.schemaVersion||1)>=SCHEMA_VERSION)return false;
   s.cases=migrateCases(s.cases);
@@ -829,7 +950,7 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};
+  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
 }
 S=load();
 
@@ -1165,7 +1286,7 @@ const confIds=()=>{const s=new Set();conflicts().forEach(c=>{if(c.diff<=15){s.ad
 
 /* ---------- Görünüm parçaları ---------- */
 const AUTO_DEADLINES_PATTERN='otomatik-sureler*.json';
-const AUTO_SOURCE_LABELS={'dejure-tebligat':'De Jure tebligat','uets-mail':'UETS e-posta','dejure-icra':'De Jure icra','dejure-durusma':'De Jure duruşma'};
+const AUTO_SOURCE_LABELS={'dejure-tebligat':'De Jure tebligat','uets-mail':'UETS e-posta','dejure-icra':'De Jure icra','dejure-durusma':'De Jure duruşma','paylasim':'Paylaşım'};
 const isAutoCheck=it=>Boolean(it&&it.otomatik&&it.durum==='tur_belirsiz');
 const isAutoNoDeadline=it=>Boolean(it&&it.otomatik&&it.durum==='sure_yok');
 const isRealDeadline=it=>Boolean(it&&it.type==='sure'&&!isAutoCheck(it)&&!isAutoNoDeadline(it));
@@ -1239,8 +1360,175 @@ function renderOzet(){
   $('#critList').innerHTML=list(crit,'7 gün içinde dolan veya geçmiş süre yok.');
   if($('#checkList'))$('#checkList').innerHTML=list(checks,'Kontrol edilecek otomatik kayıt yok.');
   $('#confList').innerHTML=conf.length?conf.map(c=>`<div class="item"><div class="when"><b>${esc(shortDate(c.a.date))}</b>${esc(c.a.time)} / ${esc(c.b.time)}</div><div class="what"><div class="t">${c.diff===0?'<span class="tag red">aynı saat</span>':`<span class="tag ${c.diff<=15?'red':'amber'}">${c.diff} dk arayla</span>`}</div><div class="s">${esc(c.a.court)} (${esc(c.a.no)})<br>${esc(c.b.court)} (${esc(c.b.no)})</div></div></div>`).join(''):'<div class="empty">Çakışma yok.</div>';
+  const pendingBox=$('#pendingShareBox');
+  if(pendingBox){
+    const p=S.pendingShare;
+    if(p&&p.parsed){
+      const pr=p.parsed;
+      pendingBox.style.display='';
+      pendingBox.innerHTML=`<div class="row" style="justify-content:space-between"><b>Bekleyen paylaşım</b><span class="tag amber">${esc(pr.esasNo||'esas no yok')}</span></div>
+        <div class="mt">${esc(p.sourceLabel||'bilinmeyen uygulama')}'den: ${esc(p.fileName||'metin')}${pr.tebligTarihi?' · Tebliğ: '+esc(trDate(pr.tebligTarihi)):''}</div>
+        <div class="row mt"><button class="btn sm" id="shareContinue">Paylaşımı işle</button><button class="btn ghost sm" id="shareDiscard">Vazgeç</button></div>`;
+      $('#shareContinue').onclick=()=>openShareDialog();
+      $('#shareDiscard').onclick=()=>confirmBox('Bekleyen paylaşım silinsin mi?',()=>{S.pendingShare=null;save();render();});
+    }else{pendingBox.style.display='none';pendingBox.innerHTML='';}
+  }
   const ls=S.lastSync?new Date(S.lastSync):null;
   $('#syncInfo').textContent=ls?'Son içe aktarma: '+ls.toLocaleString('tr-TR',{dateStyle:'medium',timeStyle:'short'}):'Henüz veri yok';
+}
+
+/* ---------- Adım 7: paylaşım penceresi ve bekleyen paylaşım ---------- */
+const shareDlg=$('#shareDlg');
+let shareSeed=null;
+let shareBoundPlugin=null;
+
+function getSharePlugin(){return window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.ShareReceiver||null;}
+function knownShareCourts(){
+  const s=new Set();
+  Object.values(S.cases).forEach(c=>{if(c&&c.court)s.add(c.court);});
+  ((S.directory&&S.directory.items)||[]).forEach(e=>{if(e&&e.court)s.add(e.court);});
+  return [...s];
+}
+function shareKaynakRef(p){
+  const dosya=String(p.fileName||'').trim(),kaynak=String(p.sourceLabel||'bilinmeyen uygulama').trim();
+  return dosya?dosya+' / '+kaynak:kaynak;
+}
+async function consumeShared(data){
+  if(!data||typeof data!=='object')return false;
+  const p=S.pendingShare;
+  if(p&&p.receivedAt===String(data.receivedAt||'')&&p.fileName===String(data.fileName||'')){
+    openShareDialog();return true;
+  }
+  // Tam metin yalnız burada, bellekte çıkarım için kullanılır; kayda yazılmaz.
+  const parsed=parseSharedText(data.text||'',data.fileName||'',{cases:S.cases,courts:knownShareCourts()});
+  S.pendingShare={
+    id:uid(),
+    fileName:String(data.fileName||'').trim(),
+    mimeType:String(data.mimeType||'').trim(),
+    sourceLabel:String(data.sourceLabel||'').trim()||'bilinmeyen uygulama',
+    sourcePkg:String(data.sourcePkg||'').trim(),
+    receivedAt:String(data.receivedAt||'').trim(),
+    parsed
+  };
+  save();render();openShareDialog();
+  return true;
+}
+async function setupShareListeners(){
+  const p=getSharePlugin();
+  if(!p)return;
+  if(p.addListener&&p!==shareBoundPlugin){
+    shareBoundPlugin=p;
+    p.addListener('shareReceived',data=>{consumeShared(data).catch(()=>{});});
+  }
+  if(p.getPending&&S.pendingShare===null){
+    try{
+      const data=await p.getPending();
+      if(data&&(data.text||data.fileName||data.subject))await consumeShared(data);
+    }catch(e){}
+  }
+}
+function finishShare(){
+  S.pendingShare=null;save();
+  if(shareDlg.open)shareDlg.close();
+  render();
+}
+function openShareDialog(){
+  const p=S.pendingShare;
+  if(!p||!p.parsed||!shareDlg)return;
+  const pr=p.parsed,adaylar=Array.isArray(pr.adaylar)?pr.adaylar:[];
+  const kaynak=esc(p.sourceLabel||'bilinmeyen uygulama');
+  const dosya=esc(p.fileName||'metin');
+  const uyarilar=(pr.uyarilar||[]).map(u=>`<div class="warn mt">${esc(u)}</div>`).join('');
+  const notlar=(pr.notlar||[]).map(u=>`<div class="note mt">${esc(u)}</div>`).join('');
+  const adayHtml=adaylar.length>1?`<div class="note mt">Önerilen davalar: ${adaylar.map(k=>{const c=S.cases[k];return esc(c?c.court+' '+c.no:k);}).join(' · ')}</div>`:'';
+  $('#shareBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">Paylaşılan evrak</h2>
+    <div><b>${kaynak}'den:</b> ${dosya}</div>
+    <div class="note mt">Esas no: ${esc(pr.esasNo||'bulunamadı')}${pr.kararNo?' · Karar no: '+esc(pr.kararNo)+' (esas sayılmaz)':''}</div>
+    <div class="note">${pr.mahkeme?'Mahkeme: '+esc(pr.mahkeme):'Mahkeme rehberde bulunamadı; dava seçin.'}</div>
+    <label class="mt">Tebliğ tarihi<input type="date" id="shDate" value="${esc(pr.tebligTarihi||todayS())}"></label>
+    ${uyarilar}${notlar}${adayHtml}
+    <label class="mt">Dava<select id="shCase"></select></label>
+    <label class="mt">Ne tebliğ edildi? <select id="shEvrak"><option value="">(seçin)</option>${Object.entries(PAYLASIM_EVRAK_TURLERI).map(([k,v])=>`<option value="${esc(k)}">${esc(v)}</option>`).join('')}</select></label>
+    <div id="shError" class="err mt" style="display:none"></div>
+    <div class="row mt"><button class="btn" id="shCreate">Süre oluştur</button><button class="btn ghost" id="shNote">Yalnız not ekle</button><button class="btn ghost" id="shClose">Kapat</button></div>`;
+  fillCaseSelect($('#shCase'),adaylar.length===1?adaylar[0]:'');
+  shareDlg.showModal();
+  const hata=msg=>{const el=$('#shError');el.textContent=msg;el.style.display='';};
+  $('#shClose').onclick=()=>shareDlg.close();
+  $('#shCreate').onclick=()=>{
+    const ck=$('#shCase').value,tur=$('#shEvrak').value,tarih=$('#shDate').value;
+    if(!ck){hata('Dava seçin; kayıt yapılmadı.');return;}
+    if(!tur){hata('Ne tebliğ edildi? seçin; kayıt yapılmadı.');return;}
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(tarih)){hata('Tebliğ tarihini kontrol edin; kayıt yapılmadı.');return;}
+    const eski=findTurBelirsiz(ck,tarih);
+    const ref=shareKaynakRef(p);
+    // Mevcut süre formunu doldur; süre/birim kullanıcı teyidi için açık kalır.
+    shareSeed={kaynak:'paylasim',kaynakRef:ref,evrakTuru:tur,tebligTarihi:tarih,turBelirsizId:eski?eski.id:null};
+    const c=S.cases[ck]||{court:''};
+    shareDlg.close();
+    setView('sureler'); // form görünümü yeniden çizilir; seçim sonrasında uygulanır
+    initRegimeSelectors();
+    $('#sStart').value=tarih;
+    $('#sN').value=''; // paylaşımdan açılan formda süre boş; kullanıcı girer
+    $('#sTitle').value=PAYLASIM_EVRAK_TURLERI[tur]||tur;
+    fillCaseSelect($('#sCase'),ck);
+    $('#sLaw').value=suggestRegime(c.court).rejim;
+    updateRegimeControls();
+    calcPreview();
+  };
+  $('#shNote').onclick=()=>{
+    const ck=$('#shCase').value;
+    if(!ck){hata('Dava seçin; kayıt yapılmadı.');return;}
+    recordAction({caseKey:ck,channel:'Paylaşım',desc:'Paylaşılan evrak: '+(p.fileName||'metin')+' ('+(p.sourceLabel||'bilinmeyen uygulama')+')'});
+    finishShare();
+  };
+}
+
+/* ---------- Adım 7d: tur_belirsiz bot kaydını paylaşımla tamamla ---------- */
+function findTurBelirsiz(ck,tarih){
+  if(!ck||!/^\d{4}-\d{2}-\d{2}$/.test(String(tarih||'')))return null;
+  return S.items.find(it=>{
+    if(!it||!it.otomatik||it.durum!=='tur_belirsiz')return false;
+    const k=it.caseKey||((it.court||it.no)?caseKey(it.court,it.no):null);
+    return k===ck&&it.tebligTarihi&&Math.abs(daysBetween(it.tebligTarihi,tarih))<=1;
+  })||null;
+}
+function completeTurBelirsiz(it,{evrakTuru,tebligTarihi,sure,birim,rejim,kaynakRef}={}){
+  if(!it)return null;
+  const n=Number(sure);
+  const u=String(birim||'').trim();
+  if(!(n>0)||!['gun','hafta','ay'].includes(u)){
+    return null; // sure/birim verilmeden hiçbir değişiklik yapma
+  }
+  const ck=it.caseKey||((it.court||it.no)?caseKey(it.court,it.no):null);
+  const c=(ck&&S.cases[ck])||{court:it.court||''};
+  const r=(rejim&&SURE_REJIMLERI[rejim])?rejim:(it.rejim&&SURE_REJIMLERI[it.rejim]?it.rejim:suggestRegime(c.court).rejim);
+  const calc=calcDeadline(tebligTarihi,n,u,r,{court:c.court});
+  const tur=String(evrakTuru||'').trim();
+  const etiket=PAYLASIM_EVRAK_TURLERI[tur]||tur;
+  const ed=(it.userEditedFields&&typeof it.userEditedFields==='object')?it.userEditedFields:(it.userEditedFields={});
+  ['type','date','court','no','title','tebligTarihi','sure','birim','rejim','durum'].forEach(f=>{ed[f]=true;});
+  it.durum='hesaplandi';
+  it.type='sure';
+  it.date=calc.end;
+  it.rawEnd=calc.rawEnd||null;
+  it.tebligTarihi=tebligTarihi;
+  it.sure=n;it.birim=u;it.rejim=r;
+  it.title=etiket||it.title||'Otomatik süre';
+  it.evrakTuru=tur||it.evrakTuru||'';
+  it.kaynak='paylasim';
+  it.kaynakRef=String(kaynakRef||'').trim()||it.kaynakRef||'';
+  it.confirmed=true;
+  it.confirmedAt=new Date().toISOString();
+  it.paylasimdan=true; // 4f: sonraki bot içe alması bu düzenlemeyi ezmesin
+  it.botAppDiffWarn='';
+  it.missingFromSource=false;
+  const ekNot=`Paylaşımdan tamamlandı: ${it.title}. Başlangıç ${trDate(tebligTarihi)}, ${n} ${u} (${r}). `+[...(calc.notes||[]),...(calc.warnings||[])].join(' ');
+  it.notes=String(it.notes||'')+(it.notes?' ':'')+ekNot.trim();
+  it.key=itemKey(it);
+  it.caseKey=ck||it.caseKey||null;
+  save();syncNotifications({askPermission:false}).catch(()=>{});
+  return it;
 }
 
 let calM=new Date();calM.setDate(1);let selDay=todayS();
@@ -1338,6 +1626,12 @@ function renderVeri(){
 
 let view='ozet';
 function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,sureler:renderSureler,veri:renderVeri})[view]();renderOzet();}
+function setView(v){
+  view=v;
+  document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
+  document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===v));
+  render();
+}
 
 /* ---------- Diyaloglar ---------- */
 const dlg=$('#dlg');
@@ -2819,11 +3113,23 @@ function importAutoDeadlines(input,opts={}){
     const ex=byAutoId.get(recId);
     if(ex){
       const ed=ex.userEditedFields||{};
-      Object.assign(ex,{
-        otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
-        botSonGun:botEnd||null,tebligTarihi:tebligTarihi||null,sure:rec.sure??null,birim:rec.birim||'',
-        rejim,rawEnd,botAppDiffWarn,botNotes,missingFromSource:false
-      });
+      // 4f kuralı: paylaşımdan tamamlanan tur_belirsiz kaydını sonraki bot turu ezmesin.
+      if(ex.paylasimdan&&ex.durum==='hesaplandi'){
+        Object.assign(ex,{otomatik:true,autoId:recId,missingFromSource:false});
+        // Paylaşımdan tamamlanan kayıt: kullanıcı alanları değişmez, botSonGun güncellenir.
+        ex.botSonGun=botEnd||ex.botSonGun||null;
+        if(botEnd&&ex.date&&String(botEnd)<String(ex.date)){
+          ex.botAppDiffWarn=`Bot ${botEnd}, uygulama ${ex.date} hesapladı – kontrol edin`;
+        }else{
+          ex.botAppDiffWarn='';
+        }
+      }else{
+        Object.assign(ex,{
+          otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
+          botSonGun:botEnd||null,tebligTarihi:tebligTarihi||null,sure:rec.sure??null,birim:rec.birim||'',
+          rejim,rawEnd,botAppDiffWarn,botNotes,missingFromSource:false
+        });
+      }
       if(!ed.type)ex.type='sure';
       if(!ed.date)ex.date=finalDate;
       if(!ed.time)ex.time='';
@@ -2946,6 +3252,7 @@ async function ensureDailyBackup({today=todayS()}={}){
 
 async function handleAppResume({nowMs=Date.now(),force=false}={}){
   ensureSettingsDefaults(S);
+  await setupShareListeners();
   // Uygulama öne gelince kurulu uygulama listesini yeniden oku; sonradan kurulan
   // uygulamanın düğmesi yeniden başlatma gerekmeden görünsün.
   await refreshAppBridges();
@@ -3031,6 +3338,7 @@ function refreshNativeUI(){
 
 async function initNative(){
   refreshNativeUI();
+  await setupShareListeners();
   await ensureAppBridges();
   const appPlugin=getAppPlugin();
   if(appPlugin&&appPlugin.addListener&&appPlugin!==boundAppPlugin){
@@ -3126,7 +3434,7 @@ function renderDirectoryReport(rep){
 }
 
 /* ---------- Olaylar ---------- */
-$('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===view));render();};
+$('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;setView(b.dataset.v);};
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-close]')){dlg.close();return;}
   const pr=e.target.closest('[data-postpone-remove]');
@@ -3172,10 +3480,31 @@ if($('#sCase'))$('#sCase').addEventListener('change',()=>{
   calcPreview();
 });
 $('#sStart').value=todayS();
-$('#sAdd').onclick=()=>{const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
+$('#sAdd').onclick=()=>{const nRaw=String($('#sN').value||'').trim();const n=+nRaw;if(!nRaw||!(n>0)){alertBox('Süreyi girin.');return;}
+  const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
   const k=$('#sCase').value;const c=S.cases[k]||{court:'',no:''};
+  // Paylaşımdan açılan formda tur_belirsiz bot kaydı varsa yeni kayıt açma, onu tamamla (id aynı).
+  if(shareSeed&&shareSeed.turBelirsizId){
+    const eski=S.items.find(i=>i.id===shareSeed.turBelirsizId);
+    if(eski){
+      completeTurBelirsiz(eski,{evrakTuru:shareSeed.evrakTuru,tebligTarihi:shareSeed.tebligTarihi,sure:n,birim:$('#sUnit').value,rejim:$('#sLaw').value,kaynakRef:shareSeed.kaynakRef});
+      S.pendingShare=null;
+      shareSeed=null;
+      save();render();alertBox('Süre eklendi: '+trDate(r.end));return;
+    }
+  }
   const extra=[...r.warnings,...r.notes].join(' ');
   const it={id:uid(),type:'sure',date:r.end,rawEnd:r.rawEnd||null,rejim:r.rejim,hmk103Reason:(r.rejim==='HMK_103'&&$('#sHmk103Reason'))?$('#sHmk103Reason').value:'',time:'',title,court:c.court,no:c.no,notes:'Başlangıç '+trDate($('#sStart').value)+', '+$('#sN').value+' '+$('#sUnit').selectedOptions[0].text+' ('+r.rejim+'). '+extra,done:false,src:'hesap'};
+  if(shareSeed){
+    it.kaynak=shareSeed.kaynak;
+    it.kaynakRef=shareSeed.kaynakRef;
+    it.evrakTuru=shareSeed.evrakTuru;
+    it.tebligTarihi=shareSeed.tebligTarihi;
+    it.paylasimdan=true;
+    // Paylaşımdan süre oluşturulduğunda bekleyen kart kalkar; iptal/edilmezse durur.
+    S.pendingShare=null;
+    shareSeed=null;
+  }
   it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();syncNotifications({askPermission:false}).catch(()=>{});$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
 $('#addBtn').onclick=()=>editItem(null);
 $('#syncNowBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
@@ -3302,7 +3631,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,get S(){return S;},get bridgeApps(){return bridgeApps;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;}};
 })();
 </script>
 </body>

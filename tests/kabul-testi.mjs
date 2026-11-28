@@ -1758,6 +1758,250 @@ kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden se
   adim4g.sampleUrl.includes('%C5%9Ei%C5%9Fli') && adim4g.sampleUrl.includes('%0A'),
   JSON.stringify({ btns: adim4g.singleHasTeamBtns, mAll: adim4g.teamAllMailto, cBody: adim4g.clientDraft?.body, acts: adim4g.caseActionsAfterEmails }));
 
+// ---- Adım 7: Paylaş menüsünden ajandaya (yalnız uydurma veri) ----
+const paylasimFixtures = JSON.parse(oku('paylasim-ornek.json'));
+const otomatikFixtures = JSON.parse(oku('otomatik-sureler.ornek.json'));
+const adim7 = await sayfa.evaluate(async ([f, auto]) => {
+  const A = window.__ajanda;
+  const sifirla = () => {
+    localStorage.clear();
+    A.S.items.length = 0;
+    for (const k in A.S.cases) delete A.S.cases[k];
+    A.S.directory.items.length = 0;
+    A.S.pendingShare = null;
+    A.S.settings.team = [];
+    const dlg = document.querySelector('#dlg');
+    if (dlg.open) dlg.close();
+  };
+  const kart = (id, court, no) => {
+    A.S.cases[id] = { court, no, parties: [], otherParties: [], actions: [], source: '', client: '', opponent: '', vekalet: '', takip: '', uyapStatus: '', clientEmail: '', clientEmailUserSet: false };
+    return id;
+  };
+  const $ = s => document.querySelector(s);
+  const rawText = f.uets.text;
+
+  sifirla();
+  const k1 = kart('k1', 'Örnekköy 9 Asliye Ticaret Mahkemesi', '2026/917');
+  kart('k2', 'Örnekköy 2. İş Mahkemesi', '2027/77');
+  kart('k3', 'Örnekköy 4. İcra Dairesi', '2027/77');
+  const o = { cases: A.S.cases, courts: A.knownShareCourts(), today: '2026-11-29' };
+  const p1 = A.parseSharedText(f.uets.text, f.uets.fileName, o);
+  const p2 = A.parseSharedText(f.karar.text, f.karar.fileName, o);
+  const p3 = A.parseSharedText(f.bilinmeyenMahkeme.text, f.bilinmeyenMahkeme.fileName, o);
+  const p4 = A.parseSharedText(f.coklu.text, f.coklu.fileName, o);
+  const p5 = A.parseSharedText('E. 2099/3\nTebligat (uydurma)', 'x.pdf', o);
+  const p6 = A.parseSharedText('Esas No: 2026/917\nÖrnekköy 9 Asliye Ticaret Mahkemesi', 'x.pdf', { ...o, today: '2026-11-30' });
+
+  const parse = {
+    esas: p1.esasNo, karar: p1.kararNo, mahkeme: p1.mahkeme, teblig: p1.tebligTarihi,
+    not: p1.notlar.join(' '), aday: p1.adaylar.slice(),
+    sadeceKarar: p2.esasNo, kararKorundu: p2.kararNo,
+    bilinmeyenMahkeme: p3.mahkeme, bilinmeyenUyari: p3.uyarilar.join(' '), adayYok: p3.adaylar.length,
+    coklu: p4.adaylar.slice(),
+    sifirAday: p5.adaylar.length,
+    bugun: p6.tebligTarihi, bugunUyari: p6.uyarilar.join(' ')
+  };
+
+  let shareCallback = null;
+  window.Capacitor = { Plugins: { ShareReceiver: {
+    getPending: async () => f.uets,
+    addListener: (name, fn) => { if (name === 'shareReceived') shareCallback = fn; return { remove() {} }; }
+  } } };
+  await A.setupShareListeners();
+  const acilis = {
+    pending: Boolean(A.S.pendingShare),
+    dlg: $('#shareDlg').open,
+    body: $('#shareBody').textContent,
+    tarih: $('#shDate').value,
+    dava: $('#shCase').value,
+    turSayisi: $('#shEvrak').options.length
+  };
+
+  const ilkSayi = A.S.items.length;
+  $('#shCase').value = ''; // kullanıcı dava seçmeden dener
+  $('#shCreate').click();
+  const davasiz = { sayi: A.S.items.length, pending: Boolean(A.S.pendingShare), hata: $('#shError').textContent };
+  $('#shCase').value = k1;
+  $('#shCreate').click();
+  const tursuz = { sayi: A.S.items.length, pending: Boolean(A.S.pendingShare), hata: $('#shError').textContent };
+  $('#shEvrak').value = 'arakarar';
+  $('#shCreate').click();
+  const form = {
+    baslangic: $('#sStart').value, baslik: $('#sTitle').value, dava: $('#sCase').value,
+    usul: $('#sLaw').value, seed: Boolean(A.shareSeed), sureView: $('#sureler').classList.contains('on'),
+    shareKapandi: !$('#shareDlg').open
+  };
+  $('#sN').value = '2';
+  $('#sAdd').click();
+  const kayit = A.S.items[A.S.items.length - 1];
+  const olusturulan = {
+    sayi: A.S.items.length - ilkSayi,
+    kaynak: kayit.kaynak, ref: kayit.kaynakRef, evrak: kayit.evrakTuru, teblig: kayit.tebligTarihi,
+    pending: Boolean(A.S.pendingShare), seed: Boolean(A.shareSeed),
+    tamMetinYok: !JSON.stringify(A.S).includes(rawText)
+  };
+
+  sifirla();
+  const n1 = kart('n1', 'Örnekköy 9 Asliye Ticaret Mahkemesi', '2026/917');
+  await A.consumeShared({ ...f.uets, receivedAt: '2026-11-29T09:00:00Z' });
+  $('#shCase').value = n1;
+  $('#shNote').click();
+  const not = {
+    actions: A.S.cases[n1].actions.map(a => a.desc),
+    yeniKayit: A.S.items.length,
+    pending: Boolean(A.S.pendingShare),
+    tamMetinYok: !JSON.stringify(A.S).includes(rawText)
+  };
+
+  sifirla();
+  A.importAutoDeadlines(JSON.parse(JSON.stringify(auto)));
+  const eski = A.S.items.find(i => i.autoId === 'OTO-BEL-04');
+  const eskiId = eski.id, eskiSayi = A.S.items.length;
+  await shareCallback(f.turBelirsiz);
+  const botAcilis = { dlg: $('#shareDlg').open, tarih: $('#shDate').value, dava: $('#shCase').value };
+  $('#shEvrak').value = 'arakarar';
+  $('#shCreate').click();
+  const formAcildi = { dlgKapandi: !$('#shareDlg').open, sureBos: $('#sN').value === '' };
+  $('#sN').value = '2';
+  $('#sUnit').value = 'hafta';
+  $('#sAdd').click();
+  const tamamlanan = A.S.items.find(i => i.id === eskiId);
+  const court = 'Örnekköy 3. Asliye Ceza Mahkemesi';
+  const rejim = A.suggestRegime(court).rejim;
+  const beklenenSon = A.calcDeadline('2027-04-10', 2, 'hafta', rejim, { court }).end;
+  const birlesme = {
+    sayi: A.S.items.length - eskiSayi, idKorundu: Boolean(tamamlanan),
+    durum: tamamlanan.durum, tarih: tamamlanan.date, beklenen: beklenenSon,
+    teyit: tamamlanan.confirmed, baslik: tamamlanan.title, kaynak: tamamlanan.kaynak,
+    pending: Boolean(A.S.pendingShare),
+    tamMetinYok: !JSON.stringify(A.S).includes(f.turBelirsiz.text)
+  };
+  A.importAutoDeadlines(JSON.parse(JSON.stringify(auto)));
+  const tekrar = A.S.items.find(i => i.id === eskiId);
+  const botSonrasi = {
+    durum: tekrar.durum, tarih: tekrar.date, teyit: tekrar.confirmed,
+    notKorundu: tekrar.notes === tamamlanan.notes,
+    tamMetinYok: !JSON.stringify(A.S).includes(f.turBelirsiz.text)
+  };
+  return { parse, acilis, davasiz, tursuz, form, olusturulan, not, botAcilis, birlesme, botSonrasi };
+}, [paylasimFixtures, otomatikFixtures]);
+
+kontrol('7a: ACTION_SEND intent-filter ve ShareReceiver eklentisi; dosya okunmuyor',
+  ['android.intent.action.SEND', 'text/plain', 'application/pdf', 'image/*', 'application/octet-stream'].every(x => readFileSync(join(kok, 'android/app/src/main/AndroidManifest.xml'), 'utf8').includes(x)) &&
+  ['getPending', 'shareReceived', 'OpenableColumns.DISPLAY_NAME'].every(x => readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes(x)) &&
+  !readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('openInputStream'),
+  '');
+
+kontrol('7b: Esas no / karar no ayrımı, UETS 5. gün önerisi ve Tek m.7/a notu',
+  adim7.parse.esas === '2026/917' && adim7.parse.karar === '2026/100' &&
+  adim7.parse.teblig === '2026-12-06' && adim7.parse.not.includes('7201 s. TK m.7/a') &&
+  adim7.parse.sadeceKarar === '' && adim7.parse.kararKorundu === '2026/100',
+  JSON.stringify(adim7.parse));
+
+kontrol('7b: Bilinen mahkeme eşleşir, bilinmeyen mahkeme uydurulmaz',
+  adim7.parse.mahkeme === 'Örnekköy 9 Asliye Ticaret Mahkemesi' &&
+  adim7.parse.bilinmeyenMahkeme === '' && adim7.parse.bilinmeyenUyari.includes('Mahkeme rehberde yok') &&
+  adim7.parse.bilinmeyenMahkeme === '' && adim7.parse.adayYok === 0,
+  JSON.stringify(adim7.parse));
+
+kontrol('7b: Tek / çok / sıfır dava adayı ve tebliğ yoksa bugün uyarısı',
+  adim7.parse.aday.length === 1 && adim7.parse.aday[0] === 'k1' &&
+  adim7.parse.coklu.length === 2 && adim7.parse.sifirAday === 0 &&
+  adim7.parse.bugun === '2026-11-30' && adim7.parse.bugunUyari.includes('Tebliğ tarihini kontrol edin'),
+  JSON.stringify(adim7.parse));
+
+kontrol('7c: Eklenti taklidiyle getPending bekleyen paylaşımı açar; kaynak, dava ve zorunlu evrak listesi görünür',
+  adim7.acilis.pending && adim7.acilis.dlg && adim7.acilis.body.includes('Örnek Posta') &&
+  adim7.acilis.body.includes('uets-ornek.pdf') && adim7.acilis.tarih === '2026-12-06' &&
+  adim7.acilis.dava === 'k1' && adim7.acilis.turSayisi > 1,
+  JSON.stringify(adim7.acilis));
+
+kontrol('7c: Dava veya evrak türü seçilmezse kayıt yok, bekleyen paylaşım korunur',
+  adim7.davasiz.sayi === 0 && adim7.davasiz.pending && adim7.davasiz.hata.includes('Dava seçin') &&
+  adim7.tursuz.sayi === 0 && adim7.tursuz.pending && adim7.tursuz.hata.includes('Ne tebliğ edildi'),
+  JSON.stringify({ davasiz: adim7.davasiz, tursuz: adim7.tursuz }));
+
+kontrol('7c: "Süre oluştur" mevcut formu doldurur ve kayıt kaynak:"paylasim" ile açılır',
+  adim7.form.baslangic === '2026-12-06' && adim7.form.baslik === 'Ara karar' &&
+  adim7.form.dava === 'k1' && adim7.form.usul === 'HMK' && adim7.form.seed &&
+  adim7.form.sureView && adim7.form.shareKapandi &&
+  adim7.olusturulan.sayi === 1 && adim7.olusturulan.kaynak === 'paylasim' &&
+  adim7.olusturulan.ref === 'uets-ornek.pdf / Örnek Posta' && adim7.olusturulan.evrak === 'arakarar' &&
+  adim7.olusturulan.teblig === '2026-12-06' && !adim7.olusturulan.pending && !adim7.olusturulan.seed,
+  JSON.stringify({ form: adim7.form, kayit: adim7.olusturulan }));
+
+kontrol('7c: "Yalnız not ekle" dava geçmişine yazar, yeni süre açmaz',
+  adim7.not.actions.some(d => d === 'Paylaşılan evrak: uets-ornek.pdf (Örnek Posta)') &&
+  adim7.not.yeniKayit === 0 && !adim7.not.pending,
+  JSON.stringify(adim7.not));
+
+kontrol('7d: Aynı davadaki tur_belirsiz bot kaydı yeni süre açılmadan tamamlanır',
+  adim7.botAcilis.dlg && adim7.botAcilis.tarih === '2027-04-10' && adim7.botAcilis.dava &&
+  adim7.birlesme.sayi === 0 && adim7.birlesme.idKorundu && adim7.birlesme.durum === 'hesaplandi' &&
+  adim7.birlesme.tarih === adim7.birlesme.beklenen && adim7.birlesme.teyit &&
+  adim7.birlesme.baslik === 'Ara karar' && adim7.birlesme.kaynak === 'paylasim' && !adim7.birlesme.pending,
+  JSON.stringify({ acilis: adim7.botAcilis, birlesme: adim7.birlesme }));
+
+kontrol('7d/7e: Sonraki bot içe alması kullanıcı düzenlemesini ezmez; tam metin kaydedilmez',
+  adim7.botSonrasi.durum === 'hesaplandi' && adim7.botSonrasi.tarih === adim7.birlesme.beklenen &&
+  adim7.botSonrasi.teyit && adim7.botSonrasi.notKorundu &&
+  adim7.olusturulan.tamMetinYok && adim7.not.tamMetinYok && adim7.birlesme.tamMetinYok && adim7.botSonrasi.tamMetinYok,
+  JSON.stringify(adim7.botSonrasi));
+
+const extra = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const o = { cases: A.S.cases, courts: A.knownShareCourts(), today: '2026-11-29' };
+  const pA = A.parseSharedText('PTT ... Teslim tarihi: 01.12.2026', 'x.pdf', o);
+  const pC = A.parseSharedText('Tebliğ tarihi: 05.12.2026', 'x.pdf', o);
+  const pBoth = A.parseSharedText('Ulaşma tarihi: 01.12.2026\nTebliğ tarihi: 05.12.2026', 'x.pdf', o);
+
+  // completeTurBelirsiz sure/birim verilmezse null ve kayıt değişmez
+  const it0 = { id: 'ct0', otomatik: true, durum: 'tur_belirsiz', tebligTarihi: '2027-04-10', caseKey: null, court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', sure: null, birim: '', rejim: '', userEditedFields: {} };
+  const before0 = JSON.stringify(it0);
+  const ret0 = A.completeTurBelirsiz(it0, { evrakTuru: 'arakarar', tebligTarihi: '2027-04-10' });
+  const unchanged0 = JSON.stringify(it0) === before0;
+
+  // Ceza dosyasında tur_belirsiz + 7 gün → son gün 7 güne göre, id aynı
+  const it7 = { id: 'ct7', otomatik: true, durum: 'tur_belirsiz', tebligTarihi: '2027-04-10', caseKey: null, court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', sure: null, birim: '', rejim: '', userEditedFields: {} };
+  const id7 = it7.id;
+  A.completeTurBelirsiz(it7, { evrakTuru: 'arakarar', tebligTarihi: '2027-04-10', sure: 7, birim: 'gun' });
+  const court7 = 'Örnekköy 3. Asliye Ceza Mahkemesi';
+  const rejim7 = A.suggestRegime(court7).rejim;
+  const beklenen7 = A.calcDeadline('2027-04-10', 7, 'gun', rejim7, { court: court7 }).end;
+
+  // paylasimdan kayıtta bot erken/geç uyarı
+  A.S.items.length = 0;
+  const pit = { id: 'pit', type: 'sure', date: '2027-04-17', court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', otomatik: true, autoId: 'OTO-P', paylasimdan: true, durum: 'hesaplandi', userEditedFields: {}, botSonGun: null, botAppDiffWarn: '', tebligTarihi: '2027-04-10', sure: 7, birim: 'gun', rejim: rejim7 };
+  A.S.items.push(pit);
+  const inputEarly = { surum: 1, kayitlar: [{ id: 'OTO-P', mahkeme: pit.court, esasNo: pit.no, durum: 'hesaplandi', sonGun: '2027-04-10', kaynak: 'dejure-tebligat' }] };
+  A.importAutoDeadlines(inputEarly);
+  const afterEarly = A.S.items.find(i => i.id === 'pit');
+  const warnEarly = afterEarly ? afterEarly.botAppDiffWarn : '';
+
+  const inputLate = { surum: 1, kayitlar: [{ id: 'OTO-P', mahkeme: pit.court, esasNo: pit.no, durum: 'hesaplandi', sonGun: '2027-04-20', kaynak: 'dejure-tebligat' }] };
+  A.importAutoDeadlines(inputLate);
+  const afterLate = A.S.items.find(i => i.id === 'pit');
+  const warnLate = afterLate ? afterLate.botAppDiffWarn : '';
+
+  return { pA: pA.tebligTarihi, pC: pC.tebligTarihi, pBothT: pBoth.tebligTarihi, pBothWarn: pBoth.uyarilar.join(' '), ret0, unchanged0, id7, idAfter7: it7.id, date7: it7.date, beklenen7, warnEarly, warnLate };
+});
+
+kontrol('PR17a: Fiziki tebligat teslim tarihi aynen teblig tarihi', extra.pA === '2026-12-01', JSON.stringify(extra));
+kontrol('PR17c1: Açık tebliğ tarihi kullanılır', extra.pC === '2026-12-05', JSON.stringify(extra));
+kontrol('PR17c2: Hem ulaşma hem tebliğ varsa tebliğ tarihi + uyarı', extra.pBothT === '2026-12-05' && extra.pBothWarn.includes('hem ulaşma hem tebliğ'), JSON.stringify(extra));
+kontrol('PR17d: completeTurBelirsiz sure/birim verilmezse null ve kayıt değişmez', extra.ret0 === null && extra.unchanged0, JSON.stringify(extra));
+kontrol('PR17f: Ceza tur_belirsiz + 7 gün → son gün 7 güne göre, id aynı', extra.idAfter7 === extra.id7 && extra.date7 === extra.beklenen7, JSON.stringify(extra));
+kontrol('PR17g: paylasimdan bot erken → uyarı dolu, bot geç → boş', Boolean(extra.warnEarly) && extra.warnLate === '', JSON.stringify(extra));
+
+const fsText = (typeof readFileSync === 'function') ? '' : '';
+
+
+kontrol('PR17h: ShareReceiverPlugin.java load() ACTION_SEND ve setAction(ACTION_MAIN) içerir',
+  readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('Intent.ACTION_SEND') &&
+  readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('setAction(Intent.ACTION_MAIN)'),
+  '');
+
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
