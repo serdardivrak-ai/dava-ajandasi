@@ -70,13 +70,29 @@ esas no ve "Ceza/Hukuk Dava Dosyası" ibaresi var. Bu yüzden taraflar iki yolda
 - Davalar sekmesinde arama taraf adlarını da kapsar; "Taraf bilgisi eksik dosyalar" süzgeci eklenir.
 - Bildirim metinlerine taraf/müvekkil adı **eklenmez** (kilit ekranı gizliliği, Adım 4'te çözülecek).
 
-**Toplu içe aktarma — Dosya listesi CSV:**
-- Sütunlar (başlık adları esnek eşleşir): Mahkeme, Esas No, Müvekkil, Müvekkil Sıfatı (rol), Karşı Taraf, Konu.
-  Birden çok karşı taraf `;` ile ayrılabilir.
-- Eşleme mevcut `caseKey` (normalize mahkeme + esas no) ile; eşleşmeyen satır yeni dava kartı açar.
-- Var olan dolu taraf bilgisinin üzerine **sormadan yazılmaz**; çakışmalar raporda "farklı bilgi" olarak listelenir.
-- Rapor: kaç kart güncellendi, kaç yeni kart, kaç satır eşleşmedi/atlandı (Adım 1 rapor biçimiyle).
-- `tests/fixtures/ornek-dosya-listesi.csv` (uydurma) eklenir.
+**Toplu içe aktarma — Dosya listesi CSV (taraf rehberi):**
+Kullanıcının büro arşivinden üretilmiş hazır bir dosya vardır (`dava-taraflari.csv`, UTF-8 BOM'lu, virgül ayraçlı,
+yaklaşık 630 satır). Bu dosya **depoya girmez**; kullanıcı telefonda bir kez seçip içe alır. Biçimi:
+- Sütunlar (sırası değil başlık adı esas, başlık eşlemesi Türkçe büyük/küçük harf duyarsız):
+  `Kod, Mahkeme, Esas No, Müvekkil, Müvekkil Sıfatı, Vekâlet, Karşı Taraf, Diğer Taraflar, Takip, UYAP Durumu, Kaynak`.
+  Asgari zorunlu sütunlar: Mahkeme, Esas No, Müvekkil. Eksik sütun boş sayılır.
+- `Müvekkil`: bir veya birden çok ad, `;` ile ayrılır; hepsi `muvekkil:true` ve rolü `Müvekkil Sıfatı`.
+- `Müvekkil Sıfatı` birden çok rol içerebilir (`Sanık; Müşteki Sanık`); ilki asıl rol sayılır.
+- `Vekâlet` doluysa aynen kullanılır (ör. "Sanık müdafii (CMK)"); boşsa rolden türetilir.
+- `Karşı Taraf` ve `Diğer Taraflar`: `AD (Rol); AD (Rol)` biçiminde; parantezin içindeki `;` ayraç sayılmaz.
+  Karşı taraf `muvekkil:false`; diğer taraflar (ör. müvekkil dışındaki sanıklar) ayrı bir "Diğer taraflar" bölümünde gösterilir.
+- `Kod` (büro dosya kodu, ör. `M0151-D002`) kartta küçük yazıyla gösterilir ve aramaya dahildir.
+- Eşleme mevcut `caseKey` (normalize mahkeme + esas no) ile. Mahkeme adı farkları tolere edilir: "İstanbul Anadolu 6. Tüketici"
+  ile "Anadolu 6. Tüketici Mahkemesi" aynı sayılır (Türkçe küçük harf, "mahkemesi/dairesi" atılır, biri diğerini içeriyorsa
+  ve esas no aynıysa eşleşir; birden fazla aday varsa eşleme yapılmaz, raporda gösterilir).
+- **Rehber mantığı:** Eşleşmeyen satırlar yeni dava kartı **açmaz** (yüzlerce eski dosya ajandayı doldurmasın);
+  `S.directory` içinde saklanır. Takvimden/CSV'den sonradan yeni bir duruşma/süre geldiğinde dava kartı açılırken
+  rehberde karşılığı aranır ve taraflar **otomatik doldurulur**. Kullanıcı bir daha elle giriş yapmaz.
+- Dosya yeniden içe alınırsa rehber güncellenir; var olan **dolu** kart bilgisinin üzerine sormadan yazılmaz,
+  boş alanlar doldurulur, farklılıklar raporda "farklı bilgi" olarak listelenir.
+- Rapor: kaç kart dolduruldu, kaç satır rehbere alındı, kaç satır belirsiz eşleşme/atlandı (Adım 1 rapor biçimiyle).
+- Ayarlar'da "Taraf rehberi: N dosya, son içe alma tarihi" bilgisi ve "Rehberi sil" düğmesi olur.
+- `tests/fixtures/ornek-dosya-listesi.csv` (uydurma, aynı sütunlar, BOM'lu, parantez içi `;` içeren bir satır dahil) eklenir.
 
 **İşlem kaydı (kullanıcının kendi yaptığı işler):** Kullanıcı yaptığı işi ajandaya not olarak düşer, iş listeden temizlenir.
 - Her süre kaydında ve dava kartında **"İşlemi yaptım"** düğmesi: tarih (varsayılan bugün), kanal (UYAP, fiziki,
@@ -87,7 +103,7 @@ esas no ve "Ceza/Hukuk Dava Dosyası" ibaresi var. Bu yüzden taraflar iki yolda
 - İşlem kaydı CSV/takvim senkronunda **ezilmez**; aynı süre kaynaktan tekrar gelse bile tamamlandı durumu korunur.
 
 **Kabul ölçütü:** `npm test` geçer ve şunları doğrular: "İşlemi yaptım" süreyi tamamlar, açık listelerden düşürür, kart geçmişine yazar ve yeniden senkronda korunur; elle eklenen taraf ve türetilen sıfat kartta görünür;
-dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eski `client`/`opponent` verisi geçişte
+dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eşleşmeyen satır rehbere alınır ve sonradan gelen takvim kaydı kartını otomatik doldurur; eski `client`/`opponent` verisi geçişte
 korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. APK yeniden derlenir.
 
 ## Adım 3 — Süre motoru güvenliği  `[ ]`  (dal: `adim-3-sure-motoru`)
