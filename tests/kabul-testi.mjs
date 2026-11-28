@@ -614,7 +614,11 @@ const sureMotoru = await sayfa.evaluate(() => {
   const oneriler = {
     ceza: A.suggestRegime('Örnek 3. Ağır Ceza Mahkemesi'),
     icraHukuk: A.suggestRegime('Örnek 2. İcra Hukuk Mahkemesi'),
+    icraHukukKisa: A.suggestRegime('İstanbul 3. İcra Hukuk'),
     icraCeza: A.suggestRegime('Örnek 1. İcra Ceza Mahkemesi'),
+    icraCezaKisa: A.suggestRegime('İstanbul 2. İcra Ceza'),
+    icraDaire: A.suggestRegime('Anadolu 25. İcra'),
+    icraDairesiTam: A.suggestRegime('İstanbul Anadolu 25. İcra Dairesi'),
     idare: A.suggestRegime('Örnek 4. İdare Mahkemesi'),
     vergi: A.suggestRegime('Örnek 1. Vergi Mahkemesi'),
     bim: A.suggestRegime('İstanbul BİM 3. İdari Dava Dairesi'),
@@ -737,7 +741,11 @@ kontrol('IYUK ivedi/vergi notu, CMK 2.5 belirsiz nokta ve dava türünden varsay
   sureMotoru.cmkTebligTatilde.notes.some(n => n.includes('17. CD 2019/4331 K.')) &&
   sureMotoru.oneriler.ceza.rejim === 'CMK' &&
   sureMotoru.oneriler.icraHukuk.rejim === 'ICRA_MAH' &&
+  sureMotoru.oneriler.icraHukukKisa.rejim === 'ICRA_MAH' &&
   sureMotoru.oneriler.icraCeza.rejim === 'YOK' && sureMotoru.oneriler.icraCeza.note.includes('İcra ceza') &&
+  sureMotoru.oneriler.icraCezaKisa.rejim === 'YOK' &&
+  sureMotoru.oneriler.icraDaire.rejim === 'ICRA_DAIRE' &&
+  sureMotoru.oneriler.icraDairesiTam.rejim === 'ICRA_DAIRE' &&
   sureMotoru.oneriler.idare.rejim === 'IYUK' && sureMotoru.oneriler.vergi.rejim === 'IYUK' &&
   sureMotoru.oneriler.bim.rejim === 'IYUK' && sureMotoru.oneriler.danistay.rejim === 'IYUK' &&
   sureMotoru.oneriler.is.rejim === 'IS_ISCI' &&

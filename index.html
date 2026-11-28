@@ -398,6 +398,8 @@ function suggestRegime(court){
   if(/icra\s*ceza/.test(c))return {rejim:'YOK',note:'İcra ceza mahkemesi süreleri için adli tatil uygulamasını kontrol edin.'};
   // İcra Hukuk → ICRA_MAH (İİK m.18/1 + HMK m.103/1-h)
   if(/icra\s*hukuk/.test(c))return {rejim:'ICRA_MAH',note:''};
+  // İcra Dairesi → ICRA_DAIRE (İİK m.19)
+  if(/(?:^|[\s.])icra(?=\s|$|\.)/.test(c))return {rejim:'ICRA_DAIRE',note:''};
   // İdare / Vergi / BİM / Danıştay → IYUK (İYUK m.8/3, m.61)
   if(/(?:^|\s)bim(?=\s|$)|idare|vergi|danıştay/.test(c))return {rejim:'IYUK',note:''};
   // İş Mahkemesi → seçim zorunlu (işveren: HMK, işçi: IS_ISCI); seçilmezse erken tarih için IS_ISCI
