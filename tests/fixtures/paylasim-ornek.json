@@ -1,0 +1,33 @@
+{
+  "uets": {
+    "text": "Yeni Elektronik Tebligat\nEsas No: 2026/917\nKarar No: 2026/100\nÖrnekköy 9 Asliye Ticaret Mahkemesi\nUlaşma tarihi: 01.12.2026\nBu metin yalnızca uydurma örnektir.",
+    "fileName": "uets-ornek.pdf",
+    "mimeType": "application/pdf",
+    "sourcePkg": "com.ornek.posta",
+    "sourceLabel": "Örnek Posta",
+    "receivedAt": "2026-11-29T08:00:00Z"
+  },
+  "karar": {
+    "text": "Karar No: 2026/100\nÖrnekköy 9 Asliye Ticaret Mahkemesi\nÖrnek karar tebligatı.",
+    "fileName": "karar-ornek.pdf",
+    "receivedAt": "2026-11-29T08:01:00Z"
+  },
+  "bilinmeyenMahkeme": {
+    "text": "Esas No: 2099/3\nMars 3 Sulh Ticaret Mahkemesi\nUydurma örnek.",
+    "fileName": "bilinmeyen-ornek.pdf",
+    "receivedAt": "2026-11-29T08:02:00Z"
+  },
+  "coklu": {
+    "text": "Esas No: 2027/77\nTebligat metni (uydurma).",
+    "fileName": "coklu-ornek.pdf",
+    "receivedAt": "2026-11-29T08:03:00Z"
+  },
+  "turBelirsiz": {
+    "text": "Yeni Elektronik Tebligat\nEsas No: 2026/88\nÖrnekköy 3. Asliye Ceza Mahkemesi\n05.04.2027 tarihinde ulaştı.\nTürü belirlenemeyen uydurma tebligat.",
+    "fileName": "ceza-tebligat-ornek.pdf",
+    "mimeType": "application/octet-stream",
+    "sourcePkg": "com.ornek.posta",
+    "sourceLabel": "Örnek Posta",
+    "receivedAt": "2027-04-05T08:04:00Z"
+  }
+}
