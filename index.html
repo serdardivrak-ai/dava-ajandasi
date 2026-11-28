@@ -100,6 +100,10 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 .party-row.client{background:var(--green-bg);border-left:3px solid var(--green)}
 .code-badge{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
 .fab{position:fixed;right:16px;bottom:16px;border-radius:999px;padding:12px 18px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
+.toast{position:fixed;left:50%;bottom:84px;transform:translateX(-50%) translateY(8px);background:var(--ink);color:var(--bg);padding:8px 14px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:opacity .15s,transform .15s;z-index:50;max-width:calc(100vw - 32px)}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.bridge-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:6px;margin-top:6px;border-top:1px dashed var(--line)}
+.bridge-row .note{font-size:12px}
 </style>
 </head>
 <body>
@@ -225,6 +229,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
           <button class="btn danger sm" id="forceBackupBtn" style="display:none">Yine de yedekle</button>
         </div>
         <div id="folderStatus" class="note mt">Bağlı klasör yok.</div>
+        <div id="folderLastModified" class="note mt"></div>
         <div id="folderWarn" class="warn mt" style="display:none"></div>
         <div id="autoWarn" class="warn mt" style="display:none"></div>
         <div id="backupWarn" class="warn mt" style="display:none"></div>
@@ -267,6 +272,15 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
       <div id="log"></div>
     </div>
     <div class="card">
+      <h2>Ayarlar</h2>
+      <p class="note">Avukat Portalı adresi. Yalnız <code>https://</code> adresleri kabul edilir. Dava kartındaki "Uygulamada aç" düğmesi bu adresi Chrome'da açar.</p>
+      <div class="row">
+        <input id="portalUrl" style="flex:1;min-width:220px" inputmode="url" placeholder="https://avukat.uyap.gov.tr/">
+        <button class="btn" id="portalSave">Kaydet</button>
+      </div>
+      <div id="portalStatus" class="note mt"></div>
+    </div>
+    <div class="card">
       <h2>Deneme</h2>
       <p class="note">Uygulamayı tanımak için uydurma örnek kayıtlar yükler. Gerçek verinizle karışmaması için önce boş ajandada kullanın.</p>
       <button class="btn ghost" id="demo">Örnek veri yükle</button>
@@ -280,6 +294,8 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 
 <button class="btn fab" id="addBtn">+ Kayıt</button>
 
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
 
 <script>
@@ -288,10 +304,22 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 /* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
 const SCHEMA_VERSION=4;
+/* Uygulama köprüleri: paket adları ve portal adresi tek yerde durur.
+   Düğme etiketleri Android'den (PackageManager.getApplicationLabel) okunur; buradakiler yalnız yedek/addır. */
+const APP_BRIDGES={
+  uyap:{pkg:'com.adalet',label:'UYAP'},
+  uyapEditor:{pkg:'tr.gov.uyap.editor',label:'UYAP Editör'},
+  dejure:{pkg:'com.dejure',label:'De Jure'},
+  etebligat:{pkg:'tr.gov.ptt.etebligat',label:'e-Tebligat'},
+  edurusma:{pkg:'tr.gov.adalet.edurusma',label:'e-Duruşma'},
+  avukatPortali:{url:'https://avukat.uyap.gov.tr/',label:'Avukat Portalı'}
+};
 const defaultSettings=()=>({
   calendarIds:[],
   folderUri:'',
   folderName:'',
+  folderLastModified:0,
+  portalUrl:APP_BRIDGES.avukatPortali.url,
   dirHash:'',
   dirFileName:'',
   autoHash:'',
@@ -1154,6 +1182,7 @@ function itemRow(it,opts={}){
   const sub=[it.court,it.no?'E. '+it.no:'',partySum].filter(Boolean).join(' · ');
   const rawEndHtml=(isRealDeadline(it)&&it.rawEnd&&it.rawEnd!==it.date)?`<div class="s">Uzamasız son gün: <b>${esc(shortDate(it.rawEnd))}</b></div>`:'';
   const diffWarnHtml=it.botAppDiffWarn?`<div class="warn" style="margin-top:4px;padding:4px 8px;font-size:12px">${esc(it.botAppDiffWarn)}</div>`:'';
+  const bridgeHtml=(it.type==='sure'||it.type==='durusma')?bridgeRowHtml(it.court,it.no):'';
   const confBtn=needsConfirm(it)?`<button class="btn ghost sm" data-confirm-auto="${it.id}">Teyit ettim</button>`:'';
   const openSrcBtn=isSafeSourceUrl(it.kaynakBaglanti)?`<a class="btn ghost sm" href="${esc(it.kaynakBaglanti)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Kaynağı aç</a>`:'';
   const actBtn=(it.type==='sure'&&!noDead)
@@ -1165,7 +1194,7 @@ function itemRow(it,opts={}){
   return `<div class="${rowCls}" data-id="${it.id}">
     <div class="when">${opts.noDate||!whenDate?'':'<b>'+esc(shortDate(whenDate))+'</b>'}${esc(whenSub)}</div>
     <div class="what"><div class="t">${tag}${it.type==='sure'||it.type==='toplanti'?esc(it.title):''}</div>
-    <div class="s">${esc(sub)||'<i>mahkeme bilgisi yok</i>'}</div>${rawEndHtml}${diffWarnHtml}</div>
+    <div class="s">${esc(sub)||'<i>mahkeme bilgisi yok</i>'}</div>${rawEndHtml}${diffWarnHtml}${bridgeHtml}</div>
     <div class="row">${confBtn}${openSrcBtn}${actBtn}<button class="btn ghost sm" data-edit="${it.id}">Düzenle</button></div></div>`;
 }
 const list=(arr,empty,opts)=>arr.length?arr.map(i=>itemRow(i,opts)).join(''):`<div class="empty">${empty}</div>`;
@@ -1390,6 +1419,7 @@ function openCase(k,editIdx=-1){
 
   $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(c.court)}${c.code?` <span class="code-badge">${esc(c.code)}</span>`:''}</h2>
   <div class="note">Esas no ${esc(c.no||'—')} · ${kindOf(c.court)}${vek?' · <b>'+esc(vek)+'</b>':''}</div>
+  ${bridgeRowHtml(c.court,c.no)}
 
   <div class="mt">
     <b style="font-size:13px">Taraflar</b>
@@ -1428,7 +1458,7 @@ function openCase(k,editIdx=-1){
   <div class="mt"><b style="font-size:13px">Ajanda kayıtları</b>${list(its,'Bu dosyada kayıt yok.')}</div>
   <div class="row mt"><button class="btn" id="cSave">Kaydet</button><button class="btn ghost" id="cAdd">Bu dosyaya kayıt ekle</button><button class="btn danger" id="cDel">Dosyayı sil</button><button class="btn ghost" data-close>Kapat</button></div>`;
   if(!dlg.open)dlg.showModal();
-
+  ensureAppBridges();
   const readMeta=()=>{
     c.vekalet=$('#cVekalet').value.trim();
     c.code=$('#cCode').value.trim();
@@ -1499,6 +1529,156 @@ const getNotifPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capa
 const getAppPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App||null;
 const getFolderPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.DocumentFolder||null;
 const getWidgetPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.WidgetBridge||null;
+const getLauncherPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.AppLauncher||null;
+const getClipboardPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Clipboard||null;
+let bridgeApps={};
+let bridgeLoaded=false;
+let bridgeLoadPromise=null;
+let toastTimer=null;
+
+/* ---------- Uygulama köprüleri ---------- */
+function showToast(msg){
+  const el=$('#toast');if(!el)return;
+  el.textContent=msg;el.classList.add('show');
+  if(toastTimer)clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{el.classList.remove('show');toastTimer=null;},1800);
+}
+function bridgeCopyText(court,no){
+  return [String(court||'').trim(),String(no||'').trim()].filter(Boolean).join(' ');
+}
+function isHttpsUrl(url){
+  try{
+    const u=new URL(String(url||'').trim());
+    return u.protocol==='https:'&&Boolean(u.hostname);
+  }catch(e){return false;}
+}
+function portalUrl(){
+  ensureSettingsDefaults(S);
+  return String(S.settings.portalUrl||APP_BRIDGES.avukatPortali.url).trim();
+}
+function bridgeRowInner(court,no){
+  if(!bridgeCopyText(court,no))return '';
+  const attrs=`data-court="${esc(court)}" data-no="${esc(no)}"`;
+  const btns=[`<button class="btn ghost sm" data-bridge-copy ${attrs}>Esas noyu kopyala</button>`];
+  if(getLauncherPlugin()){
+    for(const [key,def] of Object.entries(APP_BRIDGES)){
+      if(def.pkg){
+        const st=bridgeApps[key];
+        if(st&&st.installed){
+          btns.push(`<button class="btn sm" data-bridge-launch="${esc(key)}" ${attrs}>${esc(st.label||def.label)}</button>`);
+        }
+      }else if(def.url&&isHttpsUrl(portalUrl())){
+        btns.push(`<button class="btn sm" data-bridge-launch="${esc(key)}" ${attrs}>${esc(def.label)}</button>`);
+      }
+    }
+  }
+  return btns.join('');
+}
+function bridgeRowHtml(court,no){
+  if(!bridgeCopyText(court,no))return '';
+  return `<div class="bridge-row" data-bridge-row data-court="${esc(court)}" data-no="${esc(no)}"><span class="note">Uygulamada aç:</span>${bridgeRowInner(court,no)}</div>`;
+}
+function updateBridgeRows(){
+  document.querySelectorAll('[data-bridge-row]').forEach(el=>{
+    el.innerHTML=bridgeRowInner(el.dataset.court||'',el.dataset.no||'');
+  });
+}
+async function refreshAppBridges(){
+  const launcher=getLauncherPlugin();
+  const next={};
+  for(const [key,def] of Object.entries(APP_BRIDGES)){
+    if(!def.pkg)continue;
+    if(!launcher||!launcher.isInstalled){
+      next[key]={installed:false,label:def.label};
+      continue;
+    }
+    try{
+      const res=await launcher.isInstalled({pkg:def.pkg});
+      const installed=Boolean(res&&res.installed);
+      let label=def.label;
+      if(installed&&launcher.label){
+        try{
+          const lr=await launcher.label({pkg:def.pkg});
+          if(lr&&lr.label)label=String(lr.label);
+        }catch(e){}
+      }
+      next[key]={installed,label};
+    }catch(e){
+      next[key]={installed:false,label:def.label};
+    }
+  }
+  bridgeApps=next;bridgeLoaded=true;
+  updateBridgeRows();
+  return bridgeApps;
+}
+function ensureAppBridges(){
+  if(bridgeLoaded)return Promise.resolve(bridgeApps);
+  if(bridgeLoadPromise)return bridgeLoadPromise;
+  bridgeLoadPromise=refreshAppBridges().catch(()=>{bridgeLoaded=true;return bridgeApps;}).finally(()=>{bridgeLoadPromise=null;});
+  return bridgeLoadPromise;
+}
+async function copyEsasNo(court,no){
+  const text=bridgeCopyText(court,no);
+  if(!text)throw new Error('Kopyalanacak esas no yok.');
+  const clip=getClipboardPlugin();
+  if(clip&&clip.write){
+    try{
+      await clip.write({string:text});
+      return text;
+    }catch(e){}
+  }
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    try{
+      await navigator.clipboard.writeText(text);
+      return text;
+    }catch(e){}
+  }
+  const ta=document.createElement('textarea');
+  ta.value=text;ta.setAttribute('readonly','');
+  ta.style.position='fixed';ta.style.opacity='0';
+  document.body.appendChild(ta);ta.select();
+  let ok=false;
+  try{ok=document.execCommand('copy');}finally{ta.remove();}
+  if(!ok)throw new Error('Pano erişimi yok.');
+  return text;
+}
+async function openBridgeUrl(url){
+  if(!isHttpsUrl(url))throw new Error('Yalnız https:// adresleri açılabilir.');
+  const launcher=getLauncherPlugin();
+  if(!launcher||!launcher.openUrl)throw new Error('Bağlantı açma yalnızca Android uygulamasında çalışır.');
+  return launcher.openUrl({url:String(url).trim()});
+}
+async function launchBridge(key,court,no){
+  const def=APP_BRIDGES[key];
+  if(!def)throw new Error('Bilinmeyen uygulama.');
+  await copyEsasNo(court,no);
+  showToast('Esas no kopyalandı');
+  const launcher=getLauncherPlugin();
+  if(!launcher)throw new Error('Uygulama açma yalnızca Android uygulamasında çalışır.');
+  if(def.pkg){
+    return launcher.launch({pkg:def.pkg});
+  }
+  return openBridgeUrl(portalUrl());
+}
+async function refreshFolderInfo(){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!folder.folderInfo||!uri)return {skipped:true,reason:'unbound'};
+  try{
+    const res=await folder.folderInfo({uri});
+    const ts=Number(res&&res.lastModified)||0;
+    if(ts>0){S.settings.folderLastModified=ts;save();}
+    refreshNativeUI();
+    return res||{};
+  }catch(err){
+    const msg='Klasör bilgisi okunamadı: '+(err&&err.message?err.message:String(err));
+    S.settings.folderError=msg;
+    save();refreshNativeUI();
+    return {err:msg};
+  }
+}
+
 let cachedCalendars=[];
 let boundAppPlugin=null;
 const NOTIF_CHANNEL_ID='dava-ajandasi-hatirlatma';
@@ -1868,6 +2048,7 @@ async function bindDocumentFolder(){
     const dir=await syncDirectoryFromFolder({reason:'klasör bağlama'});
     const auto=await syncAutoDeadlinesFromFolder({reason:'klasör bağlama'});
     const backup=await backupToFolder({reason:'klasör bağlama'});
+    await refreshFolderInfo();
     return {ok:true,uri:S.settings.folderUri,name:S.settings.folderName,dir,auto,backup};
   }catch(err){
     const msg='Drive klasörü bağlanamadı: '+(err&&err.message?err.message:String(err));
@@ -2234,6 +2415,7 @@ async function handleAppResume({nowMs=Date.now(),force=false}={}){
   }
   const dir=await syncDirectoryFromFolder({reason:'öne gelme'});
   const auto=await syncAutoDeadlinesFromFolder({reason:'öne gelme'});
+  await refreshFolderInfo();
   await syncNotifications({askPermission:false});
   return {skipped:false,cal,dir,auto,backup};
 }
@@ -2266,6 +2448,13 @@ function refreshNativeUI(){
       $('#folderStatus').textContent=parts.join(' · ');
     }
   }
+  if($('#folderLastModified')){
+    const ts=Number(S.settings.folderLastModified)||0;
+    $('#folderLastModified').textContent=hasBound
+      ?(ts?('Ajanda verisi klasörü en son değişme zamanı: '+new Date(ts).toLocaleString('tr-TR',{dateStyle:'medium',timeStyle:'short'})):'Ajanda verisi klasörü en son değişme zamanı: henüz okunmadı')
+      :'Ajanda verisi klasörü en son değişme zamanı: bağlı klasör yok';
+  }
+  if($('#portalUrl'))$('#portalUrl').value=portalUrl();
   if($('#folderWarn')){
     const w=S.settings.folderError||'';
     $('#folderWarn').textContent=w;
@@ -2289,10 +2478,12 @@ function refreshNativeUI(){
       ?`Sabah özeti ${S.settings.morningSummary.time} için açık (${cnt} dolu gün).`
       :'Sabah özeti kapalı.';
   }
+  ensureAppBridges();
 }
 
 async function initNative(){
   refreshNativeUI();
+  await ensureAppBridges();
   const appPlugin=getAppPlugin();
   if(appPlugin&&appPlugin.addListener&&appPlugin!==boundAppPlugin){
     boundAppPlugin=appPlugin;
@@ -2309,6 +2500,7 @@ async function initNative(){
   if(getFolderPlugin()&&S.settings&&S.settings.folderUri){
     await syncDirectoryFromFolder({reason:'açılış'});
     await syncAutoDeadlinesFromFolder({reason:'açılış'});
+    await refreshFolderInfo();
   }
   await syncWidgetSummary();
 }
@@ -2451,7 +2643,7 @@ $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
 $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'taraf csv içe aktarma öncesi'});const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
   renderDirectoryReport(rep);render();};
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
-if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});};
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await refreshFolderInfo();};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
 if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
 if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
@@ -2465,6 +2657,43 @@ const saveMorningPrefs=()=>{
 };
 if($('#morningEnabled'))$('#morningEnabled').onchange=saveMorningPrefs;
 if($('#morningTime'))$('#morningTime').onchange=saveMorningPrefs;
+if($('#portalSave'))$('#portalSave').onclick=()=>{
+  ensureSettingsDefaults(S);
+  const val=String($('#portalUrl').value||'').trim();
+  if(!isHttpsUrl(val)){
+    if($('#portalStatus'))$('#portalStatus').textContent='Adres https:// ile başlamalı.';
+    alertBox('Avukat Portalı adresi https:// ile başlamalı.');
+    return;
+  }
+  S.settings.portalUrl=val;
+  save();
+  updateBridgeRows();
+  if($('#portalStatus'))$('#portalStatus').textContent='Avukat Portalı adresi kaydedildi.';
+  showToast('Kaydedildi');
+};
+document.addEventListener('click',async e=>{
+  const copyBtn=e.target.closest('[data-bridge-copy]');
+  if(copyBtn){
+    e.preventDefault();
+    try{
+      await copyEsasNo(copyBtn.dataset.court,copyBtn.dataset.no);
+      showToast('Esas no kopyalandı');
+    }catch(err){
+      alertBox('Esas no kopyalanamadı: '+(err&&err.message?err.message:String(err)));
+    }
+    return;
+  }
+  const launchBtn=e.target.closest('[data-bridge-launch]');
+  if(launchBtn){
+    e.preventDefault();
+    try{
+      await launchBridge(launchBtn.dataset.bridgeLaunch,launchBtn.dataset.court,launchBtn.dataset.no);
+    }catch(err){
+      alertBox('Uygulama açılamadı: '+(err&&err.message?err.message:String(err)));
+      refreshAppBridges();
+    }
+  }
+});
 $('#clearDir').onclick=()=>confirmBox('Taraf rehberi silinsin mi? (Dava kartlarındaki mevcut bilgiler korunur.)',()=>{clearDirectory();renderDirectoryReport(null);render();});
 $('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify(exportBackupObj(),null,1),'application/json');
 $('#expIcs').onclick=()=>download('dava-ajandasi-'+todayS()+'.ics',toICS(),'text/calendar');
@@ -2521,7 +2750,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,get S(){return S;},get bridgeApps(){return bridgeApps;}};
 })();
 </script>
 </body>

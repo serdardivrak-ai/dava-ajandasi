@@ -9,6 +9,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(CalendarReaderPlugin.class);
         registerPlugin(DocumentFolderPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(AppLauncherPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
