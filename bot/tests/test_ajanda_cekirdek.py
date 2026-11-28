@@ -117,6 +117,12 @@ class TurBelirsiz(unittest.TestCase):
         self.assertEqual(ist, [])
         self.assertEqual(ck.disa_aktar(k[0])["islem"], ck.TUR_BELIRSIZ)
 
+    def test_is_belirlenemedi_baslatildi_notu_yok(self):
+        isler = [{"kimlik": "y", "is": "İş belirlenemedi", "sure": {"miktar": 2, "birim": "hafta"},
+                  "baslangicOlayi": {"kod": "unknown"}}]
+        k, _ = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
+        self.assertFalse(any("başlatıldı" in n for n in k[0]["notlar"]))
+
     def test_birim_bilinmiyorsa_hesap_yok(self):
         isler = [{"kimlik": "x2", "is": "Bir şey", "sure": {"miktar": 3, "birim": "iş günü"}}]
         k, ist = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))

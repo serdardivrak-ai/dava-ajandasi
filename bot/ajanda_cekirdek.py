@@ -247,6 +247,7 @@ def dejure_tebligat_kayitlari(ozet: dict, detay: dict, mail: dict | None, uretim
         })
         if "belirlenemedi" in _sade(i.get("is") or "") or not (i.get("is") or "").strip():
             # İşin türü belli değilse süre tahmini yapılmaz (kullanıcı kuralı: tür belirsizse tahmin yok).
+            k["notlar"] = [n for n in k["notlar"] if "tebliğ tarihinden başlatıldı" not in n]
             k["notlar"].append(f"De Jure işin türünü belirleyemedi ({sure.get('etiket') or ''} önerdi); son gün hesaplanmadı.")
         elif baslangic:
             k["motor_istegi"] = {"baslangic": baslangic, "miktar": int(miktar), "birim": birim, "mahkeme": mahkeme}
