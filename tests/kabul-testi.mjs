@@ -2406,6 +2406,87 @@ sayfa.on('pageerror', e => _errs.push(e.message));
 
 await sayfa.setViewportSize({ width: 1280, height: 800 });
 sayfa.removeListener('pageerror', () => {});
+// --- taraf eslesme testleri ---
+// 1) Taraf eşleşme: sayıdan sonra nokta
+{
+  const r = await sayfa.evaluate(() => window.__ajanda.courtsMatch('İstanbul 30 Asliye Ticaret Mahkemesi', 'İstanbul 30. Asliye Ticaret Mahkemesi'));
+  kontrol('Taraf eşleşme: sayıdan sonra nokta', r === true, String(r));
+}
+
+// 2) Taraf eşleşme: Yok yer tutucusu
+{
+  const r1 = await sayfa.evaluate(() => window.__ajanda.courtsMatch('Suşehri Yok Asliye Ceza Mahkemesi', 'Suşehri Asliye Ceza Mahkemesi'));
+  const r2 = await sayfa.evaluate(() => window.__ajanda.courtsMatch('İstanbul Anadolu Gayrimenkul Satış Yok İcra Dairesi', 'İstanbul Anadolu Gayrimenkul Satış İcra Dairesi'));
+  kontrol('Taraf eşleşme: Yok yer tutucusu', r1 === true && r2 === true, JSON.stringify({ r1, r2 }));
+}
+
+// 3) Taraf eşleşme: BAM kısaltma ve sıra
+{
+  const r = await sayfa.evaluate(() => window.__ajanda.courtsMatch('Denizli 7 Bölge Adliye Mah. Hukuk Dairesi', 'Denizli Bölge Adliye Mahkemesi 7. Hukuk Dairesi'));
+  kontrol('Taraf eşleşme: BAM kısaltma ve sıra', r === true, String(r));
+}
+
+// 4) Taraf eşleşme: farklı daire numarası eşleşmez
+{
+  const r1 = await sayfa.evaluate(() => window.__ajanda.courtsMatch('Anadolu 1. Ağır Ceza Mahkemesi', 'Anadolu 18. Ağır Ceza Mahkemesi'));
+  const r2 = await sayfa.evaluate(() => window.__ajanda.courtsMatch('2. Çocuk Ağır Ceza Mahkemesi', '42. Asliye Ceza Mahkemesi'));
+  kontrol('Taraf eşleşme: farklı daire numarası eşleşmez', r1 === false && r2 === false, JSON.stringify({ r1, r2 }));
+}
+
+// 5) Taraf eşleşme: eski tarafsız kart doldurulur
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.directory = { items: [], lastImport: null };
+    const entry = { court: 'M', no: '2026/1', parties: [{ ad: 'X Taraf', rol: 'davacı', muvekkil: true }], otherParties: [], code: 'C1', vekalet: '', takip: '', uyapStatus: '', source: '' };
+    S.directory.items.push(entry);
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const ret = A.backfillPartiesFromDirectory();
+    const filled = S.cases[ck].parties.length > 0;
+    return { ret, filled };
+  });
+  kontrol('Taraf eşleşme: eski tarafsız kart doldurulur', r.ret === 1 && r.filled, JSON.stringify(r));
+}
+
+// 6) Taraf eşleşme: belirsiz eşleşmede dokunulmaz
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.directory = { items: [], lastImport: null };
+    S.directory.items.push({ court: 'İstanbul 1. Asliye Hukuk Mahkemesi', no: '2026/9', parties: [{ ad: 'A', rol: 'davacı', muvekkil: true }], otherParties: [], code: '', vekalet: '', takip: '', uyapStatus: '', source: '' });
+    S.directory.items.push({ court: 'İstanbul 2. Asliye Hukuk Mahkemesi', no: '2026/9', parties: [{ ad: 'B', rol: 'davacı', muvekkil: true }], otherParties: [], code: '', vekalet: '', takip: '', uyapStatus: '', source: '' });
+    const ck = A.caseKey('Asliye Hukuk Mahkemesi', '2026/9');
+    S.cases[ck] = { court: 'Asliye Hukuk Mahkemesi', no: '2026/9', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const ret = A.backfillPartiesFromDirectory();
+    const stillEmpty = S.cases[ck].parties.length === 0;
+    return { ret, stillEmpty };
+  });
+  kontrol('Taraf eşleşme: belirsiz eşleşmede dokunulmaz', r.stillEmpty, JSON.stringify(r));
+}
+
+// 7) Davalar: eksik taraf sayacı
+{
+  await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.directory = { items: [], lastImport: null };
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    A.setView('davalar');
+  });
+  await sayfa.waitForTimeout(50);
+  const label = await sayfa.evaluate(() => {
+    const cb = document.querySelector('#caseMissingParties');
+    return cb && cb.closest('label') ? cb.closest('label').textContent : '';
+  });
+  kontrol('Davalar: eksik taraf sayacı', label.includes('Taraf bilgisi eksik (1)'), JSON.stringify({ label }));
+}
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);

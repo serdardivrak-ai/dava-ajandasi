@@ -720,7 +720,13 @@ function itemKey(it){
 }
 
 function normCourtCore(court){
-  return norm(court).replace(/(?:^|\s)(?:mahkemesi|dairesi)(?=\s|$)/g,' ').replace(/\s+/g,' ').trim();
+  let t=norm(court);
+  t=t.replace(/â/g,'a').replace(/Â/g,'a').replace(/î/g,'i').replace(/Î/g,'i').replace(/û/g,'u').replace(/Û/g,'u');
+  t=t.replace(/\bmah\.?(?=\s|$)/gi,'mahkemesi');
+  t=t.replace(/\byok\b/g,' ');
+  t=t.replace(/(\d+)\./g,'$1');
+  t=t.replace(/(?:^|\s)(?:mahkemesi|dairesi)(?=\s|$)/g,' ');
+  return t.replace(/\s+/g,' ').trim();
 }
 function courtContains(longer,shorter){
   if(!longer||!shorter||longer.length<=shorter.length)return false;
@@ -729,7 +735,11 @@ function courtContains(longer,shorter){
 function courtsMatch(a,b){
   const ca=normCourtCore(a),cb=normCourtCore(b);
   if(!ca||!cb)return false;
-  return ca===cb||courtContains(ca,cb)||courtContains(cb,ca);
+  if(ca===cb||courtContains(ca,cb)||courtContains(cb,ca))return true;
+  const sa=new Set(ca.split(/\s+/).filter(Boolean));
+  const sb=new Set(cb.split(/\s+/).filter(Boolean));
+  if(sa.size>0&&sa.size===sb.size&&[...sa].every(w=>sb.has(w)))return true;
+  return false;
 }
 function findMatchingRecord(court,no,candidates){
   const cleanNo=String(no||'').trim();
@@ -888,6 +898,26 @@ function ensureCase(court,no){
     S.cases[k]=c;
   }
   return k;
+}
+function backfillPartiesFromDirectory(){
+  if(!S.directory||!Array.isArray(S.directory.items)||!S.directory.items.length)return 0;
+  let count=0;
+  for(const c of Object.values(S.cases)){
+    normalizeCaseObj(c);
+    const hasParties=(Array.isArray(c.parties)&&c.parties.length>0)||Boolean(String(c.client||'').trim())||Boolean(String(c.opponent||'').trim());
+    if(hasParties)continue;
+    const found=findMatchingRecord(c.court,c.no,S.directory.items);
+    if(found.status==='exact'||found.status==='fuzzy'){
+      const res=applyDirectoryEntryToCase(c,found.match);
+      if(res&&res.filled)count++;
+    }
+  }
+  if(count>0){
+    S.log.unshift({at:new Date().toISOString(),msg:`Taraf rehberi: ${count} eski kart dolduruldu`});
+    S.log=S.log.slice(0,30);
+    save();
+  }
+  return count;
 }
 
 function migrateCases(casesObj){
@@ -1086,6 +1116,7 @@ function importDirectoryRows(rows,opts={}){
   }
   S.directory.items=[...dirMap.values()];
   S.directory.lastImport=new Date().toISOString();
+  try{backfillPartiesFromDirectory();}catch(e){}
   const prefix=opts.logPrefix||'Taraf rehberi';
   let msg=`${prefix}: ${rep.filled} kart dolduruldu, ${rep.directoryOnly} dosya rehbere alındı`;
   if(rep.conflicts.length)msg+=`, ${rep.conflicts.length} farklı bilgi`;
@@ -1591,6 +1622,9 @@ function renderTakvim(){
 
 function renderDavalar(){
   const q=norm($('#caseQ').value),kd=$('#caseKind').value,missingOnly=Boolean($('#caseMissingParties')&&$('#caseMissingParties').checked),t=todayS();
+  const missingCount=Object.values(S.cases).filter(c=>{normalizeCaseObj(c);return !((c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim()));}).length;
+  const cbLabel=document.querySelector('#caseMissingParties')&&document.querySelector('#caseMissingParties').closest('label');
+  if(cbLabel){cbLabel.lastChild.textContent=' Taraf bilgisi eksik ('+missingCount+')';}
   const arr=Object.entries(S.cases).map(([k,c])=>{
     normalizeCaseObj(c);
     const its=S.items.filter(i=>i.caseKey===k);
@@ -1606,6 +1640,11 @@ function renderDavalar(){
     try{
       const partySum=casePartySummary(x.c);
       const ct=x.kind;
+      let mismatchNote='';
+      if(!x.hasParties && S.directory && Array.isArray(S.directory.items)){
+        const sameNo=S.directory.items.filter(e=>String(e.no||'').trim()===String(x.c.no||'').trim() && !courtsMatch(e.court,x.c.court));
+        if(sameNo.length)mismatchNote='Rehberde aynı esas no farklı mahkemeyle var: '+sameNo[0].court;
+      }
       const badgeLabel=ct==='ceza'?'CEZA':ct==='icra'?'İCRA':'HUKUK';
       const nextHtml=x.next?'Sonraki: <b>'+esc(shortDate(x.next.date))+' '+esc(x.next.time)+'</b> '+esc(TYPES[x.next.type]):'<span class="note">İleri tarihli duruşma yok</span>';
       const open0=x.open[0];
@@ -1615,6 +1654,7 @@ function renderDavalar(){
       <div class="t" style="font-weight:600">${esc(x.c.court||'Mahkeme belirtilmemiş')}${x.c.code?` <span class="code-badge">${esc(x.c.code)}</span>`:''}</div>
       <div class="note">E. ${esc(x.c.no||'—')} · <span class="tag type-${ct}">${badgeLabel}</span></div>
       ${partySum?`<div style="font-size:13px;margin-top:4px">${esc(partySum)}</div>`:''}
+      ${mismatchNote?`<div class="note" style="margin-top:4px">${esc(mismatchNote)}</div>`:''}
       <div class="mt" style="font-size:13px">${nextHtml}${openHtml? (x.next?'<br>':'')+openHtml:''}</div></div>`;
     }catch(e){
       return `<div class="card case">Bu kayıt gösterilemedi</div>`;
@@ -3213,6 +3253,7 @@ async function syncDirectoryFromFolder({reason='otomatik'}={}){
     S.settings.dirFileName=res.name||'';
     save();
     renderDirectoryReport(rep);
+    try{backfillPartiesFromDirectory();}catch(e){}
     render();
     return {updated:true,hash,fileName:res.name||'',rep};
   }catch(err){
@@ -3947,9 +3988,10 @@ if(statsEl)statsEl.addEventListener('click',e=>{
   if(!btn)return;
   setView(btn.dataset.view);
 });
+try{backfillPartiesFromDirectory();}catch(e){}
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
