@@ -84,6 +84,8 @@ label{font-size:13px;color:var(--muted);display:flex;flex-direction:column;gap:3
 dialog{border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--ink);padding:16px;width:min(560px,calc(100vw - 32px))}
 dialog::backdrop{background:rgba(0,0,0,.4)}
 .done .t{text-decoration:line-through;opacity:.6}
+.item.muted-row{opacity:.65}
+.item.missing-src{opacity:.6;filter:grayscale(.4)}
 table{border-collapse:collapse;width:100%;font-size:13px}
 td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
 .mt{margin-top:12px}
@@ -123,6 +125,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     <div class="card"><h2>Bugün</h2><div id="todayList"></div></div>
     <div class="card"><h2>Önümüzdeki 7 gün</h2><div id="weekList"></div></div>
     <div class="card"><h2>Kritik süreler</h2><div id="critList"></div></div>
+    <div class="card"><h2>Kontrol et</h2><div id="checkList"></div></div>
     <div class="card"><h2>Saat çakışmaları</h2><div id="confList"></div></div>
   </div>
 </section>
@@ -211,7 +214,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     </div>
     <div class="card">
       <h2>Drive klasörü ve otomatik yedek</h2>
-      <p class="note">Taraf rehberi (<code>dava-taraflari*.csv</code>) bu klasörden yenilenir ve tek dosyalı yedek (<code>dava-ajandasi-yedek.json</code>) aynı klasörde güncellenir.</p>
+      <p class="note">Taraf rehberi (<code>dava-taraflari*.csv</code>) ve otomatik süreler (<code>otomatik-sureler*.json</code>) bu klasörden okunur; tek dosyalı yedek (<code>dava-ajandasi-yedek.json</code>) aynı klasörde güncellenir.</p>
       <div id="folderBrowserInfo" class="note">Klasör bağlantısı Android uygulamasında çalışır. Tarayıcıda aşağıdaki CSV ve JSON araçlarını kullanabilirsiniz.</div>
       <div id="folderNativeBox" style="display:none">
         <div class="row">
@@ -222,6 +225,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
         </div>
         <div id="folderStatus" class="note mt">Bağlı klasör yok.</div>
         <div id="folderWarn" class="warn mt" style="display:none"></div>
+        <div id="autoWarn" class="warn mt" style="display:none"></div>
         <div id="backupWarn" class="warn mt" style="display:none"></div>
       </div>
     </div>
@@ -289,6 +293,10 @@ const defaultSettings=()=>({
   folderName:'',
   dirHash:'',
   dirFileName:'',
+  autoHash:'',
+  autoFileName:'',
+  autoLastImport:'',
+  autoWarning:'',
   lastCalReadAt:0,
   lastAutoBackupDate:'',
   lastAutoBackupAt:'',
@@ -1104,34 +1112,71 @@ function conflicts(){
 const confIds=()=>{const s=new Set();conflicts().forEach(c=>{if(c.diff<=15){s.add(c.a.id);s.add(c.b.id);}});return s;};
 
 /* ---------- Görünüm parçaları ---------- */
+const AUTO_DEADLINES_PATTERN='otomatik-sureler*.json';
+const AUTO_SOURCE_LABELS={'dejure-tebligat':'De Jure tebligat','uets-mail':'UETS e-posta','dejure-icra':'De Jure icra','dejure-durusma':'De Jure duruşma'};
+const isAutoCheck=it=>Boolean(it&&it.otomatik&&it.durum==='tur_belirsiz');
+const isAutoNoDeadline=it=>Boolean(it&&it.otomatik&&it.durum==='sure_yok');
+const isRealDeadline=it=>Boolean(it&&it.type==='sure'&&!isAutoCheck(it)&&!isAutoNoDeadline(it));
+const needsConfirm=it=>Boolean(it&&it.otomatik&&it.guven==='dusuk'&&!it.confirmed);
+const isSafeSourceUrl=u=>typeof u==='string'&&u.startsWith('https://mail.google.com/');
+
+function confirmAutoItem(itemId){
+  const it=S.items.find(i=>i.id===itemId);
+  if(!it)return false;
+  it.confirmed=true;
+  it.confirmedAt=new Date().toISOString();
+  save();
+  syncNotifications({askPermission:false}).catch(()=>{});
+  return true;
+}
+
 function itemRow(it,opts={}){
   const c=it.caseKey&&S.cases[it.caseKey];
-  const left=daysBetween(todayS(),it.date);
+  const chk=isAutoCheck(it),noDead=isAutoNoDeadline(it);
+  const left=(!chk&&!noDead&&it.date)?daysBetween(todayS(),it.date):null;
   let tag='';
-  if(it.type==='sure'&&!it.done){tag=left<0?'<span class="tag red">süresi geçti</span>':left<=3?`<span class="tag red">${left===0?'bugün':left+' gün'}</span>`:left<=7?`<span class="tag amber">${left} gün</span>`:'';}
-  if(it.type==='sure'&&!it.done&&isOff(parseD(it.date))){let d=parseD(it.date);while(isOff(d))d=addDays(d,1);tag+=`<span class="tag amber">tatil günü, son gün ${esc(shortDate(ymd(d)))} olabilir</span>`;}
+  if(it.otomatik)tag+='<span class="tag">Otomatik</span>';
+  const srcLbl=AUTO_SOURCE_LABELS[it.kaynak];
+  if(srcLbl)tag+=`<span class="tag">${esc(srcLbl)}</span>`;
+  if(needsConfirm(it))tag+='<span class="tag amber">Teyit bekliyor</span>';
+  if(chk&&!it.done)tag+='<span class="tag red">Kontrol et</span>';
+  if(noDead)tag+='<span class="tag">Süre yok</span>';
+  if(it.missingFromSource)tag+='<span class="tag">Kaynakta artık yok</span>';
+  if(isRealDeadline(it)&&!it.done&&left!==null){
+    tag+=left<0?'<span class="tag red">süresi geçti</span>':left<=3?`<span class="tag red">${left===0?'bugün':left+' gün'}</span>`:left<=7?`<span class="tag amber">${left} gün</span>`:'';
+  }
+  if(isRealDeadline(it)&&!it.done&&it.date&&isOff(parseD(it.date))){
+    let d=parseD(it.date);while(isOff(d))d=addDays(d,1);tag+=`<span class="tag amber">tatil günü, son gün ${esc(shortDate(ymd(d)))} olabilir</span>`;
+  }
   if(it.done)tag='<span class="tag green">tamamlandı</span>';
   const partySum=c?casePartySummary(c):'';
   const sub=[it.court,it.no?'E. '+it.no:'',partySum].filter(Boolean).join(' · ');
-  const rawEndHtml=(it.type==='sure'&&it.rawEnd&&it.rawEnd!==it.date)?`<div class="s">Uzamasız son gün: <b>${esc(shortDate(it.rawEnd))}</b></div>`:'';
-  const actBtn=it.type==='sure'
+  const rawEndHtml=(isRealDeadline(it)&&it.rawEnd&&it.rawEnd!==it.date)?`<div class="s">Uzamasız son gün: <b>${esc(shortDate(it.rawEnd))}</b></div>`:'';
+  const diffWarnHtml=it.botAppDiffWarn?`<div class="warn" style="margin-top:4px;padding:4px 8px;font-size:12px">${esc(it.botAppDiffWarn)}</div>`:'';
+  const confBtn=needsConfirm(it)?`<button class="btn ghost sm" data-confirm-auto="${it.id}">Teyit ettim</button>`:'';
+  const openSrcBtn=isSafeSourceUrl(it.kaynakBaglanti)?`<a class="btn ghost sm" href="${esc(it.kaynakBaglanti)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Kaynağı aç</a>`:'';
+  const actBtn=(it.type==='sure'&&!noDead)
     ?(it.done?`<button class="btn ghost sm" data-undo-done="${it.id}">Geri al</button>`:`<button class="btn sm" data-do-action="${it.id}">İşlemi yaptım</button>`)
     :'';
-  return `<div class="item ${it.done?'done':''}" data-id="${it.id}">
-    <div class="when">${opts.noDate?'':'<b>'+esc(shortDate(it.date))+'</b>'}${esc(it.time||(it.type==='sure'?'son gün':''))}</div>
-    <div class="what"><div class="t"><span class="tag">${esc(TYPES[it.type]||it.type)}</span>${it.type==='sure'||it.type==='toplanti'?esc(it.title):''} ${tag}</div>
-    <div class="s">${esc(sub)||'<i>mahkeme bilgisi yok</i>'}</div>${rawEndHtml}</div>
-    <div class="row">${actBtn}<button class="btn ghost sm" data-edit="${it.id}">Düzenle</button></div></div>`;
+  const whenDate=it.date||(it.tebligTarihi||'');
+  const whenSub=chk?'tebliğ (kontrol)':(noDead?'tebliğ (bilgi)':(it.time||(it.type==='sure'?'son gün':'')));
+  const rowCls=['item',it.done?'done':'',noDead?'muted-row':'',it.missingFromSource?'missing-src':''].filter(Boolean).join(' ');
+  return `<div class="${rowCls}" data-id="${it.id}">
+    <div class="when">${opts.noDate||!whenDate?'':'<b>'+esc(shortDate(whenDate))+'</b>'}${esc(whenSub)}</div>
+    <div class="what"><div class="t">${tag}${it.type==='sure'||it.type==='toplanti'?esc(it.title):''}</div>
+    <div class="s">${esc(sub)||'<i>mahkeme bilgisi yok</i>'}</div>${rawEndHtml}${diffWarnHtml}</div>
+    <div class="row">${confBtn}${openSrcBtn}${actBtn}<button class="btn ghost sm" data-edit="${it.id}">Düzenle</button></div></div>`;
 }
 const list=(arr,empty,opts)=>arr.length?arr.map(i=>itemRow(i,opts)).join(''):`<div class="empty">${empty}</div>`;
-const sortDT=(a,b)=>(a.date+(a.time||'99')).localeCompare(b.date+(b.time||'99'));
+const sortDT=(a,b)=>((a.date||a.tebligTarihi||'9999')+(a.time||'99')).localeCompare((b.date||b.tebligTarihi||'9999')+(b.time||'99'));
 
 function renderOzet(){
   const t=todayS(),w=ymd(addDays(new Date(),7));
   const ev=S.items.filter(i=>i.type!=='sure');
   const hear=ev.filter(i=>i.date>=t);
-  const sure=S.items.filter(i=>i.type==='sure'&&!i.done);
+  const sure=S.items.filter(i=>isRealDeadline(i)&&!i.done);
   const crit=sure.filter(i=>i.date<=w).sort(sortDT);
+  const checks=S.items.filter(i=>isAutoCheck(i)&&!i.done).sort(sortDT);
   const conf=conflicts().filter(c=>c.a.date>=t);
   $('#stats').innerHTML=[
     [Object.keys(S.cases).length,'dava dosyası'],[hear.length,'yaklaşan duruşma/işlem'],
@@ -1140,6 +1185,7 @@ function renderOzet(){
   $('#todayList').innerHTML=list(S.items.filter(i=>i.date===t).sort(sortDT),'Bugün kayıt yok.',{noDate:true});
   $('#weekList').innerHTML=list(ev.filter(i=>i.date>t&&i.date<=w).sort(sortDT),'Önümüzdeki 7 günde duruşma yok.');
   $('#critList').innerHTML=list(crit,'7 gün içinde dolan veya geçmiş süre yok.');
+  if($('#checkList'))$('#checkList').innerHTML=list(checks,'Kontrol edilecek otomatik kayıt yok.');
   $('#confList').innerHTML=conf.length?conf.map(c=>`<div class="item"><div class="when"><b>${esc(shortDate(c.a.date))}</b>${esc(c.a.time)} / ${esc(c.b.time)}</div><div class="what"><div class="t">${c.diff===0?'<span class="tag red">aynı saat</span>':`<span class="tag ${c.diff<=15?'red':'amber'}">${c.diff} dk arayla</span>`}</div><div class="s">${esc(c.a.court)} (${esc(c.a.no)})<br>${esc(c.b.court)} (${esc(c.b.no)})</div></div></div>`).join(''):'<div class="empty">Çakışma yok.</div>';
   const ls=S.lastSync?new Date(S.lastSync):null;
   $('#syncInfo').textContent=ls?'Son içe aktarma: '+ls.toLocaleString('tr-TR',{dateStyle:'medium',timeStyle:'short'}):'Henüz veri yok';
@@ -1248,6 +1294,16 @@ function confirmBox(msg,yes){$('#dlgBody').innerHTML=`<p>${esc(msg)}</p><div cla
 function editItem(id){
   const it=id?S.items.find(i=>i.id===id):{type:'durusma',date:selDay||todayS(),time:'10:00',title:'',court:'',no:'',notes:''};
   if(!it)return;
+  const srcLbl=AUTO_SOURCE_LABELS[it.kaynak]||it.kaynak||'';
+  const autoMetaHtml=(it.otomatik||it.autoMerged)?`<div class="rep-details mt" style="font-size:12px">
+    <div><b>Otomatik kaynak:</b> ${esc(srcLbl)}${it.evrakTuru?' · Evrak: '+esc(it.evrakTuru):''}${it.barkod?' · Barkod: '+esc(it.barkod):''}</div>
+    ${it.tebligTarihi?`<div><b>Tebliğ:</b> ${esc(trDate(it.tebligTarihi))}${it.botSonGun?' · Bot son gün: '+esc(trDate(it.botSonGun)):''}</div>`:''}
+    ${it.botAppDiffWarn?`<div class="warn mt" style="padding:4px 8px">${esc(it.botAppDiffWarn)}</div>`:''}
+    <div class="row mt" style="margin-top:6px">
+      ${needsConfirm(it)?`<button class="btn sm" id="eConfirmAuto">Teyit ettim</button>`:''}
+      ${isSafeSourceUrl(it.kaynakBaglanti)?`<a class="btn ghost sm" href="${esc(it.kaynakBaglanti)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Kaynağı aç</a>`:''}
+    </div>
+  </div>`:'';
   $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${id?'Kaydı düzenle':'Yeni kayıt'}</h2>
   <div class="form">
     <label>Tür<select id="eType">${Object.entries(TYPES).map(([k,v])=>`<option value="${k}" ${k===it.type?'selected':''}>${v}</option>`).join('')}</select></label>
@@ -1260,14 +1316,24 @@ function editItem(id){
   <datalist id="courts">${[...new Set(Object.values(S.cases).map(c=>c.court))].map(c=>`<option value="${esc(c)}">`).join('')}</datalist>
   <label class="mt">Not<textarea id="eNotes">${esc(it.notes)}</textarea></label>
   ${id&&it.type==='sure'?`<label class="mt" style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="eDone" ${it.done?'checked':''}> İşlem yapıldı</label>`:''}
+  ${autoMetaHtml}
   <div class="row mt"><button class="btn" id="eSave">Kaydet</button>${it.caseKey?'<button class="btn ghost" id="eCase">Dava kartı</button>':''}${id?'<button class="btn danger" id="eDel">Sil</button>':''}<button class="btn ghost" data-close>Kapat</button></div>`;
   dlg.showModal();
+  if($('#eConfirmAuto'))$('#eConfirmAuto').onclick=()=>{confirmAutoItem(it.id);render();openCaseOrEditClose();};
+  function openCaseOrEditClose(){dlg.close();}
   $('#eSave').onclick=()=>{
     const n={type:$('#eType').value,date:$('#eDate').value,time:$('#eTime').value,title:$('#eTitle').value.trim(),court:$('#eCourt').value.trim(),no:$('#eNo').value.trim(),notes:$('#eNotes').value};
-    if(!n.date){alertBox('Tarih gerekli.');return;}
+    if(!n.date&&!(isAutoCheck(it)||isAutoNoDeadline(it))){alertBox('Tarih gerekli.');return;}
     if(!n.title)n.title=TYPES[n.type];
     if(n.type==='sure')n.time='';
     const tgt=id?it:{id:uid(),src:'elle',done:false};
+    if(id){
+      if(!tgt.userEditedFields||typeof tgt.userEditedFields!=='object')tgt.userEditedFields={};
+      for(const f of ['type','date','time','title','court','no','notes']){
+        if(String(tgt[f]??'')!==String(n[f]??''))tgt.userEditedFields[f]=true;
+      }
+      if($('#eDone')&&Boolean(tgt.done)!==Boolean($('#eDone').checked))tgt.userEditedFields.done=true;
+    }
     Object.assign(tgt,n);if($('#eDone'))tgt.done=$('#eDone').checked;
     tgt.key=itemKey(tgt);tgt.caseKey=ensureCase(tgt.court,tgt.no);
     if(!id)S.items.push(tgt);save();syncNotifications({askPermission:false}).catch(()=>{});dlg.close();render();
@@ -1505,6 +1571,7 @@ function buildWidgetSummary(items,now=new Date()){
   const today=ymd(now),limit=ymd(addDays(now,7));
   const picked=(items||[]).filter(it=>{
     if(!it||it.done||!/^\d{4}-\d{2}-\d{2}$/.test(it.date||''))return false;
+    if(isAutoCheck(it)||isAutoNoDeadline(it))return false;
     if(it.type==='sure')return it.date<=limit;
     return it.date>=today&&it.date<=limit;
   }).sort(sortDT).slice(0,8);
@@ -1544,7 +1611,7 @@ function buildMorningSummaryNotifications(items,settings,now=new Date()){
     let hearings=0,deadlines=0;
     for(const it of (items||[])){
       if(!it||it.done||it.date!==dStr)continue;
-      if(it.type==='sure')deadlines++;
+      if(isRealDeadline(it))deadlines++;
       else if(HEARING_TYPES.has(it.type))hearings++;
     }
     if(hearings===0&&deadlines===0)continue;
@@ -1571,12 +1638,32 @@ function buildNotifications(items,now=new Date()){
   const nowMs=now.getTime();
   const seenIds=new Set();
   for(const it of (items||[])){
-    if(!it||it.done||!/^\d{4}-\d{2}-\d{2}$/.test(it.date||''))continue;
+    if(!it||it.done)continue;
+    if(isAutoNoDeadline(it))continue;
+    if(isAutoCheck(it)){
+      if(!/^\d{4}-\d{2}-\d{2}$/.test(it.tebligTarihi||''))continue;
+      const td=parseD(it.tebligTarihi);
+      const tat=addDays(td,1);tat.setHours(9,0,0,0);
+      if(tat.getTime()<=nowMs)continue;
+      let cnid=notifIdFor((it.autoId||it.id)+'check|'+it.tebligTarihi);
+      while(seenIds.has(cnid))cnid=(cnid%0x7ffffffe)+1;
+      seenIds.add(cnid);
+      out.push({
+        id:cnid,
+        title:'Türü belirsiz tebligat – kontrol edin',
+        body:[it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')||shortDate(it.tebligTarihi),
+        channelId:NOTIF_CHANNEL_ID,
+        schedule:{at:tat}
+      });
+      continue;
+    }
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(it.date||''))continue;
     const d=parseD(it.date);
+    const confirmTag=needsConfirm(it)?' (teyit bekliyor)':'';
     let at=null,title='',body='';
     if(it.type==='sure'){
       at=addDays(d,-2);at.setHours(9,0,0,0);
-      title='Yaklaşan süre (2 gün kaldı)';
+      title='Yaklaşan süre (2 gün kaldı)'+confirmTag;
       body=[it.title,it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')+' (Son gün: '+shortDate(it.date)+')';
       if(it.rawEnd&&it.rawEnd!==it.date&&/^\d{4}-\d{2}-\d{2}$/.test(it.rawEnd)){
         const rd=parseD(it.rawEnd);
@@ -1587,7 +1674,7 @@ function buildNotifications(items,now=new Date()){
           seenIds.add(rnid);
           out.push({
             id:rnid,
-            title:'İhtiyat hatırlatması — uzamasız süre (2 gün kaldı)',
+            title:'İhtiyat hatırlatması — uzamasız süre (2 gün kaldı)'+confirmTag,
             body:[it.title,it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')+' (Uzamasız son gün: '+shortDate(it.rawEnd)+')',
             channelId:NOTIF_CHANNEL_ID,
             schedule:{at:rat}
@@ -1596,7 +1683,7 @@ function buildNotifications(items,now=new Date()){
       }
     }else if(HEARING_TYPES.has(it.type)){
       at=addDays(d,-1);at.setHours(19,0,0,0);
-      title='Yarın '+(TYPES[it.type]||'işlem').toLocaleLowerCase('tr');
+      title='Yarın '+(TYPES[it.type]||'işlem').toLocaleLowerCase('tr')+confirmTag;
       body=[it.time||'',it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')||shortDate(it.date);
     }
     if(!at||at.getTime()<=nowMs)continue;
@@ -1778,8 +1865,9 @@ async function bindDocumentFolder(){
     save();
     render();
     const dir=await syncDirectoryFromFolder({reason:'klasör bağlama'});
+    const auto=await syncAutoDeadlinesFromFolder({reason:'klasör bağlama'});
     const backup=await backupToFolder({reason:'klasör bağlama'});
-    return {ok:true,uri:S.settings.folderUri,name:S.settings.folderName,dir,backup};
+    return {ok:true,uri:S.settings.folderUri,name:S.settings.folderName,dir,auto,backup};
   }catch(err){
     const msg='Drive klasörü bağlanamadı: '+(err&&err.message?err.message:String(err));
     ensureSettingsDefaults(S);
@@ -1885,6 +1973,244 @@ async function backupToFolder({force=false,reason='otomatik',today=todayS()}={})
   }
 }
 
+function importAutoDeadlines(input,opts={}){
+  let data=input;
+  if(typeof input==='string'){
+    try{data=JSON.parse(input);}catch(e){
+      return {err:'Otomatik süreler dosyası bozuk (geçerli JSON değil).',corrupt:true};
+    }
+  }
+  if(!data||typeof data!=='object'||!Array.isArray(data.kayitlar)){
+    return {err:'Otomatik süreler dosyası bozuk (kayitlar dizisi yok).',corrupt:true};
+  }
+  if(data.surum!==1){
+    return {err:`Otomatik süreler sürümü desteklenmiyor (surum: ${data.surum}).`,unsupportedVersion:true};
+  }
+  S.backup={at:new Date().toISOString(),items:JSON.parse(JSON.stringify(S.items)),cases:JSON.parse(JSON.stringify(S.cases))};
+  const byAutoId=new Map();
+  const byLinkedAutoId=new Map();
+  for(const it of S.items){
+    if(it&&it.otomatik&&it.autoId)byAutoId.set(it.autoId,it);
+    if(it&&it.linkedAutoId)byLinkedAutoId.set(it.linkedAutoId,it);
+  }
+  const rep={added:0,updated:0,mergedHearings:0,missing:0,checks:0,info:0,diffWarnings:[]};
+  const incomingIds=new Set();
+
+  for(const rec of data.kayitlar){
+    if(!rec||typeof rec!=='object')continue;
+    const recId=String(rec.id||'').trim();
+    if(!recId)continue;
+    incomingIds.add(recId);
+
+    const court=String(rec.mahkeme||'').normalize('NFC').trim();
+    const no=String(rec.esasNo||'').trim();
+    const kaynak=String(rec.kaynak||'').trim();
+    const kaynakRef=String(rec.kaynakRef||'').trim();
+    const kaynakBaglanti=String(rec.kaynakBaglanti||'').trim();
+    const guven=String(rec.guven||'yuksek').trim();
+    const durum=String(rec.durum||'hesaplandi').trim();
+    const evrakTuru=String(rec.evrakTuru||'').normalize('NFC').trim();
+    const barkod=String(rec.barkod||'').trim();
+    const botNotes=Array.isArray(rec.notlar)?rec.notlar.map(x=>String(x||'').normalize('NFC').trim()).filter(Boolean):[];
+    const botEnd=(rec.sonGun&&/^\d{4}-\d{2}-\d{2}$/.test(String(rec.sonGun).trim()))?String(rec.sonGun).trim():'';
+    const tebligTarihi=String(rec.tebligTarihi||'').trim();
+
+    if(durum==='durusma'){
+      const hDate=String(rec.tarih||rec.sonGun||'').trim();
+      const hTime=String(rec.saat||'').trim().slice(0,5);
+      const hTitle=String(rec.islem||TYPES.durusma||'Duruşma').normalize('NFC').trim();
+      const mergedTarget=byLinkedAutoId.get(recId)||S.items.find(x=>x&&!x.otomatik&&HEARING_TYPES.has(x.type)&&x.date===hDate&&String(x.no||'').trim()===no&&courtsMatch(court,x.court));
+      if(mergedTarget){
+        mergedTarget.autoMerged=true;
+        mergedTarget.linkedAutoId=recId;
+        mergedTarget.kaynak=kaynak;
+        mergedTarget.kaynakRef=kaynakRef;
+        mergedTarget.kaynakBaglanti=kaynakBaglanti;
+        mergedTarget.barkod=barkod;
+        mergedTarget.guven=guven;
+        mergedTarget.evrakTuru=evrakTuru;
+        if(!mergedTarget.caseKey&&(court||no))mergedTarget.caseKey=ensureCase(court,no);
+        byLinkedAutoId.set(recId,mergedTarget);
+        rep.mergedHearings++;
+        continue;
+      }
+      const exH=byAutoId.get(recId);
+      const hType=/ön inceleme/i.test(trLower(hTitle))?'on_inceleme':(/keşif/.test(trLower(hTitle))?'kesif':'durusma');
+      const hNotes=botNotes.join(' ');
+      if(exH){
+        const ed=exH.userEditedFields||{};
+        Object.assign(exH,{otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,botSonGun:null,tebligTarihi:tebligTarihi||null,botNotes,missingFromSource:false});
+        if(!ed.type)exH.type=hType;
+        if(!ed.date)exH.date=hDate;
+        if(!ed.time)exH.time=hTime;
+        if(!ed.title)exH.title=hTitle;
+        if(!ed.court)exH.court=court;
+        if(!ed.no)exH.no=no;
+        exH.key=itemKey(exH);
+        if(exH.court||exH.no)exH.caseKey=ensureCase(exH.court,exH.no);
+        rep.updated++;
+      }else{
+        const nh={id:uid(),autoId:recId,type:hType,date:hDate,time:hTime,title:hTitle,court,no,notes:hNotes,done:false,src:'otomatik',otomatik:true,confirmed:false,userEditedFields:{},kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,botSonGun:null,tebligTarihi:tebligTarihi||null,sure:null,birim:'',rejim:'',rawEnd:null,botAppDiffWarn:'',botNotes,missingFromSource:false};
+        nh.key=itemKey(nh);
+        nh.caseKey=ensureCase(court,no);
+        S.items.push(nh);
+        byAutoId.set(recId,nh);
+        rep.added++;
+      }
+      continue;
+    }
+
+    let finalDate='',rawEnd=null,rejim='',botAppDiffWarn='';
+    let targetTitle=String(rec.islem||'').normalize('NFC').trim();
+    if(durum==='tur_belirsiz'){
+      if(!targetTitle)targetTitle='Tür belirsiz – kontrol et';
+      rep.checks++;
+    }else if(durum==='sure_yok'){
+      if(!targetTitle)targetTitle=evrakTuru||'Süre içermeyen tebligat';
+      rep.info++;
+    }else{
+      const bLow=trLower(rec.birim||'gun');
+      const normBirim=bLow==='hafta'?'hafta':(bLow==='ay'?'ay':'gun');
+      rejim=(rec.rejim&&SURE_REJIMLERI[rec.rejim])?rec.rejim:suggestRegime(court).rejim;
+      const sureNum=Number(rec.sure);
+      const botUzamasiz=(rec.uzamasizSonGun&&/^\d{4}-\d{2}-\d{2}$/.test(String(rec.uzamasizSonGun).trim()))?String(rec.uzamasizSonGun).trim():null;
+      rawEnd=botUzamasiz;
+      if((kaynak==='dejure-icra'&&(!rec.sure||!(sureNum>0)))||!/^\d{4}-\d{2}-\d{2}$/.test(tebligTarihi)||!(sureNum>0)){
+        finalDate=botEnd;
+      }else{
+        const calc=calcDeadline(tebligTarihi,sureNum,normBirim,rejim,{court});
+        finalDate=calc.end;
+        if(!rawEnd&&calc.rawEnd)rawEnd=calc.rawEnd;
+        if(botEnd&&botEnd!==calc.end){
+          finalDate=botEnd<calc.end?botEnd:calc.end;
+          botAppDiffWarn=`Bot ${botEnd}, uygulama ${calc.end} hesapladı – kontrol edin`;
+          rep.diffWarnings.push({id:recId,bot:botEnd,app:calc.end,chosen:finalDate});
+        }
+      }
+      if(!targetTitle)targetTitle=evrakTuru||'Otomatik süre';
+    }
+
+    const ex=byAutoId.get(recId);
+    if(ex){
+      const ed=ex.userEditedFields||{};
+      Object.assign(ex,{
+        otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
+        botSonGun:botEnd||null,tebligTarihi:tebligTarihi||null,sure:rec.sure??null,birim:rec.birim||'',
+        rejim,rawEnd,botAppDiffWarn,botNotes,missingFromSource:false
+      });
+      if(!ed.type)ex.type='sure';
+      if(!ed.date)ex.date=finalDate;
+      if(!ed.time)ex.time='';
+      if(!ed.title)ex.title=targetTitle;
+      if(!ed.court)ex.court=court;
+      if(!ed.no)ex.no=no;
+      ex.key=itemKey(ex);
+      if(ex.court||ex.no)ex.caseKey=ensureCase(ex.court,ex.no);
+      rep.updated++;
+    }else{
+      const n={
+        id:uid(),autoId:recId,type:'sure',date:finalDate,rawEnd,time:'',title:targetTitle,court,no,
+        notes:botNotes.join(' '),done:false,src:'otomatik',otomatik:true,confirmed:false,userEditedFields:{},
+        kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
+        botSonGun:botEnd||null,tebligTarihi:tebligTarihi||null,sure:rec.sure??null,birim:rec.birim||'',
+        rejim,botAppDiffWarn,botNotes,missingFromSource:false
+      };
+      n.key=itemKey(n);
+      n.caseKey=ensureCase(court,no);
+      S.items.push(n);
+      byAutoId.set(recId,n);
+      rep.added++;
+    }
+  }
+
+  for(const x of S.items){
+    if(x&&x.otomatik===true&&x.autoId&&!incomingIds.has(x.autoId)){
+      x.missingFromSource=true;
+      rep.missing++;
+    }
+  }
+
+  const label=opts.sourceLabel||'Otomatik süreler';
+  pushLog(`${label}: ${rep.added} eklendi, ${rep.updated} güncellendi, ${rep.mergedHearings} duruşma eşleşti, ${rep.missing} kaynakta artık yok`);
+  save();
+  syncNotifications({askPermission:false}).catch(()=>{});
+  return rep;
+}
+
+async function syncAutoDeadlinesFromFolder({reason='otomatik'}={}){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!uri)return {skipped:true,reason:'unbound'};
+  try{
+    const res=await folder.readNewestMatchingFile({uri,pattern:AUTO_DEADLINES_PATTERN});
+    if(!res||!res.found){
+      const msg=`Klasörde ${AUTO_DEADLINES_PATTERN} dosyası bulunamadı.`;
+      S.settings.autoWarning=msg;
+      pushLog('Uyarı: '+msg);
+      save();
+      render();
+      return {found:false};
+    }
+    const content=String(res.content||'');
+    const hash=await sha256Hex(content);
+    if(hash===S.settings.autoHash){
+      S.settings.autoWarning='';
+      save();
+      render();
+      return {skipped:true,reason:'unchanged',hash,fileName:res.name||''};
+    }
+    let parsed=null;
+    try{parsed=JSON.parse(content);}catch(parseErr){
+      const msg='Otomatik süreler dosyası bozuk (JSON ayrıştırılamadı).';
+      S.settings.autoWarning=msg;
+      pushLog('Uyarı: '+msg);
+      save();
+      render();
+      return {err:msg,corrupt:true};
+    }
+    if(!parsed||typeof parsed!=='object'||!Array.isArray(parsed.kayitlar)){
+      const msg='Otomatik süreler dosyası bozuk (geçersiz şema).';
+      S.settings.autoWarning=msg;
+      pushLog('Uyarı: '+msg);
+      save();
+      render();
+      return {err:msg,corrupt:true};
+    }
+    if(parsed.surum!==1){
+      const msg=`Otomatik süreler sürümü desteklenmiyor (surum: ${parsed.surum}); içe alma yapılmadı.`;
+      S.settings.autoWarning=msg;
+      pushLog('Uyarı: '+msg);
+      save();
+      render();
+      return {err:msg,unsupportedVersion:true};
+    }
+    await backupToFolder({reason:'otomatik süreler içe aktarma öncesi'});
+    const rep=importAutoDeadlines(parsed,{sourceLabel:`Otomatik süreler (${reason})`});
+    if(rep&&rep.err){
+      S.settings.autoWarning=rep.err;
+      pushLog('Uyarı: '+rep.err);
+      save();
+      render();
+      return rep;
+    }
+    S.settings.autoHash=hash;
+    S.settings.autoFileName=res.name||'';
+    S.settings.autoLastImport=new Date().toISOString();
+    S.settings.autoWarning='';
+    save();
+    render();
+    return {updated:true,hash,fileName:res.name||'',rep};
+  }catch(err){
+    const msg='Otomatik süreler dosyasına erişilemedi: '+(err&&err.message?err.message:String(err));
+    S.settings.autoWarning=msg;
+    pushLog('Uyarı: '+msg);
+    save();
+    render();
+    return {err:msg};
+  }
+}
+
 async function ensureDailyBackup({today=todayS()}={}){
   ensureSettingsDefaults(S);
   if(!getFolderPlugin()||!S.settings.folderUri)return {skipped:true,reason:'unbound'};
@@ -1906,8 +2232,9 @@ async function handleAppResume({nowMs=Date.now(),force=false}={}){
     cal=await syncFromCalendar({reason:'öne gelme',interactive:false,nowMs});
   }
   const dir=await syncDirectoryFromFolder({reason:'öne gelme'});
+  const auto=await syncAutoDeadlinesFromFolder({reason:'öne gelme'});
   await syncNotifications({askPermission:false});
-  return {skipped:false,cal,dir,backup};
+  return {skipped:false,cal,dir,auto,backup};
 }
 
 function refreshNativeUI(){
@@ -1930,6 +2257,7 @@ function refreshNativeUI(){
     }else{
       const parts=[`Bağlı klasör: ${S.settings.folderName||'Ajanda verisi'}`];
       if(S.settings.dirFileName)parts.push(`Son taraf dosyası: ${S.settings.dirFileName}`);
+      if(S.settings.autoFileName)parts.push(`Son otomatik süre dosyası: ${S.settings.autoFileName}`);
       if(S.settings.lastAutoBackupAt){
         parts.push('Son yedek: '+new Date(S.settings.lastAutoBackupAt).toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'}));
       }
@@ -1940,6 +2268,11 @@ function refreshNativeUI(){
     const w=S.settings.folderError||'';
     $('#folderWarn').textContent=w;
     $('#folderWarn').style.display=w?'':'none';
+  }
+  if($('#autoWarn')){
+    const aw=S.settings.autoWarning||'';
+    $('#autoWarn').textContent=aw;
+    $('#autoWarn').style.display=aw?'':'none';
   }
   if($('#backupWarn')){
     const bw=S.settings.backupWarning||'';
@@ -1973,6 +2306,7 @@ async function initNative(){
   }
   if(getFolderPlugin()&&S.settings&&S.settings.folderUri){
     await syncDirectoryFromFolder({reason:'açılış'});
+    await syncAutoDeadlinesFromFolder({reason:'açılış'});
   }
   await syncWidgetSummary();
 }
@@ -2070,6 +2404,7 @@ document.addEventListener('click',e=>{
     if(p&&!p.resolved){p.resolved='kept';renderImportReport(lastReport);}
     return;
   }
+  const ca=e.target.closest('[data-confirm-auto]');if(ca){confirmAutoItem(ca.dataset.confirmAuto);render();return;}
   const da=e.target.closest('[data-do-action]');if(da){openActionDialog({itemId:da.dataset.doAction});return;}
   const ud=e.target.closest('[data-undo-done]');if(ud){undoDoneItem(ud.dataset.undoDone);render();return;}
   const ed=e.target.closest('[data-edit]');if(ed){editItem(ed.dataset.edit);return;}
@@ -2114,7 +2449,7 @@ $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
 $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'taraf csv içe aktarma öncesi'});const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
   renderDirectoryReport(rep);render();};
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
-if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=()=>syncDirectoryFromFolder({reason:'elle'});
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
 if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
 const saveMorningPrefs=()=>{
@@ -2141,7 +2476,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,backupToFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
 })();
 </script>
 </body>

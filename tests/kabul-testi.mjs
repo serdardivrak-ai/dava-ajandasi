@@ -1048,6 +1048,226 @@ kontrol('4e (Sabah özeti): Dolu günde "Bugün N duruşma, M süre bitiyor", bo
   adim4.savedMorningTime === '07:45',
   JSON.stringify({ mList: adim4.mList, custom: adim4.mCustomFirstTime, dis: adim4.mDisabledLen }));
 
+// 10) Adım 4f: otomatik-sureler*.json okuma, upsert/koruma, süre/fark uyarısı, tur_belirsiz, sure_yok, duruşma eşleşmesi, teyit, surum/bozuk JSON
+const adim4f = await sayfa.evaluate(async ([autoJsonText, dosyaListesiCsv]) => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0;
+  for (const k in A.S.cases) delete A.S.cases[k];
+  A.S.directory = { items: [], lastImport: null };
+  A.S.log.length = 0;
+  A.S.backup = null;
+  A.S.settings = {
+    calendarIds: ['1'],
+    folderUri: 'content://mock/tree/ajanda-verisi',
+    folderName: 'Ajanda verisi',
+    dirHash: '',
+    dirFileName: '',
+    autoHash: '',
+    autoFileName: '',
+    autoLastImport: '',
+    autoWarning: '',
+    lastCalReadAt: 0,
+    lastAutoBackupDate: '',
+    lastAutoBackupAt: '',
+    lastBackupCount: 0,
+    folderError: '',
+    backupWarning: '',
+    morningSummary: { enabled: true, time: '08:00' }
+  };
+
+  // Önce taraf rehberini yükle (müvekkil/taraf adları buradan otomatik eşleşsin, bildirimlere sızmasın)
+  A.importDirectoryRows(A.parseCSV(dosyaListesiCsv));
+  A.importDirectoryRows([
+    ['Mahkeme', 'Esas No', 'Müvekkil', 'Müvekkil Sıfatı', 'Karşı Taraf'],
+    ['Örnekköy 1. Asliye Hukuk Mahkemesi', '2026/5', 'Örnekköy Müvekkil', 'Davacı', 'Örnekköy Karşı']
+  ]);
+
+  // Elle girilen bir kayıt + takvimden gelen bir duruşma ekleyelim
+  A.importRows([
+    ['Tarih', 'Saat', 'Başlık', 'Yer', 'Açıklama'],
+    ['2027-05-12', '10:15', 'Duruşma — Örnekköy 1. Asliye Hukuk Mahkemesi — 2026/5', '', 'Takvim notu']
+  ], { src: 'takvim' });
+  document.querySelector('#addBtn').click();
+  document.querySelector('#eType').value = 'sure';
+  document.querySelector('#eDate').value = '2027-06-01';
+  document.querySelector('#eTitle').value = 'Elle girilen süre';
+  document.querySelector('#eCourt').value = 'Örnekköy 9. Hukuk';
+  document.querySelector('#eNo').value = '2026/900';
+  document.querySelector('#eSave').click();
+  const manualId = A.S.items.find(i => i.title === 'Elle girilen süre').id;
+
+  const autoStore = {
+    'otomatik-sureler-eski.json': { name: 'otomatik-sureler-eski.json', lastModified: 100, content: '{"surum":1,"uretim":"2026-01-01","kayitlar":[]}' },
+    'otomatik-sureler.json': { name: 'otomatik-sureler.json', lastModified: 200, content: autoJsonText }
+  };
+  const globMatch = (name, pat) => {
+    const rx = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i');
+    return rx.test(name);
+  };
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        readNewestMatchingFile: async ({ pattern }) => {
+          const matches = Object.values(autoStore).filter(f => globMatch(f.name, pattern));
+          if (!matches.length) return { found: false };
+          matches.sort((a, b) => b.lastModified - a.lastModified);
+          return { found: true, ...matches[0] };
+        },
+        readFile: async ({ fileName }) => autoStore[fileName] ? { found: true, ...autoStore[fileName] } : { found: false },
+        writeFile: async ({ fileName, content }) => {
+          autoStore[fileName] = { name: fileName, lastModified: Date.now(), content };
+          return { ok: true, name: fileName };
+        }
+      }
+    }
+  };
+
+  // 1) Klasörden ilk okuma
+  const r1 = await A.syncAutoDeadlinesFromFolder({ reason: 'test' });
+  // 2) Değişmeyen içerikle tekrar → SHA-256 ile atlanmalı
+  const rUnchanged = await A.syncAutoDeadlinesFromFolder({ reason: 'tekrar' });
+
+  const oto1 = A.S.items.find(i => i.autoId === 'OTO-TEB-01');
+  const oto1InitialDate = oto1.date;
+  const oto1InitialRawEnd = oto1.rawEnd;
+  const oto1CasePartiesOk = A.S.cases[oto1.caseKey]?.parties?.some(p => p.ad === 'Örnekköy Müvekkil');
+  const oto2 = A.S.items.find(i => i.autoId === 'OTO-FARK-02');
+  const oto3 = A.S.items.find(i => i.autoId === 'OTO-ICRA-03');
+  const oto4 = A.S.items.find(i => i.autoId === 'OTO-BEL-04');
+  const oto5 = A.S.items.find(i => i.autoId === 'OTO-YOK-05');
+  const mergedDur6 = A.S.items.filter(i => i.date === '2027-05-12' && i.no === '2026/5');
+  const oto7 = A.S.items.find(i => i.autoId === 'OTO-DUR-07');
+
+  // Taraf rehberiyle eşleşme kontrolü (Örnek 1. Asliye Hukuk 2026/5 -> OTO-TEB-01 veya Örnekköy değil; Örnek ile eşleştirmek için kontrol)
+  // Örnekköy 1. Asliye Hukuk 2026/5 için rehberden elle eşleşen ek test: OTO-TEB-01 caseKey'i rehberle karşılaştırılabilir
+
+  // Bildirim kontrolleri
+  const notifsJuly2026 = A.buildNotifications([oto2], new Date(2026, 6, 20, 8, 0, 0));
+  const notifsBel04 = A.buildNotifications([oto4], new Date(2027, 3, 10, 8, 0, 0));
+  const notifsYok05 = A.buildNotifications([oto5], new Date(2027, 3, 10, 8, 0, 0));
+  const notifsTeb01 = A.buildNotifications([oto1], new Date(2027, 6, 20, 8, 0, 0));
+
+  // Görünüm kontrolleri (#ozet ve #sureler)
+  document.querySelector('[data-v="ozet"]').click();
+  const checkListHtml = document.querySelector('#checkList').innerHTML;
+  document.querySelector('[data-v="sureler"]').click();
+  const sureListHtml = document.querySelector('#sureList').innerHTML;
+
+  // Gmail dışı bağlantıda "Kaynağı aç" gizli, Gmail bağlantısında görünür olmalı
+  const rowOto2 = document.querySelector(`#sureList .item[data-id="${oto2.id}"]`);
+  const rowOto4 = document.querySelector(`#sureList .item[data-id="${oto4.id}"]`);
+  const rowOto5 = document.querySelector(`#sureList .item[data-id="${oto5.id}"]`);
+  const oto2HasOpenLink = Boolean(rowOto2 && rowOto2.querySelector('a[href^="https://mail.google.com/"]'));
+  const oto4HasOpenLink = Boolean(rowOto4 && rowOto4.querySelector('a'));
+  const oto5MutedClass = Boolean(rowOto5 && rowOto5.classList.contains('muted-row'));
+
+  // "Teyit ettim" düğmesine bas → rozet ve bildirim etiketi kalksın
+  document.querySelector(`#sureList [data-confirm-auto="${oto2.id}"]`).click();
+  const oto2ConfirmedAfterClick = oto2.confirmed === true;
+  const notifAfterConfirm = A.buildNotifications([oto2], new Date(2026, 6, 20, 8, 0, 0));
+
+  // Kullanıcı OTO-TEB-01'i düzenlesin ve OTO-ICRA-03'te "İşlemi yaptım" desin
+  document.querySelector(`#sureList [data-edit="${oto1.id}"]`).click();
+  document.querySelector('#eDate').value = '2027-09-10';
+  document.querySelector('#eTitle').value = 'Kullanıcı düzenlediği başlık';
+  document.querySelector('#eNotes').value = 'Özel avukat notum';
+  document.querySelector('#eSave').click();
+  A.recordAction({ itemId: oto3.id, date: '2026-07-26', channel: 'UYAP', desc: 'İtiraz UYAPtan yollandı' });
+
+  // Dosya güncellensin: OTO-YOK-05 kaybolsun, OTO-TEB-01 ve OTO-ICRA-03 farklı tarih/başlıkla tekrar gelsin
+  const parsedV1 = JSON.parse(autoJsonText);
+  parsedV1.kayitlar = parsedV1.kayitlar.filter(k => k.id !== 'OTO-YOK-05');
+  parsedV1.kayitlar[0].islem = 'Bot değiştirmeye çalıştı';
+  parsedV1.kayitlar[0].sonGun = '2027-09-15';
+  parsedV1.kayitlar[0].notlar = ['Yeni bot notu'];
+  autoStore['otomatik-sureler.json'] = { name: 'otomatik-sureler.json', lastModified: 300, content: JSON.stringify(parsedV1) };
+  const r2 = await A.syncAutoDeadlinesFromFolder({ reason: 'ikinci-guncelleme' });
+
+  const preservedEditedDate = oto1.date === '2027-09-10';
+  const preservedEditedTitle = oto1.title === 'Kullanıcı düzenlediği başlık';
+  const preservedEditedNotes = oto1.notes === 'Özel avukat notum';
+  const preservedDone = oto3.done === true;
+  const preservedConfirmed = oto2.confirmed === true;
+  const missingFlagOnOto5 = oto5.missingFromSource === true && Boolean(A.S.items.find(i => i.id === oto5.id));
+  const manualUntouched = A.S.items.find(i => i.id === manualId)?.date === '2027-06-01';
+
+  // surum: 2 reddi
+  autoStore['otomatik-sureler.json'] = { name: 'otomatik-sureler.json', lastModified: 400, content: JSON.stringify({ surum: 2, uretim: '2026-11-28', kayitlar: [] }) };
+  const rVer2 = await A.syncAutoDeadlinesFromFolder({ reason: 'surum-2' });
+  const ver2Warn = A.S.settings.autoWarning;
+
+  // Bozuk JSON uyarısı
+  autoStore['otomatik-sureler.json'] = { name: 'otomatik-sureler.json', lastModified: 500, content: '{bozuk-json' };
+  const rCorrupt = await A.syncAutoDeadlinesFromFolder({ reason: 'bozuk' });
+  const corruptWarn = A.S.settings.autoWarning;
+
+  // Güvenlik / gizlilik: hiç müvekkil adı bildirimlerde geçmemeli
+  const allNotifs = [...notifsJuly2026, ...notifsBel04, ...notifsTeb01];
+  const allNotifText = allNotifs.map(n => n.title + ' ' + n.body).join(' | ');
+  const noClientNameInAutoNotifs = !/Örnek Müvekkil|Örnekköy Müvekkil|Örnekköy Karşı|Karşı Şirket|Ali Örnek|Zeynep Örnek/.test(allNotifText);
+
+  return {
+    r1Updated: r1.updated, r1File: r1.fileName, rUnchanged,
+    oto1Date: oto1InitialDate, oto1RawEnd: oto1InitialRawEnd, oto1Kaynak: oto1.kaynak, oto1CasePartiesOk,
+    oto2Date: oto2.date, oto2BotSonGun: oto2.botSonGun, oto2Warn: oto2.botAppDiffWarn,
+    oto3Date: oto3.date,
+    oto4Date: oto4.date, oto4Teblig: oto4.tebligTarihi,
+    mergedDur6Count: mergedDur6.length, mergedDur6Kaynak: mergedDur6[0]?.kaynak,
+    oto7Auto: oto7?.otomatik === true,
+    notifsJuly2026: notifsJuly2026.map(n => ({ t: n.title })),
+    notifsBel04: notifsBel04.map(n => ({ t: n.title, h: n.schedule.at.getHours(), d: n.schedule.at.getDate(), m: n.schedule.at.getMonth() + 1 })),
+    notifsYok05Len: notifsYok05.length,
+    notifsTeb01Len: notifsTeb01.length,
+    checkListOk: checkListHtml.includes('Kontrol et') && checkListHtml.includes('2026/88'),
+    sureListHasDiffWarn: sureListHtml.includes('Bot 2026-09-07, uygulama 2026-07-29 hesapladı – kontrol edin'),
+    oto2HasOpenLink, oto4HasOpenLink, oto5MutedClass,
+    oto2ConfirmedAfterClick,
+    notifAfterConfirmTitle: notifAfterConfirm[0]?.title || '',
+    r2Updated: r2.updated,
+    preservedEditedDate, preservedEditedTitle, preservedEditedNotes, preservedDone, preservedConfirmed,
+    missingFlagOnOto5, manualUntouched,
+    rVer2Unsupported: Boolean(rVer2.unsupportedVersion), ver2Warn,
+    rCorruptFlag: Boolean(rCorrupt.corrupt), corruptWarn,
+    noClientNameInAutoNotifs
+  };
+}, [oku('otomatik-sureler.ornek.json'), oku('ornek-dosya-listesi.csv')]);
+
+kontrol('4f: Klasörden otomatik-sureler*.json okunur, değişmeyince atlanır, bot/uygulama farkında erken tarih + uyarı verir',
+  adim4f.r1Updated === true && adim4f.r1File === 'otomatik-sureler.json' &&
+  adim4f.rUnchanged.skipped === true && adim4f.rUnchanged.reason === 'unchanged' &&
+  adim4f.oto1Date === '2027-09-07' && adim4f.oto1RawEnd === '2027-07-29' && adim4f.notifsTeb01Len === 2 &&
+  adim4f.oto2Date === '2026-07-29' && adim4f.oto2BotSonGun === '2026-09-07' &&
+  adim4f.oto2Warn === 'Bot 2026-09-07, uygulama 2026-07-29 hesapladı – kontrol edin' &&
+  adim4f.sureListHasDiffWarn && adim4f.oto3Date === '2026-07-31',
+  JSON.stringify({ r1: adim4f.r1Updated, oto1: adim4f.oto1Date, oto2: adim4f.oto2Date, warn: adim4f.oto2Warn, oto3: adim4f.oto3Date }));
+
+kontrol('4f: Upsert kullanıcı düzenlemesini/notunu/done ve teyit durumunu korur; kaybolan gri işaretlenir; elle kayıt etkilenmez',
+  adim4f.r2Updated === true &&
+  adim4f.preservedEditedDate && adim4f.preservedEditedTitle && adim4f.preservedEditedNotes &&
+  adim4f.preservedDone && adim4f.preservedConfirmed &&
+  adim4f.missingFlagOnOto5 && adim4f.manualUntouched,
+  JSON.stringify({ d: adim4f.preservedEditedDate, t: adim4f.preservedEditedTitle, n: adim4f.preservedEditedNotes, done: adim4f.preservedDone, miss: adim4f.missingFlagOnOto5 }));
+
+kontrol('4f: tur_belirsiz "Kontrol et" ve tek 09:00 hatırlatması, sure_yok gri ve sıfır bildirim, duruşma birleştirme',
+  adim4f.oto4Date === '' && adim4f.oto4Teblig === '2027-04-10' &&
+  adim4f.checkListOk &&
+  adim4f.notifsBel04.length === 1 &&
+  adim4f.notifsBel04[0].t === 'Türü belirsiz tebligat – kontrol edin' &&
+  adim4f.notifsBel04[0].m === 4 && adim4f.notifsBel04[0].d === 11 && adim4f.notifsBel04[0].h === 9 &&
+  adim4f.oto5MutedClass && adim4f.notifsYok05Len === 0 &&
+  adim4f.mergedDur6Count === 1 && adim4f.mergedDur6Kaynak === 'dejure-durusma' && adim4f.oto7Auto,
+  JSON.stringify({ bel: adim4f.notifsBel04, yok: adim4f.notifsYok05Len, dur: adim4f.mergedDur6Count }));
+
+kontrol('4f: (teyit bekliyor) bildirimi ve "Teyit ettim", Gmail dışı link gizlenir, surum 2 ve bozuk JSON uyarısı verir',
+  adim4f.notifsJuly2026.some(n => n.t.includes('(teyit bekliyor)')) &&
+  adim4f.oto2ConfirmedAfterClick && !adim4f.notifAfterConfirmTitle.includes('teyit bekliyor') &&
+  adim4f.oto2HasOpenLink && !adim4f.oto4HasOpenLink &&
+  adim4f.rVer2Unsupported && adim4f.ver2Warn.includes('desteklenmiyor') &&
+  adim4f.rCorruptFlag && adim4f.corruptWarn.includes('bozuk') &&
+  adim4f.noClientNameInAutoNotifs && adim4f.oto1CasePartiesOk,
+  JSON.stringify({ n2: adim4f.notifsJuly2026, conf: adim4f.notifAfterConfirmTitle, v2: adim4f.ver2Warn, c: adim4f.corruptWarn }));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
