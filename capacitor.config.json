@@ -1,0 +1,8 @@
+{
+  "appId": "com.davaajandasi.app",
+  "appName": "Dava Ajandası",
+  "webDir": "www",
+  "android": {
+    "allowMixedContent": false
+  }
+}

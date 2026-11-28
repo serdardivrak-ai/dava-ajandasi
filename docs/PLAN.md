@@ -2,7 +2,7 @@
 
 Durum işaretleri: `[ ]` açık · `[x]` bitti (PR birleşti)
 
-## Adım 1 — Veri güvenilirliği  `[ ]`  (dal: `adim-1-veri-guvenilirligi`)
+## Adım 1 — Veri güvenilirliği  `[x]`  (dal: `adim-1-veri-guvenilirligi`)
 
 Gerçek bir takvim dökümüyle yapılan denemede doğrulanan hatalar:
 

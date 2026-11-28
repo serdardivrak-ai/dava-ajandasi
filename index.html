@@ -99,7 +99,10 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <body>
 <header>
   <h1>Dava Ajandası</h1>
-  <span class="sync" id="syncInfo">Henüz veri yok</span>
+  <div class="row" style="margin-left:auto">
+    <button class="btn sm" id="syncNowBtn" style="display:none">Şimdi güncelle</button>
+    <span class="sync" id="syncInfo">Henüz veri yok</span>
+  </div>
 </header>
 <nav id="nav">
   <button data-v="ozet" class="on">Özet</button>
@@ -170,6 +173,24 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <section id="veri">
   <div class="grid">
     <div class="card">
+      <h2>Telefon takvimi (De Jure)</h2>
+      <div id="calBrowserInfo" class="note">Telefon takvimi senkronizasyonu Android uygulamasında çalışır. Tarayıcıda aşağıdaki CSV içe aktarma bölümünü kullanabilirsiniz.</div>
+      <div id="calNativeBox" style="display:none">
+        <p class="note">De Jure Desktop'ın yazdığı yerel takvimi (ör. My calendar) seçin. Uygulama takvime yalnızca okuma yapar, yazmaz.</p>
+        <div class="row">
+          <button class="btn" id="calSyncBtn">Şimdi güncelle</button>
+          <button class="btn ghost" id="calListBtn">Takvimleri listele</button>
+        </div>
+        <div id="calPicker" class="mt"></div>
+        <div id="calStatus" class="note mt"></div>
+        <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+        <div class="row" style="justify-content:space-between">
+          <span id="notifStatus" class="note">Bildirimler hazırlanmadı.</span>
+          <button class="btn ghost sm" id="notifRefreshBtn">Bildirimleri yenile</button>
+        </div>
+      </div>
+    </div>
+    <div class="card">
       <h2>Takvim CSV'sini içe aktar</h2>
       <p class="note">Telefon takvimi dışa aktarımı veya De Jure Desktop çıktısı (Tarih, Saat, Başlık, Yer, Açıklama sütunları). Dosya yalnızca bu tarayıcıda işlenir, hiçbir sunucuya gönderilmez. Aynı duruşma iki takvimde olsa bile tek kayıt olarak alınır.</p>
       <input type="file" id="csvFile" accept=".csv,text/csv">
@@ -217,7 +238,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 /* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
 const SCHEMA_VERSION=2;
-let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}}
 try{const t=localStorage.getItem(KEY+'.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}
 
@@ -315,6 +336,8 @@ function migrateState(s,force=false){
   if(!Array.isArray(s.log))s.log=[];
   if(!('lastSync' in s))s.lastSync=null;
   if(!('backup' in s))s.backup=null;
+  if(!s.settings||typeof s.settings!=='object')s.settings={calendarIds:[]};
+  if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
   if(!force&&(s.schemaVersion||1)>=SCHEMA_VERSION)return false;
   s.cases=migrateCases(s.cases);
   for(const it of s.items){
@@ -352,7 +375,7 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};
+  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};
 }
 S=load();
 
@@ -392,8 +415,9 @@ function rowToItem(r){
   if(t==='durusma'&&!loc)return {type:'durusma',date,time,title:'Duruşma',court:'',no:'',notes:desc,generic:true};
   return null; // kişisel etkinlik
 }
-function importRows(rows){
+function importRows(rows,opts={}){
   if(!rows.length)return {err:'Dosya boş.'};
+  const srcTag=opts.src||'csv';
   const h=rows[0].map(x=>norm(x));
   const idx=n=>h.findIndex(x=>n.some(k=>x.startsWith(k)));
   const ci={date:idx(['tarih','date']),time:idx(['saat','time']),title:idx(['başlık','baslik','title']),loc:idx(['yer','location','mahkeme']),desc:idx(['açıklama','aciklama','description'])};
@@ -456,7 +480,7 @@ function importRows(rows){
       }
       continue;
     }
-    const n={id:uid(),key:it.key,type:it.type,date:it.date,time:it.time,title:it.title,court:it.court,no:it.no,notes:it.notes,done:false,src:'csv'};
+    const n={id:uid(),key:it.key,type:it.type,date:it.date,time:it.time,title:it.title,court:it.court,no:it.no,notes:it.notes,done:false,src:srcTag};
     n.caseKey=ensureCase(n.court,n.no);S.items.push(n);byKey.set(n.key,n);rep.added++;
   }
   // Olası erteleme tespiti (aynı tür+mahkeme+esas no için tek ileri tarihli kayıt başka bir ileri tarihe kaymışsa)
@@ -484,9 +508,9 @@ function importRows(rows){
     });
     postponedOldIds.add(oldItem.id);
   }
-  // Kaynakta artık bulunmayan daha önce CSV'den gelmiş ileri tarihli kayıtlar (silinmez, raporlanır)
+  // Kaynakta artık bulunmayan daha önce aynı kaynaktan gelmiş ileri tarihli kayıtlar (silinmez, raporlanır)
   for(const x of prevItems){
-    if(x.src==='csv'&&!x.done&&x.date>=today&&!csvKeys.has(x.key)&&!postponedOldIds.has(x.id)){
+    if(x.src===srcTag&&!x.done&&x.date>=today&&!csvKeys.has(x.key)&&!postponedOldIds.has(x.id)){
       rep.missing.push({id:x.id,type:x.type,date:x.date,time:x.time||'',title:x.title,court:x.court,no:x.no});
     }
   }
@@ -496,9 +520,10 @@ function importRows(rows){
   if(rep.generic)logMsg+=`, ${rep.generic} mahkemesi belirsiz duruşma`;
   if(rep.postponements.length)logMsg+=`, ${rep.postponements.length} olası erteleme`;
   if(rep.missing.length)logMsg+=`, ${rep.missing.length} kaynakta artık yok`;
+  if(opts.sourceLabel)logMsg=`${opts.sourceLabel}: ${logMsg}`;
   S.lastSync=new Date().toISOString();
   S.log.unshift({at:S.lastSync,msg:logMsg});
-  S.log=S.log.slice(0,30);save();return rep;
+  S.log=S.log.slice(0,30);save();syncNotifications({askPermission:false}).catch(()=>{});return rep;
 }
 
 /* ---------- Çakışmalar ---------- */
@@ -595,6 +620,7 @@ function calcPreview(){
 }
 
 function renderVeri(){
+  refreshNativeUI();
   $('#log').innerHTML=S.log.length?'<table>'+S.log.map(l=>`<tr><td style="white-space:nowrap">${esc(new Date(l.at).toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'}))}</td><td>${esc(l.msg)}</td></tr>`).join('')+'</table>':'<div class="empty">Kayıt yok.</div>';
   $('#undoImport').disabled=!S.backup;
 }
@@ -631,9 +657,9 @@ function editItem(id){
     const tgt=id?it:{id:uid(),src:'elle',done:false};
     Object.assign(tgt,n);if($('#eDone'))tgt.done=$('#eDone').checked;
     tgt.key=itemKey(tgt);tgt.caseKey=ensureCase(tgt.court,tgt.no);
-    if(!id)S.items.push(tgt);save();dlg.close();render();
+    if(!id)S.items.push(tgt);save();syncNotifications({askPermission:false}).catch(()=>{});dlg.close();render();
   };
-  if($('#eDel'))$('#eDel').onclick=()=>confirmBox('Bu kayıt silinsin mi?',()=>{S.items=S.items.filter(i=>i.id!==id);save();render();});
+  if($('#eDel'))$('#eDel').onclick=()=>confirmBox('Bu kayıt silinsin mi?',()=>{S.items=S.items.filter(i=>i.id!==id);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
   if($('#eCase'))$('#eCase').onclick=()=>openCase(it.caseKey);
 }
 function openCase(k){
@@ -685,6 +711,198 @@ function demo(){
     [D(12),'14:00','Keşif — Örnek 1. Sulh Hukuk Mahkemesi — 2026/9','',''],
     [D(4),'13:00','Berber','','']];
   return importRows(rows);
+}
+
+/* ---------- Android takvim ve yerel bildirimler (Capacitor) ---------- */
+const getCalPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.CalendarReader||null;
+const getNotifPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.LocalNotifications||null;
+let cachedCalendars=[];
+const NOTIF_CHANNEL_ID='dava-ajandasi-hatirlatma';
+
+function notifIdFor(seed){
+  let h=2166136261;
+  const s=String(seed||'');
+  for(let i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619);}
+  return (h&0x7fffffff)||1;
+}
+
+function buildNotifications(items,now=new Date()){
+  const out=[];
+  const nowMs=now.getTime();
+  const seenIds=new Set();
+  for(const it of (items||[])){
+    if(!it||it.done||!/^\d{4}-\d{2}-\d{2}$/.test(it.date||''))continue;
+    const d=parseD(it.date);
+    let at=null,title='',body='';
+    if(it.type==='sure'){
+      at=addDays(d,-2);at.setHours(9,0,0,0);
+      title='Yaklaşan süre (2 gün kaldı)';
+      body=[it.title,it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')+' (Son gün: '+shortDate(it.date)+')';
+    }else if(HEARING_TYPES.has(it.type)){
+      at=addDays(d,-1);at.setHours(19,0,0,0);
+      title='Yarın '+(TYPES[it.type]||'işlem').toLocaleLowerCase('tr');
+      body=[it.time||'',it.court,it.no?'E. '+it.no:''].filter(Boolean).join(' · ')||shortDate(it.date);
+    }
+    if(!at||at.getTime()<=nowMs)continue;
+    let nid=notifIdFor((it.key||it.id||title)+'|'+it.type+'|'+it.date);
+    while(seenIds.has(nid))nid=(nid%0x7ffffffe)+1;
+    seenIds.add(nid);
+    out.push({id:nid,title,body,channelId:NOTIF_CHANNEL_ID,schedule:{at}});
+  }
+  out.sort((a,b)=>a.schedule.at.getTime()-b.schedule.at.getTime());
+  return out.slice(0,60);
+}
+
+async function syncNotifications({askPermission=false}={}){
+  const ln=getNotifPlugin();
+  if(!ln)return {scheduled:0,skipped:true};
+  try{
+    let st=ln.checkPermissions?await ln.checkPermissions():{display:'granted'};
+    if((!st||st.display!=='granted')&&askPermission&&ln.requestPermissions){
+      st=await ln.requestPermissions();
+    }
+    if(!st||st.display!=='granted'){
+      if($('#notifStatus'))$('#notifStatus').textContent='Bildirim izni verilmedi.';
+      return {scheduled:0,denied:true};
+    }
+    if(ln.createChannel){
+      await ln.createChannel({
+        id:NOTIF_CHANNEL_ID,
+        name:'Duruşma ve süre hatırlatmaları',
+        description:'Yaklaşan süre ve duruşma bildirimleri',
+        importance:4
+      });
+    }
+    if(ln.getPending&&ln.cancel){
+      const pend=await ln.getPending();
+      const list=(pend&&pend.notifications)||[];
+      if(list.length)await ln.cancel({notifications:list.map(n=>({id:n.id}))});
+    }
+    const notifications=buildNotifications(S.items);
+    if(notifications.length&&ln.schedule){
+      await ln.schedule({notifications});
+    }
+    if($('#notifStatus')){
+      $('#notifStatus').textContent=notifications.length
+        ?`${notifications.length} hatırlatma bildirimi planlandı.`
+        :'Planlanacak yaklaşan duruşma/süre bildirimi yok.';
+    }
+    return {scheduled:notifications.length};
+  }catch(err){
+    if($('#notifStatus'))$('#notifStatus').textContent='Bildirim planlama hatası.';
+    return {scheduled:0,error:String(err&&err.message||err)};
+  }
+}
+
+async function ensureCalendarPermission(interactive=true){
+  const cal=getCalPlugin();
+  if(!cal)return false;
+  let st=cal.checkPermissions?await cal.checkPermissions():{calendar:'granted'};
+  if(st&&st.calendar==='granted')return true;
+  if(!interactive||!cal.requestPermissions)return false;
+  st=await cal.requestPermissions();
+  return Boolean(st&&st.calendar==='granted');
+}
+
+function renderCalendarPicker(){
+  const box=$('#calPicker');
+  if(!box)return;
+  if(!cachedCalendars.length){
+    box.innerHTML='<div class="note">Takvim listesi henüz yüklenmedi. "Takvimleri listele" düğmesine dokunun.</div>';
+    return;
+  }
+  const selected=new Set((S.settings&&S.settings.calendarIds)||[]);
+  box.innerHTML=cachedCalendars.map(c=>{
+    const label=c.displayName||c.name||('Takvim #'+c.id);
+    const acc=c.accountName||c.accountType||'';
+    return `<label style="flex-direction:row;align-items:center;gap:8px;padding:4px 0;color:var(--ink)">
+      <input type="checkbox" data-cal-id="${esc(c.id)}" ${selected.has(String(c.id))?'checked':''}>
+      <span><b>${esc(label)}</b>${acc?' <span class="note">('+esc(acc)+')</span>':''}${c.isLocal?' <span class="tag green">yerel</span>':''}</span>
+    </label>`;
+  }).join('');
+}
+
+async function loadCalendars({interactive=true}={}){
+  const cal=getCalPlugin();
+  if(!cal)return [];
+  const ok=await ensureCalendarPermission(interactive);
+  if(!ok){
+    if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi.';
+    return [];
+  }
+  const res=await cal.listCalendars();
+  cachedCalendars=Array.isArray(res&&res.calendars)?res.calendars:[];
+  if(!S.settings)S.settings={calendarIds:[]};
+  if(!S.settings.calendarIds.length&&cachedCalendars.length){
+    const locals=cachedCalendars.filter(c=>c.isLocal);
+    if(locals.length){
+      S.settings.calendarIds=locals.map(c=>String(c.id));
+      save();
+    }
+  }
+  renderCalendarPicker();
+  if($('#calStatus')){
+    const cnt=S.settings.calendarIds.length;
+    $('#calStatus').textContent=cnt
+      ?`${cachedCalendars.length} takvim bulundu, ${cnt} takvim seçili.`
+      :`${cachedCalendars.length} takvim bulundu. İçe aktarılacak takvimi seçin.`;
+  }
+  return cachedCalendars;
+}
+
+async function syncFromCalendar({reason='elle',interactive=true}={}){
+  const cal=getCalPlugin();
+  if(!cal)return {err:'Telefon takvimi yalnızca Android uygulamasında okunabilir.'};
+  const ok=await ensureCalendarPermission(interactive);
+  if(!ok){
+    const msg='Telefon takvimi: Takvim okuma izni verilmedi.';
+    S.log.unshift({at:new Date().toISOString(),msg});
+    S.log=S.log.slice(0,30);save();
+    if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi.';
+    render();
+    return {err:'Takvim okuma izni verilmedi.'};
+  }
+  if(!cachedCalendars.length||!S.settings||!S.settings.calendarIds.length){
+    await loadCalendars({interactive});
+  }
+  const calendarIds=(S.settings&&S.settings.calendarIds)||[];
+  if(!calendarIds.length){
+    const msg='Telefon takvimi: Yerel takvim otomatik seçilemedi, lütfen listeden takvim seçin.';
+    S.log.unshift({at:new Date().toISOString(),msg});
+    S.log=S.log.slice(0,30);save();
+    if($('#calStatus'))$('#calStatus').textContent='Lütfen yukarıdan okunacak takvimi seçin.';
+    render();
+    return {err:'Takvim seçilmedi.'};
+  }
+  const now=Date.now();
+  const res=await cal.listEvents({calendarIds,startMs:now-30*864e5,endMs:now+365*864e5});
+  const events=Array.isArray(res&&res.events)?res.events:[];
+  const rows=[['Tarih','Saat','Başlık','Yer','Açıklama','TakvimID']];
+  for(const ev of events){
+    rows.push([ev.date||'',ev.time||'',ev.title||'',ev.location||'',ev.description||'',String(ev.calendarId||'')]);
+  }
+  const rep=importRows(rows,{src:'takvim',sourceLabel:`Telefon takvimi (${reason})`});
+  renderImportReport(rep);
+  if($('#calStatus'))$('#calStatus').textContent=`Son okuma (${reason}): ${events.length} etkinlik tarandı.`;
+  render();
+  return rep;
+}
+
+function refreshNativeUI(){
+  const hasCal=Boolean(getCalPlugin());
+  if($('#syncNowBtn'))$('#syncNowBtn').style.display=hasCal?'':'none';
+  if($('#calBrowserInfo'))$('#calBrowserInfo').style.display=hasCal?'none':'';
+  if($('#calNativeBox'))$('#calNativeBox').style.display=hasCal?'':'none';
+  if(hasCal)renderCalendarPicker();
+}
+
+async function initNative(){
+  refreshNativeUI();
+  if(!getCalPlugin()&&!getNotifPlugin())return;
+  await syncNotifications({askPermission:true});
+  if(getCalPlugin()){
+    await syncFromCalendar({reason:'açılış',interactive:true});
+  }
 }
 
 /* ---------- İçe aktarma raporu ---------- */
@@ -748,7 +966,7 @@ document.addEventListener('click',e=>{
       p.resolved='removed';
       S.log.unshift({at:new Date().toISOString(),msg:`Olası erteleme: eski kayıt kaldırıldı (${p.court} ${p.no}, ${p.oldDate})`});
       S.log=S.log.slice(0,30);
-      save();renderImportReport(lastReport);render();
+      save();syncNotifications({askPermission:false}).catch(()=>{});renderImportReport(lastReport);render();
     }
     return;
   }
@@ -772,23 +990,35 @@ $('#sStart').value=todayS();
 $('#sAdd').onclick=()=>{const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
   const k=$('#sCase').value;const c=S.cases[k]||{court:'',no:''};
   const it={id:uid(),type:'sure',date:r.end,time:'',title,court:c.court,no:c.no,notes:'Başlangıç '+trDate($('#sStart').value)+', '+$('#sN').value+' '+$('#sUnit').selectedOptions[0].text+' ('+$('#sLaw').value+'). '+r.notes.join(' '),done:false,src:'hesap'};
-  it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
+  it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();syncNotifications({askPermission:false}).catch(()=>{});$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
 $('#addBtn').onclick=()=>editItem(null);
+$('#syncNowBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
+$('#calSyncBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
+$('#calListBtn').onclick=()=>loadCalendars({interactive:true});
+$('#notifRefreshBtn').onclick=()=>syncNotifications({askPermission:true});
+$('#calPicker').onchange=e=>{
+  if(!e.target.matches('[data-cal-id]'))return;
+  if(!S.settings)S.settings={calendarIds:[]};
+  S.settings.calendarIds=[...$('#calPicker').querySelectorAll('[data-cal-id]:checked')].map(x=>x.dataset.calId);
+  save();
+  if($('#calStatus'))$('#calStatus').textContent=`${S.settings.calendarIds.length} takvim seçili.`;
+};
 $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();const rep=importRows(parseCSV(txt));e.target.value='';
   lastReport=rep;renderImportReport(rep);render();};
-$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,log:S.log,lastSync:S.lastSync},null,1),'application/json');
+$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,log:S.log,lastSync:S.lastSync,settings:S.settings},null,1),'application/json');
 $('#expIcs').onclick=()=>download('dava-ajandasi-'+todayS()+'.ics',toICS(),'text/calendar');
 $('#expCsv').onclick=()=>download('dava-ajandasi-'+todayS()+'.csv','\uFEFF'+toCSV(),'text/csv');
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
-  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);save();render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
-$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};lastReport=null;renderImportReport(null);save();render();});
+  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.settings=d.settings||S.settings||{calendarIds:[]};S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
+$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
 
 render();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,get S(){return S;}};
+initNative();
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,get S(){return S;}};
 })();
 </script>
 </body>

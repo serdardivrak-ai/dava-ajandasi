@@ -237,6 +237,150 @@ kontrol('Şüpheli atlanan satır için kırmızı uyarı ve açık atlananlar l
   supheli.detText.includes('Diş hekimi randevusu'),
   JSON.stringify(supheli));
 
+// 6) Adım 2: Tarayıcı geri dönüşü, sahte Android takvimi okuma ve yerel bildirimler
+const tarayiciModu = await sayfa.evaluate(() => {
+  const btn = document.querySelector('#syncNowBtn');
+  const info = document.querySelector('#calBrowserInfo');
+  return {
+    btnHidden: getComputedStyle(btn).display === 'none',
+    infoVisible: getComputedStyle(info).display !== 'none'
+  };
+});
+kontrol('Tarayıcıda Capacitor yokken "Şimdi güncelle" gizli ve CSV yolu aktif',
+  tarayiciModu.btnHidden && tarayiciModu.infoVisible,
+  JSON.stringify(tarayiciModu));
+
+const d10 = gunEkle(10);
+const d15 = gunEkle(15);
+const dNeg = gunEkle(-3);
+
+const androidSonuc = await sayfa.evaluate(async ([d10, d15, dNeg]) => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0;
+  for (const k in A.S.cases) delete A.S.cases[k];
+  A.S.log.length = 0;
+  A.S.settings = { calendarIds: [] };
+
+  const calEvents = [
+    { eventId: '101', calendarId: '1', date: d10, time: '10:00', title: 'Duruşma — Örnek 1. Asliye Hukuk Mahkemesi — 2026/120', location: '', description: '', allDay: false },
+    { eventId: '102', calendarId: '2', date: d10, time: '10:00', title: 'Duruşma', location: '', description: '', allDay: false },
+    { eventId: '103', calendarId: '1', date: d15, time: '14:30', title: 'Ön İnceleme — Örnek 3. İş Mahkemesi — 2026/121', location: '', description: '', allDay: false },
+    { eventId: '104', calendarId: '1', date: d15, time: '', title: '[Tarih kontrolü] Cevap dilekçesi — Örnek 1. Asliye Hukuk Mahkemesi — 2026/120', location: '', description: '', allDay: true },
+    { eventId: '105', calendarId: '1', date: d10, time: '18:00', title: 'Berber', location: '', description: '', allDay: false }
+  ];
+
+  const notifCalls = { channels: [], cancelled: [], scheduled: [] };
+  let lastQueryCalIds = null;
+
+  window.Capacitor = {
+    Plugins: {
+      CalendarReader: {
+        async checkPermissions() { return { calendar: 'granted' }; },
+        async requestPermissions() { return { calendar: 'granted' }; },
+        async listCalendars() {
+          return {
+            calendars: [
+              { id: '1', displayName: 'My calendar', name: 'My calendar', accountName: 'Phone', accountType: 'LOCAL', visible: true, isPrimary: true, isLocal: true },
+              { id: '2', displayName: 'Google', name: 'ornek@gmail.com', accountName: 'ornek@gmail.com', accountType: 'com.google', visible: true, isPrimary: false, isLocal: false }
+            ]
+          };
+        },
+        async listEvents(opts) {
+          lastQueryCalIds = opts.calendarIds;
+          return { events: calEvents };
+        }
+      },
+      LocalNotifications: {
+        async checkPermissions() { return { display: 'granted' }; },
+        async requestPermissions() { return { display: 'granted' }; },
+        async createChannel(ch) { notifCalls.channels.push(ch); },
+        async getPending() { return { notifications: [{ id: 999 }] }; },
+        async cancel(arg) { notifCalls.cancelled.push(arg); },
+        async schedule(arg) { notifCalls.scheduled.push(arg); }
+      }
+    }
+  };
+
+  A.refreshNativeUI();
+  const btnVisible = getComputedStyle(document.querySelector('#syncNowBtn')).display !== 'none';
+  const cals = await A.loadCalendars({ interactive: false });
+  const seciliTakvimler = [...A.S.settings.calendarIds];
+
+  const rep = await A.syncFromCalendar({ reason: 'test', interactive: false });
+  const logMsg = A.S.log[0] ? A.S.log[0].msg : '';
+  const kisiselVar = A.S.items.some(i => /berber/i.test(i.title + i.notes));
+
+  // Header "Şimdi güncelle" tıklaması da senkronize etmeli
+  document.querySelector('#syncNowBtn').click();
+  await new Promise(r => setTimeout(r, 30));
+
+  // Yerel bildirim hesaplama testi (tamamlanmış ve geçmiş kayıtlar hariç)
+  const testNotifs = A.buildNotifications([
+    { id: 's1', key: 'k-s1', type: 'sure', date: d15, title: 'İstinaf', court: 'Örnek 2. Asliye Hukuk', no: '2026/1', done: false },
+    { id: 'd1', key: 'k-d1', type: 'durusma', date: d10, time: '10:00', title: 'Duruşma', court: 'Örnek 1. Asliye Hukuk', no: '2026/2', done: false },
+    { id: 's2', key: 'k-s2', type: 'sure', date: d15, title: 'Tamamlanmış', court: '', no: '', done: true },
+    { id: 's3', key: 'k-s3', type: 'sure', date: dNeg, title: 'Geçmiş', court: '', no: '', done: false }
+  ]);
+  const nSync = await A.syncNotifications({ askPermission: false });
+
+  return {
+    btnVisible,
+    calCount: cals.length,
+    seciliTakvimler,
+    lastQueryCalIds,
+    rep,
+    itemCount: A.S.items.length,
+    logMsg,
+    logCount: A.S.log.length,
+    kisiselVar,
+    testNotifs: testNotifs.map(n => ({
+      title: n.title,
+      y: n.schedule.at.getFullYear(),
+      m: n.schedule.at.getMonth() + 1,
+      d: n.schedule.at.getDate(),
+      hh: n.schedule.at.getHours(),
+      mm: n.schedule.at.getMinutes()
+    })),
+    nSync,
+    notifCalls
+  };
+}, [d10, d15, dNeg]);
+
+kontrol('Android eklentisi varken "Şimdi güncelle" düğmesi göründü ve yerel takvim otomatik seçildi',
+  androidSonuc.btnVisible && androidSonuc.calCount === 2 &&
+  androidSonuc.seciliTakvimler.length === 1 && androidSonuc.seciliTakvimler[0] === '1',
+  JSON.stringify({ btn: androidSonuc.btnVisible, sel: androidSonuc.seciliTakvimler }));
+
+kontrol('Telefon takvimi okuması çift "Duruşma"yı ayıkladı, kişisel satırı atladı ve günlüğe yazdı',
+  androidSonuc.rep.added === 3 && androidSonuc.rep.dup >= 1 && !androidSonuc.kisiselVar &&
+  androidSonuc.logMsg.includes('Telefon takvimi') && androidSonuc.logCount >= 2,
+  JSON.stringify({ rep: androidSonuc.rep, log: androidSonuc.logMsg, count: androidSonuc.logCount }));
+
+const expSureAt = (() => {
+  const [y, m, d] = d15.split('-').map(Number);
+  const dt = new Date(y, m - 1, d - 2, 9, 0, 0, 0);
+  return `${dt.getFullYear()}-${dt.getMonth() + 1}-${dt.getDate()} 9:0`;
+})();
+const expDurAt = (() => {
+  const [y, m, d] = d10.split('-').map(Number);
+  const dt = new Date(y, m - 1, d - 1, 19, 0, 0, 0);
+  return `${dt.getFullYear()}-${dt.getMonth() + 1}-${dt.getDate()} 19:0`;
+})();
+const gotTimes = androidSonuc.testNotifs.map(n => `${n.y}-${n.m}-${n.d} ${n.hh}:${n.mm}`);
+
+kontrol('Bildirimler süre için 2 gün önce 09:00, duruşma için 1 gün önce 19:00 planlandı (geçmiş/tamamlanan hariç)',
+  androidSonuc.testNotifs.length === 2 &&
+  gotTimes.includes(expSureAt) && gotTimes.includes(expDurAt),
+  JSON.stringify({ gotTimes, expSureAt, expDurAt }));
+
+kontrol('syncNotifications kanalı oluşturdu, eski bekleyenleri temizledi ve yenilerini planladı',
+  androidSonuc.notifCalls.channels.length >= 1 &&
+  androidSonuc.notifCalls.cancelled.length >= 1 &&
+  androidSonuc.notifCalls.scheduled.length >= 1 &&
+  androidSonuc.nSync.scheduled >= 1,
+  JSON.stringify(androidSonuc.nSync));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
