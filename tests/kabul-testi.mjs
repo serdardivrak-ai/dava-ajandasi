@@ -1289,6 +1289,276 @@ kontrol('4f: (teyit bekliyor) bildirimi ve "Teyit ettim", Gmail dışı link giz
   adim4f.jsonAcceptOk && adim4f.restoredItemOk,
   JSON.stringify({ n2: adim4f.notifsJuly2026, conf: adim4f.notifAfterConfirmTitle, v2: adim4f.ver2Warn, c: adim4f.corruptWarn }));
 
+// 8) Adım 4g: Ekibe ve müvekkile e-posta (yalnız uydurma veri)
+const adim4g = await sayfa.evaluate(async () => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0; for (const k in A.S.cases) delete A.S.cases[k];
+  A.S.settings.team = [];
+  A.S.settings.teamSetupDone = false;
+  A.clearCachedContacts();
+
+  const openedMailtos = [];
+  let permState = 'prompt';
+  const fakeContacts = [
+    { id: 'c1', name: 'Deniz Örnek', email: 'deniz@ornekburo.test' },
+    { id: 'c2', name: 'Ece Örnek', email: 'ece@ornekburo.test' },
+    { id: 'c3', name: 'Av. Dr. İBRAHİM IŞIK', email: 'ibrahim.isik@ornek.test' },
+    { id: 'c4', name: 'Zeynep Örnek', email: 'zeynep1@ornek.test' },
+    { id: 'c5', name: 'Zeynep Örnek', email: 'zeynep2@ornek.test' },
+    { id: 'c6', name: 'Hakan Örnek', email: 'hakan@ornek.test' }
+  ];
+
+  window.Capacitor = {
+    Plugins: {
+      ContactsReader: {
+        checkPermissions: async () => ({ contacts: permState }),
+        requestPermissions: async () => {
+          if (permState === 'deny') return { contacts: 'denied' };
+          permState = 'granted';
+          return { contacts: 'granted' };
+        },
+        listEmailContacts: async () => {
+          if (permState !== 'granted') throw new Error('Kişiler okuma izni verilmedi.');
+          return { contacts: fakeContacts };
+        },
+        openEmailDraft: async ({ mailtoUri }) => {
+          openedMailtos.push(mailtoUri);
+        }
+      }
+    }
+  };
+
+  // a) Ad normalizasyonu ve tek/çok/yok eşleşme
+  const normEq1 = A.normPersonName('Av. Dr. İBRAHİM IŞIK') === A.normPersonName('ibrahim ışık');
+  const normEq2 = A.normPersonName('AV. A. B. ÖRNEK') === A.normPersonName('abörnek');
+  const matchSingle = A.matchClientContacts('İbrahim Işık', fakeContacts);
+  const matchMulti = A.matchClientContacts('Zeynep Örnek', fakeContacts);
+  const matchNone = A.matchClientContacts('Bulunmayan Kişi', fakeContacts);
+
+  // b) İzin reddedildiğinde hata vermeden çalışma
+  permState = 'deny';
+  const deniedRes = await A.loadEmailContacts({ askPermission: true, force: true });
+  // Dava kartı izin reddinde de çökmeden açılır
+  const kDenied = 'örnek mahkeme|2026/1';
+  A.S.cases[kDenied] = {
+    court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/1', code: '', vekalet: 'Davacı vekili',
+    client: 'İbrahim Işık', clientEmail: '', clientEmailUserSet: false, opponent: 'Örnek Karşı A.Ş.',
+    parties: [{ ad: 'İbrahim Işık', rol: 'davacı', muvekkil: true }, { ad: 'Örnek Karşı A.Ş.', rol: 'davalı', muvekkil: false }],
+    otherParties: [], actions: [], subject: 'Alacak davası', notes: 'İç strateji notu'
+  };
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector(`[data-case="${kDenied}"]`).click();
+  const noCrashOnDenied = document.querySelector('#dlg').open === true;
+  document.querySelector('#dlg').close();
+
+  // c) İzin verilince ilk açılış ekip seçimi -> S.settings.team'e kaydedilir, tekrar sorulmaz
+  A.clearCachedContacts();
+  permState = 'prompt';
+  const initPromise = A.initNative();
+  // İlk açılış diyalogu açılana kadar bekle
+  for (let i = 0; i < 20 && !document.querySelector('#cpSave'); i++) {
+    await new Promise(r => setTimeout(r, 20));
+  }
+  const firstRunDialogShown = Boolean(document.querySelector('#cpSave'));
+  // İlk 2 ekip üyesini işaretle (yazı yazmadan)
+  document.querySelector('[data-cp-email="deniz@ornekburo.test"]').click();
+  document.querySelector('[data-cp-email="ece@ornekburo.test"]').click();
+  document.querySelector('#cpSave').click();
+  await initPromise;
+
+  const teamSaved = A.S.settings.team.map(m => `${m.name}<${m.email}>`);
+  const teamSetupDone = A.S.settings.teamSetupDone === true;
+
+  // İkinci açılışta tekrar ekip seçimi çıkmamalı
+  await A.initNative();
+  const secondRunDidNotOpen = !document.querySelector('#dlg').open;
+
+  // Ayarlar > Ekip listesinde görünmeli
+  document.querySelector('[data-v="veri"]').click();
+  const teamCardText = document.querySelector('#teamCard').textContent;
+
+  // Kişi listesi localStorage ve yedeğe yazılmamış olmalı (yalnız seçilen ekip üyeleri var, Hakan Örnek / Zeynep Örnek yok)
+  const rawLs = localStorage.getItem('davaAjandasi.v1') || '';
+  const contactsNotInStorage = !rawLs.includes('hakan@ornek.test') && !rawLs.includes('zeynep1@ornek.test');
+
+  // d) Müvekkil e-postası tek / çok / yok eşleşmesi ve elle adresin korunması
+  const ckSingle = 'örnek 1. asliye hukuk mahkemesi|2026/10';
+  A.S.cases[ckSingle] = {
+    court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/10', code: 'M1', vekalet: 'Davacı vekili',
+    client: 'İbrahim Işık', clientEmail: '', clientEmailUserSet: false, opponent: 'Örnek Karşı A.Ş.',
+    parties: [{ ad: 'İbrahim Işık', rol: 'davacı', muvekkil: true }, { ad: 'Örnek Karşı A.Ş.', rol: 'davalı', muvekkil: false }],
+    otherParties: [], actions: [], subject: 'Tahliye davası', notes: 'Gizli iç not'
+  };
+  const ckMulti = 'örnek 2. asliye hukuk mahkemesi|2026/20';
+  A.S.cases[ckMulti] = {
+    court: 'Örnek 2. Asliye Hukuk Mahkemesi', no: '2026/20', code: '', vekalet: 'Davalı vekili',
+    client: 'Zeynep Örnek', clientEmail: '', clientEmailUserSet: false, opponent: 'Diğer Firma',
+    parties: [{ ad: 'Zeynep Örnek', rol: 'davalı', muvekkil: true }],
+    otherParties: [], actions: [], subject: 'Tazminat', notes: ''
+  };
+  const ckNone = 'örnek 3. asliye hukuk mahkemesi|2026/30';
+  A.S.cases[ckNone] = {
+    court: 'Örnek 3. Asliye Hukuk Mahkemesi', no: '2026/30', code: '', vekalet: '',
+    client: 'Olmayan Kişi', clientEmail: '', clientEmailUserSet: false, opponent: '',
+    parties: [{ ad: 'Olmayan Kişi', rol: 'davacı', muvekkil: true }],
+    otherParties: [], actions: [], subject: 'Tespit', notes: ''
+  };
+  const ckManual = 'örnek 4. asliye hukuk mahkemesi|2026/40';
+  A.S.cases[ckManual] = {
+    court: 'Örnek 4. Asliye Hukuk Mahkemesi', no: '2026/40', code: '', vekalet: 'Davacı vekili',
+    client: 'İbrahim Işık', clientEmail: 'ozel.elle@ornek.test', clientEmailUserSet: true, opponent: 'Karşı',
+    parties: [{ ad: 'İbrahim Işık', rol: 'davacı', muvekkil: true }],
+    otherParties: [], actions: [], subject: 'İtiraz', notes: ''
+  };
+
+  // Süre ve duruşma kaydı ekle (otomatik kaynaklı süre + yaklaşan duruşma)
+  A.S.items.push(
+    {
+      id: 'mail-sure-1', type: 'sure', date: '2027-09-07', rawEnd: '2027-07-29', time: '',
+      title: 'İstinaf dilekçesi', court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/10',
+      notes: 'Süre içi özel not', done: false, caseKey: ckSingle,
+      otomatik: true, kaynak: 'uets-mail'
+    },
+    {
+      id: 'mail-dur-1', type: 'durusma', date: '2027-06-15', time: '10:15',
+      title: 'Duruşma', court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/10',
+      notes: 'Duruşma iç notu', done: false, caseKey: ckSingle
+    }
+  );
+
+  // Tek eşleşme kartını aç
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector(`[data-case="${ckSingle}"]`).click();
+  const singleFilledEmail = document.querySelector('#cClientEmail').value;
+  const singleHasTeamBtns = [...document.querySelectorAll('#cEmailBox button')].map(b => b.textContent);
+  // "Ekibin tamamı" düğmesi 2 kişide "Deniz + Ece" görünmeli ve tıklanınca iki adrese birden mailto açmalı
+  document.querySelector('#cEmailBox [data-mail-all="1"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  const teamAllMailto = openedMailtos[openedMailtos.length - 1] || '';
+  const teamAllDraft = A.getLastEmailDraft();
+
+  // "Müvekkile gönder" tıkla
+  document.querySelector('#cEmailBox [data-mail-client="1"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  const clientMailto = openedMailtos[openedMailtos.length - 1] || '';
+  const clientDraft = A.getLastEmailDraft();
+  const caseActionsAfterEmails = A.S.cases[ckSingle].actions.map(a => a.desc);
+  document.querySelector('#dlg').close();
+
+  // Çoklu eşleşme kartını aç ve aday seçimi yap
+  document.querySelector(`[data-case="${ckMulti}"]`).click();
+  const multiCandCount = document.querySelectorAll('[data-client-cand]').length;
+  document.querySelector('[data-client-cand="1"]').click();
+  const multiPickedEmail = A.S.cases[ckMulti].clientEmail;
+  const multiUserSet = A.S.cases[ckMulti].clientEmailUserSet === true;
+  document.querySelector('#dlg').close();
+
+  // Eşleşme yok kartını aç
+  document.querySelector(`[data-case="${ckNone}"]`).click();
+  const noneHintText = document.querySelector('#cClientEmailHint').textContent;
+  document.querySelector('#dlg').close();
+
+  // Elle girilen adres korunmalı (yeniden eşleştirmede ve kart açılışında ezilmez)
+  A.resolveCaseClientEmail(A.S.cases[ckManual], fakeContacts);
+  document.querySelector(`[data-case="${ckManual}"]`).click();
+  const manualPreserved = document.querySelector('#cClientEmail').value;
+  document.querySelector('#dlg').close();
+
+  // Süre ve duruşma kartında (editItem) da düğmeler görünmeli ve tek ekip üyesine gönderim yapabilmeli
+  document.querySelector('[data-v="sureler"]').click();
+  document.querySelector(`#sureList [data-edit="mail-sure-1"]`).click();
+  const sureEditBtns = [...document.querySelectorAll('#eEmailBox button')].map(b => b.textContent);
+  document.querySelector('#eEmailBox [data-mail-team="0"]').click();
+  await new Promise(r => setTimeout(r, 15));
+  const sureTeamDraft = A.getLastEmailDraft();
+  document.querySelector('#dlg').close();
+
+  // Duruşma kartında (editItem) da düğmeler görünmeli; "Kişilerden seç" aranabilir çoklu seçimle çalışmalı
+  const p = new Date(); const pad = n => String(n).padStart(2, '0');
+  const todayStr = `${p.getFullYear()}-${pad(p.getMonth() + 1)}-${pad(p.getDate())}`;
+  A.S.items.find(i => i.id === 'mail-dur-1').date = todayStr;
+  document.querySelector('[data-v="ozet"]').click();
+  document.querySelector(`#todayList [data-edit="mail-dur-1"]`).click();
+  const durEditBtns = [...document.querySelectorAll('#eEmailBox button')].map(b => b.textContent);
+  document.querySelector('#eEmailBox [data-mail-pick="1"]').click();
+  for (let i = 0; i < 20 && !document.querySelector('#cpSearch'); i++) {
+    await new Promise(r => setTimeout(r, 15));
+  }
+  document.querySelector('#cpSearch').value = 'Hakan';
+  document.querySelector('#cpSearch').dispatchEvent(new Event('input'));
+  document.querySelector('[data-cp-email="hakan@ornek.test"]').click();
+  document.querySelector('#cpSave').click();
+  await new Promise(r => setTimeout(r, 20));
+  const pickedHakanMailto = openedMailtos[openedMailtos.length - 1] || '';
+  const pickedHakanDraft = A.getLastEmailDraft();
+  if (document.querySelector('#dlg').open) document.querySelector('#dlg').close();
+
+  // mailto kodlaması kontrolü (Türkçe karakterler & satır sonu %0A)
+  const sampleUrl = A.buildMailtoUrl(['a@ornek.test', 'b@ornek.test'], '[2026/10] Şişli – İş', 'Satır 1\nŞeyma Çelik');
+
+  return {
+    normEq1, normEq2,
+    matchSingleStatus: matchSingle.status, matchSingleEmail: matchSingle.email,
+    matchMultiStatus: matchMulti.status, matchMultiLen: matchMulti.matches.length,
+    matchNoneStatus: matchNone.status,
+    deniedOk: deniedRes.ok === false && deniedRes.denied === true, noCrashOnDenied,
+    firstRunDialogShown, teamSaved, teamSetupDone, secondRunDidNotOpen, teamCardText, contactsNotInStorage,
+    singleFilledEmail, singleHasTeamBtns,
+    teamAllMailto, teamAllDraft,
+    clientMailto, clientDraft,
+    caseActionsAfterEmails,
+    multiCandCount, multiPickedEmail, multiUserSet,
+    noneHintText, manualPreserved,
+    sureEditBtns, sureTeamDraft,
+    durEditBtns, pickedHakanMailto, pickedHakanDraft,
+    sampleUrl
+  };
+});
+
+kontrol('4g: Ad eşleşmesi (İ/ı, nokta, boşluk, Av./Dr.), tek/çok/yok eşleşme ve elle adresin korunması',
+  adim4g.normEq1 && adim4g.normEq2 &&
+  adim4g.matchSingleStatus === 'single' && adim4g.matchSingleEmail === 'ibrahim.isik@ornek.test' &&
+  adim4g.matchMultiStatus === 'multiple' && adim4g.matchMultiLen === 2 &&
+  adim4g.matchNoneStatus === 'none' &&
+  adim4g.singleFilledEmail === 'ibrahim.isik@ornek.test' &&
+  adim4g.multiCandCount === 2 && adim4g.multiPickedEmail === 'zeynep2@ornek.test' && adim4g.multiUserSet &&
+  adim4g.noneHintText.includes('Adres bulunamadı, kişilerden seç') &&
+  adim4g.manualPreserved === 'ozel.elle@ornek.test',
+  JSON.stringify({ n1: adim4g.normEq1, n2: adim4g.normEq2, s: adim4g.singleFilledEmail, m: adim4g.multiPickedEmail, nh: adim4g.noneHintText, mp: adim4g.manualPreserved }));
+
+kontrol('4g: İlk açılış ekip seçimi, Ayarlar > Ekip, izin reddi ve kişi listesinin depoya/yedeğe yazılmaması',
+  adim4g.deniedOk && adim4g.noCrashOnDenied &&
+  adim4g.firstRunDialogShown && adim4g.teamSetupDone && adim4g.secondRunDidNotOpen &&
+  adim4g.teamSaved.length === 2 &&
+  adim4g.teamCardText.includes('Deniz Örnek') && adim4g.teamCardText.includes('Ece Örnek') &&
+  adim4g.contactsNotInStorage,
+  JSON.stringify({ d: adim4g.deniedOk, f: adim4g.firstRunDialogShown, t: adim4g.teamSaved, c: adim4g.contactsNotInStorage }));
+
+kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden seç", mailto kodlaması, müvekkil gizliliği ve geçmiş',
+  adim4g.singleHasTeamBtns.includes('Deniz') && adim4g.singleHasTeamBtns.includes('Ece') &&
+  adim4g.singleHasTeamBtns.includes('Deniz + Ece') && adim4g.singleHasTeamBtns.includes('Kişilerden seç') &&
+  adim4g.singleHasTeamBtns.includes('Müvekkile gönder') &&
+  adim4g.sureEditBtns.includes('Deniz + Ece') &&
+  adim4g.durEditBtns.includes('Deniz + Ece') &&
+  adim4g.pickedHakanMailto.startsWith('mailto:hakan@ornek.test?') &&
+  adim4g.pickedHakanDraft.body.includes('Duruşma:') &&
+  adim4g.teamAllMailto.startsWith('mailto:deniz@ornekburo.test,ece@ornekburo.test?') &&
+  adim4g.teamAllDraft.subject === '[2026/10] Örnek 1. Asliye Hukuk Mahkemesi – Tahliye davası' &&
+  adim4g.teamAllDraft.body.includes('Karşı Taraf: Örnek Karşı A.Ş.') &&
+  adim4g.teamAllDraft.body.includes('Gizli iç not') &&
+  adim4g.teamAllDraft.body.endsWith("Dava Ajandası'ndan gönderildi") &&
+  adim4g.sureTeamDraft.body.includes('Kaynak: UETS e-posta') &&
+  adim4g.sureTeamDraft.body.includes('Uzamasız Son Gün:') &&
+  !adim4g.clientDraft.body.includes('Örnek Karşı A.Ş.') &&
+  !adim4g.clientDraft.body.includes('Gizli iç not') &&
+  !adim4g.clientDraft.body.includes('UETS e-posta') &&
+  adim4g.clientDraft.body.includes('İbrahim Işık') &&
+  adim4g.caseActionsAfterEmails.some(d => d.includes("Deniz + Ece'e e-posta taslağı açıldı")) &&
+  adim4g.caseActionsAfterEmails.some(d => d.includes("İbrahim Işık'e e-posta taslağı açıldı")) &&
+  adim4g.sampleUrl.includes('%C5%9Ei%C5%9Fli') && adim4g.sampleUrl.includes('%0A'),
+  JSON.stringify({ btns: adim4g.singleHasTeamBtns, mAll: adim4g.teamAllMailto, cBody: adim4g.clientDraft?.body, acts: adim4g.caseActionsAfterEmails }));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
