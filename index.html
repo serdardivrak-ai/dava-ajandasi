@@ -2299,7 +2299,9 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
   if(caseObj)normalizeCaseObj(caseObj);
   const court=(item&&item.court)||(caseObj&&caseObj.court)||'';
   const no=(item&&item.no)||(caseObj&&caseObj.no)||'';
-  const rawTitle=(item&&(item.title||TYPES[item.type]))||(caseObj&&caseObj.subject)||'';
+  // Dava kartı e-postasında (item yok) konu ve "İş" satırı dosyanın ilk açık süresinin adını kullanır.
+  const caseOpenD=(!item&&caseObj)?S.items.filter(i=>i.caseKey===caseKey(caseObj.court,caseObj.no)).sort(sortDT).find(i=>isRealDeadline(i)&&!i.done)||null:null;
+  const rawTitle=(item&&(item.title||TYPES[item.type]))||(caseOpenD&&caseOpenD.title)||(caseObj&&caseObj.subject)||'';
   const isTitle=String(rawTitle||'').replace(/\s*\([^)]*\)/g,'').trim();
 
   const shortCourt=court;
@@ -2363,10 +2365,10 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
 
   // İş satırı sure/dava kartı açık süre durumunda eklenir (aşağıda)
 
-  const addItemLines=(it)=>{
+  const addItemLines=(it,baslik)=>{
     if(!it)return;
     if(it.type==='sure'){
-      if(isTitle)lines.push('İş: '+isTitle);
+      if(baslik)lines.push('İş: '+baslik);
       if(isRealDeadline(it)&&it.date)lines.push('Son gün: '+dottedWithDay(it.date));
       if(it.rawEnd&&it.rawEnd!==it.date)lines.push('Uzamasız son gün: '+dottedWithDay(it.rawEnd));
       // warning
@@ -2389,7 +2391,7 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
     if(item.type==='sure'){
       // İş satırı süre başlığı (parantezsiz) addItemLines içinde eklendi
     }
-    addItemLines(item);
+    addItemLines(item,isTitle);
     // future/past first hearing for deadline email
     if(!isClient&&item.type==='sure'&&caseObj){
       const ck=caseKey(caseObj.court,caseObj.no);
@@ -2407,8 +2409,7 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
     const openD=its.find(i=>isRealDeadline(i)&&!i.done);
     if(openD){
       const openTitle=String(openD.title||'').replace(/\s*\([^)]*\)/g,'').trim();
-      if(openTitle)lines.push('İş: '+openTitle);
-      addItemLines(openD);
+      addItemLines(openD,openTitle);
     }
     if(nextH&&nextH.date){
       const label=nextH.date>=todayS()?'Sonraki duruşma:':'Son duruşma:';
@@ -3852,7 +3853,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>

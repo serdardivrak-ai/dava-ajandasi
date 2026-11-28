@@ -1743,7 +1743,7 @@ kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden se
   adim4g.pickedHakanMailto.startsWith('mailto:hakan@ornek.test?') &&
   adim4g.pickedHakanDraft.body.includes('Duruşma:') &&
   adim4g.teamAllMailto.startsWith('mailto:deniz@ornekburo.test,ece@ornekburo.test?') &&
-  adim4g.teamAllDraft.subject === '[2026/10] Örnek 1. Asliye Hukuk Mahkemesi – Tahliye davası' &&
+  adim4g.teamAllDraft.subject === '[2026/10] Örnek 1. Asliye Hukuk Mahkemesi – İstinaf dilekçesi' &&
   adim4g.teamAllDraft.body.includes('Karşı taraf: Örnek Karşı A.Ş.') &&
   !adim4g.teamAllDraft.body.includes('Gizli iç not') &&
   adim4g.teamAllDraft.body.endsWith("Dava Ajandası'ndan gönderildi") &&
@@ -1808,7 +1808,7 @@ const gorsel = await sayfa.evaluate(async () => {
   return { palG, palB, palO, bridgeWithIcon, bridgeNoIcon, fbFallback, bridgeStyle, appsGmail, sendGmail, emailOpen, emailBtns, cancelBtn, mailTo, mailPkg, systemChooserFallback };
 });
 
-kontrol('Görsel: Kontrast kuralları (Gmail #EA4335 beyaz yazı, #FFFFFF beyaz zemin+siyah yazı, Outlook #0078D4 beyaz yazı) ≥4.5:1',
+kontrol('Görsel: Kontrast kuralları (Gmail #EA4335 siyah yazı, #FFFFFF beyaz zemin+siyah yazı, Outlook #0078D4 ≥4.5:1) ≥4.5:1',
   Number(gorsel.palG.ratio) >= 4.5 && gorsel.palG.text === '#000000' &&
   Number(gorsel.palB.ratio) >= 4.5 && gorsel.palB.bg === '#FFFFFF' && gorsel.palB.text === '#000000' &&
   Number(gorsel.palO.ratio) >= 4.5,
@@ -2083,6 +2083,53 @@ const epExtra = await sayfa.evaluate(() => {
 });
 kontrol('PR19: bağlaç küçük (İlaç ve Kozmetik)', epExtra.body1.includes('Örnek İlaç ve Kozmetik Ltd. Şti.'), JSON.stringify(epExtra));
 kontrol('PR19: konu 90+ → ≤91 ve … ile biter', epExtra.subject2.length <= 91 && epExtra.subject2.endsWith('…'), JSON.stringify(epExtra));
+
+
+// E-posta gövdesi: tüm yollarda iç/teknik bilgi sızmaz (uydurma veri)
+const epTum = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  const gun = n => { const d = new Date(); d.setDate(d.getDate() + n); const p = x => String(x).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; };
+  const IC = 'DEJURE_UID=reminder-x · Metin kökeni: kullanici · sonGunTuru=kural_disi · Kaynak notu: iç not';
+  const court = 'Uydurma 4. Asliye Ticaret Mahkemesi', no = '2031/44';
+  const c = { court, no, subject: 'Alacak davası', notes: IC, vekalet: '',
+    parties: [{ ad: 'ÖRNEK İLAÇ VE KOZMETİK SANAYİ TİCARET LİMİTED ŞİRKETİ', rol: 'davacı', muvekkil: true }, { ad: 'AYŞE ÖRNEK', rol: 'davalı', muvekkil: false }] };
+  const ck = A.caseKey(court, no);
+  const sure = { id: 'ep-s1', type: 'sure', title: 'Belgelerin sunulması (HMK 317, 2 hafta kesin süre)', court, no, caseKey: ck, date: '2026-11-29', notes: IC, done: false };
+  const dur = { id: 'ep-d1', type: 'durusma', title: '', court, no, caseKey: ck, date: gun(40), time: '10:15', notes: IC };
+  const eskiKart = S.cases[ck];
+  S.cases[ck] = c;
+  S.items.push(sure, dur);
+  const out = {};
+  out.sureEkip = A.buildEmailDraft({ item: sure, c, mode: 'team' });
+  out.sureMuv = A.buildEmailDraft({ item: sure, c, mode: 'client' });
+  out.durMuv = A.buildEmailDraft({ item: dur, c, mode: 'client' });
+  // dava kartı: açık süreli ve açık süresiz
+  out.kartAcik = A.buildEmailDraft({ c, mode: 'team' });
+  sure.done = true;
+  out.kartSuresiz = A.buildEmailDraft({ c: Object.assign({}, c, { subject: '' }), mode: 'team' });
+  S.items = S.items.filter(i => !i.id.startsWith('ep-'));
+  if (eskiKart) S.cases[ck] = eskiKart; else delete S.cases[ck];
+  return out;
+});
+const yasak = ['DEJURE_UID', 'Metin kökeni', 'sonGunTuru', 'kural_disi', 'Not:', 'Kaynak:', 'Kaynak notu', 'Dava bilgisi'];
+const temiz = d => yasak.every(y => !d.body.includes(y) && !d.subject.includes(y));
+const isSay = d => (d.body.match(/^İş:/gm) || []).length;
+const icerik = d => d.body.split('\n\n')[0].split('\n').length;
+for (const [ad, d] of Object.entries(epTum)) {
+  kontrol(`E-posta (${ad}): iç bilgi yok, "İş:" en çok 1, içerik ≤ 7 satır`, temiz(d) && isSay(d) <= 1 && icerik(d) <= 7, JSON.stringify(d));
+}
+kontrol('E-posta: kural dışı son gün ekipte uyarı, müvekkilde uyarı ve karşı taraf yok; Pazar yazılır',
+  epTum.sureEkip.body.includes('⚠ Son gün kaynakta doğrulanmamış') && epTum.sureEkip.body.includes('Son gün: 29.11.2026 Pazar') &&
+  !epTum.sureMuv.body.includes('⚠') && !epTum.sureMuv.body.includes('Karşı taraf') && epTum.sureEkip.body.includes('Karşı taraf: Ayşe Örnek'),
+  JSON.stringify(epTum));
+kontrol('E-posta: duruşma e-postasında "İş:" yok, tarih "GG.AA.YYYY Gün SS:DD"',
+  isSay(epTum.durMuv) === 0 && /: \d{2}\.\d{2}\.\d{4} (Pazartesi|Salı|Çarşamba|Perşembe|Cuma|Cumartesi|Pazar) 10:15/.test(epTum.durMuv.body),
+  JSON.stringify(epTum.durMuv));
+kontrol('E-posta: dava kartında açık süre varsa "İş:" ve konu onun adıyla, yoksa "İş:" hiç yok',
+  epTum.kartAcik.body.includes('İş: Belgelerin sunulması') && epTum.kartAcik.subject.endsWith('– Belgelerin sunulması') &&
+  epTum.kartAcik.body.includes('Sonraki duruşma:') && isSay(epTum.kartSuresiz) === 0,
+  JSON.stringify([epTum.kartAcik, epTum.kartSuresiz]));
+kontrol('E-posta: süre başlığındaki parantez gövdeye ve konuya girmez', !epTum.sureEkip.body.includes('HMK 317') && !epTum.sureEkip.subject.includes('('), JSON.stringify(epTum.sureEkip));
 
 
 await tarayici.close();
