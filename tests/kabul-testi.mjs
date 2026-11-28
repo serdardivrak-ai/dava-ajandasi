@@ -1289,6 +1289,205 @@ kontrol('4f: (teyit bekliyor) bildirimi ve "Teyit ettim", Gmail dışı link giz
   adim4f.jsonAcceptOk && adim4f.restoredItemOk,
   JSON.stringify({ n2: adim4f.notifsJuly2026, conf: adim4f.notifAfterConfirmTitle, v2: adim4f.ver2Warn, c: adim4f.corruptWarn }));
 
+// 7) Adım 6: uygulama köprüleri (yalnız uydurma veri)
+const kopruler = await sayfa.evaluate(async () => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0;
+  for (const k in A.S.cases) delete A.S.cases[k];
+  const court = 'Örnek 1. Asliye Hukuk Mahkemesi';
+  const no = '2026/501';
+  const caseKey = 'örnek 1. asliye hukuk mahkemesi|2026/501';
+  A.S.cases[caseKey] = {
+    court, no, code: '', client: 'Örnek Müvekkil', opponent: '', vekalet: 'Davacı Vekili',
+    parties: [{ ad: 'Örnek Müvekkil', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [],
+    subject: '', notes: '', takip: '', uyapStatus: '', source: ''
+  };
+  A.S.items.push({
+    id: 'kopru-sure', type: 'sure', date: '2099-01-10', title: 'Köprü denemesi', court, no,
+    notes: '', done: false, caseKey
+  });
+
+  const calls = [];
+  window.Capacitor = {
+    Plugins: {
+      AppLauncher: {
+        isInstalled: async ({ pkg }) => ({ installed: ['com.adalet', 'com.dejure', 'tr.gov.uyap.editor'].includes(pkg) }),
+        label: async ({ pkg }) => ({ label: { 'com.adalet': 'UYAP Mobil', 'com.dejure': 'De Jure Mobil', 'tr.gov.uyap.editor': 'UYAP Editör' }[pkg] || pkg }),
+        launch: async ({ pkg }) => { calls.push({ type: 'launch', pkg }); return { ok: true }; },
+        openUrl: async ({ url }) => { calls.push({ type: 'url', url }); return { ok: true }; }
+      },
+      Clipboard: {
+        write: async ({ string }) => { calls.push({ type: 'copy', text: string }); return { ok: true }; }
+      }
+    }
+  };
+
+  await A.refreshAppBridges();
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector('#caseList .case').click();
+
+  const dlg = document.querySelector('#dlg');
+  const bridgeRow = dlg.querySelector('[data-bridge-row]');
+  const launchButtons = [...dlg.querySelectorAll('[data-bridge-launch]')];
+  const launchKeys = launchButtons.map(b => b.dataset.bridgeLaunch);
+  const launchLabels = launchButtons.map(b => b.textContent.trim());
+  const missingHidden = !launchKeys.includes('etebligat') && !launchKeys.includes('edurusma');
+  const portalShown = launchKeys.includes('avukatPortali');
+
+  dlg.querySelector('[data-bridge-launch="uyap"]').click();
+  await new Promise(r => setTimeout(r, 30));
+  const afterLaunch = { calls: [...calls], toast: document.querySelector('#toast').textContent };
+
+  dlg.querySelector('[data-bridge-copy]').click();
+  await new Promise(r => setTimeout(r, 30));
+  const afterCopy = [...calls];
+
+  dlg.querySelector('[data-bridge-launch="avukatPortali"]').click();
+  await new Promise(r => setTimeout(r, 30));
+  const afterPortal = [...calls];
+
+  let httpRejected = false;
+  let javascriptRejected = false;
+  try { await A.openBridgeUrl('http://ornek.test/'); } catch (e) { httpRejected = true; }
+  try { await A.openBridgeUrl('javascript:alert(1)'); } catch (e) { javascriptRejected = true; }
+
+  const copyText = A.bridgeCopyText(court, no);
+  const copyHasParty = /Örnek Müvekkil|Davacı Vekili/.test(copyText);
+  const copyExpected = court + ' ' + no;
+
+  if (dlg.querySelector('[data-close]')) dlg.querySelector('[data-close]').click();
+  document.querySelector('[data-v="sureler"]').click();
+  const itemRow = document.querySelector('#sureList .item[data-id="kopru-sure"]');
+  const itemBridgeRow = Boolean(itemRow && itemRow.querySelector('[data-bridge-row]'));
+  const itemHasCopy = Boolean(itemRow && itemRow.querySelector('[data-bridge-copy]'));
+  const itemHasLaunch = Boolean(itemRow && itemRow.querySelector('[data-bridge-launch="uyap"]'));
+
+  // "Uygulamada aç" yalnızca kaydın düzenleme penceresinde görünür
+  itemRow.querySelector('[data-edit]').click();
+  const editBridgeRow = document.querySelector('#dlg [data-bridge-row]');
+  const editHasCopy = Boolean(editBridgeRow && editBridgeRow.querySelector('[data-bridge-copy]'));
+  const editHasLaunch = Boolean(editBridgeRow && editBridgeRow.querySelector('[data-bridge-launch="uyap"]'));
+  if (document.querySelector('#dlg [data-close]')) document.querySelector('#dlg [data-close]').click();
+
+  // Tarayıcı modu: Capacitor yokken yalnız "Esas noyu kopyala" kalır
+  delete window.Capacitor;
+  await A.refreshAppBridges();
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector('#caseList .case').click();
+  const browserRow = document.querySelector('#dlg [data-bridge-row]');
+  const browserLaunchCount = browserRow ? browserRow.querySelectorAll('[data-bridge-launch]').length : -1;
+  const browserCopyCount = browserRow ? browserRow.querySelectorAll('[data-bridge-copy]').length : -1;
+  const browserCopyLabel = browserRow && browserRow.querySelector('[data-bridge-copy]') ? browserRow.querySelector('[data-bridge-copy]').textContent.trim() : '';
+  if (document.querySelector('#dlg [data-close]')) document.querySelector('#dlg [data-close]').click();
+
+  // Uygulama öne gelince sonradan kurulan uygulama yeniden okunur
+  const installedAfterResume = ['com.adalet', 'com.dejure', 'tr.gov.uyap.editor', 'tr.gov.ptt.etebligat'];
+  window.Capacitor = {
+    Plugins: {
+      AppLauncher: {
+        isInstalled: async ({ pkg }) => ({ installed: installedAfterResume.includes(pkg) }),
+        label: async ({ pkg }) => ({ label: { 'com.adalet': 'UYAP Mobil', 'com.dejure': 'De Jure Mobil', 'tr.gov.uyap.editor': 'UYAP Editör', 'tr.gov.ptt.etebligat': 'e-Tebligat' }[pkg] || pkg }),
+        launch: async ({ pkg }) => { calls.push({ type: 'launch', pkg }); return { ok: true }; },
+        openUrl: async ({ url }) => { calls.push({ type: 'url', url }); return { ok: true }; }
+      }
+    }
+  };
+  await A.handleAppResume({ nowMs: Date.now(), force: true });
+  document.querySelector('[data-v="davalar"]').click();
+  document.querySelector('#caseList .case').click();
+  const resumedLaunchKeys = [...document.querySelectorAll('#dlg [data-bridge-launch]')].map(b => b.dataset.bridgeLaunch);
+  const resumedEtebligatLabel = document.querySelector('#dlg [data-bridge-launch="etebligat"]')?.textContent.trim() || '';
+  if (document.querySelector('#dlg [data-close]')) document.querySelector('#dlg [data-close]').click();
+
+  // Bilgisayardan son veri geldiği zaman: yedek değil, yalnızca taraf/otomatik süre dosyaları
+  const dataTs = Date.UTC(2026, 10, 28, 9, 30);
+  const backupTs = Date.UTC(2026, 10, 28, 12, 45);
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        folderInfo: async () => ({ ok: true, name: 'Ajanda verisi', folderLastModified: backupTs, newestFileLastModified: dataTs, lastModified: backupTs })
+      }
+    }
+  };
+  A.S.settings.folderUri = 'content://ornek/tree/ajanda-verisi';
+  A.S.settings.folderName = 'Ajanda verisi';
+  const folderInfo = await A.refreshFolderInfo();
+  document.querySelector('[data-v="veri"]').click();
+  const folderText = document.querySelector('#folderLastModified').textContent;
+  const folderExpected = new Date(dataTs).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' });
+  const folderBackupExpected = new Date(backupTs).toLocaleString('tr-TR', { dateStyle: 'medium', timeStyle: 'short' });
+
+  return {
+    launchKeys, launchLabels, missingHidden, portalShown,
+    afterLaunch, afterCopy, afterPortal,
+    httpRejected, javascriptRejected,
+    copyText, copyHasParty, copyExpected,
+    itemBridgeRow, itemHasCopy, itemHasLaunch,
+    editBridgeRow: Boolean(editBridgeRow), editHasCopy, editHasLaunch,
+    resumedLaunchKeys, resumedEtebligatLabel,
+    browserLaunchCount, browserCopyCount, browserCopyLabel,
+    folderInfo, folderText, folderExpected, folderBackupExpected,
+    folderSavedTs: A.S.settings.folderLastModified
+  };
+});
+
+kontrol('Adım 6: Kurulu olmayan uygulamanın düğmesi görünmez, kurulu uygulamaların etiketi Android\'den okunur',
+  kopruler.missingHidden &&
+  kopruler.launchKeys.includes('uyap') && kopruler.launchKeys.includes('uyapEditor') && kopruler.launchKeys.includes('dejure') &&
+  kopruler.launchLabels.includes('UYAP Mobil') && kopruler.launchLabels.includes('De Jure Mobil') &&
+  !kopruler.launchKeys.includes('etebligat') && !kopruler.launchKeys.includes('edurusma'),
+  JSON.stringify({ keys: kopruler.launchKeys, labels: kopruler.launchLabels }));
+
+kontrol('Adım 6: Düğmeye basınca önce "<Mahkeme> <Esas No>" panoya kopyalanır, sonra doğru paket açılır',
+  kopruler.afterLaunch.calls[0] && kopruler.afterLaunch.calls[0].type === 'copy' &&
+  kopruler.afterLaunch.calls[0].text === 'Örnek 1. Asliye Hukuk Mahkemesi 2026/501' &&
+  kopruler.afterLaunch.calls[1] && kopruler.afterLaunch.calls[1].type === 'launch' &&
+  kopruler.afterLaunch.calls[1].pkg === 'com.adalet' &&
+  kopruler.afterLaunch.toast === 'Esas no kopyalandı',
+  JSON.stringify(kopruler.afterLaunch));
+
+kontrol('Adım 6: Pano metninde taraf/müvekkil adı yoktur; yalnız mahkeme ve esas no vardır',
+  kopruler.copyText === kopruler.copyExpected && !kopruler.copyHasParty &&
+  !/Örnek Müvekkil|Davacı Vekili/.test(kopruler.afterCopy.map(c => c.text || '').join(' ')),
+  JSON.stringify({ text: kopruler.copyText, party: kopruler.copyHasParty }));
+
+kontrol('Adım 6: Avukat Portalı https adresini açar; http ve javascript adresleri reddedilir',
+  kopruler.portalShown &&
+  kopruler.afterPortal.some(c => c.type === 'url' && c.url === 'https://avukat.uyap.gov.tr/') &&
+  kopruler.httpRejected && kopruler.javascriptRejected,
+  JSON.stringify({ portal: kopruler.afterPortal, http: kopruler.httpRejected, js: kopruler.javascriptRejected }));
+
+kontrol('Adım 6: Liste satırlarında "[data-bridge-row]" yok; "Uygulamada aç" yalnızca düzenleme penceresinde',
+  !kopruler.itemBridgeRow && !kopruler.itemHasCopy && !kopruler.itemHasLaunch &&
+  kopruler.editBridgeRow && kopruler.editHasCopy && kopruler.editHasLaunch,
+  JSON.stringify({ listRow: kopruler.itemBridgeRow, editRow: kopruler.editBridgeRow, editCopy: kopruler.editHasCopy, editLaunch: kopruler.editHasLaunch }));
+
+kontrol('Adım 6: Uygulama öne gelince sonradan kurulan uygulamanın düğmesi yeniden başlatmadan görünür',
+  kopruler.resumedLaunchKeys.includes('etebligat') && kopruler.resumedEtebligatLabel === 'e-Tebligat',
+  JSON.stringify({ keys: kopruler.resumedLaunchKeys, label: kopruler.resumedEtebligatLabel }));
+
+kontrol('Adım 6: Tarayıcıda yalnız "Esas noyu kopyala" kalır',
+  kopruler.browserLaunchCount === 0 && kopruler.browserCopyCount === 1 &&
+  kopruler.browserCopyLabel === 'Esas noyu kopyala',
+  JSON.stringify({ launch: kopruler.browserLaunchCount, copy: kopruler.browserCopyCount, label: kopruler.browserCopyLabel }));
+
+kontrol('Adım 6: Veri sekmesinde "Bilgisayardan son veri geldiği zaman" yedek dosyası değil son veri dosyası gösterilir',
+  Number(kopruler.folderInfo.newestFileLastModified) > 0 &&
+  kopruler.folderSavedTs === Number(kopruler.folderInfo.newestFileLastModified) &&
+  kopruler.folderText.includes('Bilgisayardan son veri geldiği zaman:') &&
+  kopruler.folderText.includes(kopruler.folderExpected) &&
+  !kopruler.folderText.includes(kopruler.folderBackupExpected),
+  JSON.stringify({ info: kopruler.folderInfo, text: kopruler.folderText, expected: kopruler.folderExpected, backup: kopruler.folderBackupExpected }));
+
+const folderPluginKaynak = readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/DocumentFolderPlugin.java'), 'utf8');
+kontrol('Adım 6: folderInfo "en yeni dosya"yı yalnızca dava-taraflari*.csv ve otomatik-sureler*.json arasından seçer, yedeği saymaz',
+  folderPluginKaynak.includes('globToPattern("dava-taraflari*.csv")') &&
+  folderPluginKaynak.includes('globToPattern("otomatik-sureler*.json")') &&
+  !folderPluginKaynak.includes('globToPattern("*")') &&
+  !folderPluginKaynak.includes('globToPattern("dava-ajandasi-yedek.json")'),
+  'DocumentFolderPlugin.folderInfo dosya kalıpları');
+
 // 8) Adım 4g: Ekibe ve müvekkile e-posta (yalnız uydurma veri)
 const adim4g = await sayfa.evaluate(async () => {
   localStorage.clear();

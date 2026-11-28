@@ -1,6 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Android 11+ paket görünürlüğü: köprü kurulan uygulamalar ve https bağlantıları -->
+    <queries>
+        <package android:name="com.adalet" />
+        <package android:name="tr.gov.uyap.editor" />
+        <package android:name="com.dejure" />
+        <package android:name="tr.gov.ptt.etebligat" />
+        <package android:name="tr.gov.adalet.edurusma" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="https" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"

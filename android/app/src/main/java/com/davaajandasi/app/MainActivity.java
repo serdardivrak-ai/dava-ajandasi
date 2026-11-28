@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ContactsReaderPlugin.class);
         registerPlugin(DocumentFolderPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(AppLauncherPlugin.class);
         super.onCreate(savedInstanceState);
     }
 }
