@@ -175,6 +175,16 @@ için bilgisayar kapalıyken çalışmıyordu; bu bağımlılık **taşınmaz** 
 içe aktarma / değişmeyince atlama / erişilemeyince uyarı, yedeğin tek dosyanın üzerine yazılması (ikinci dosya oluşmaması) ve %10 azalma korumasında yazılmaması, widget özetinin
 doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş günde bildirim gönderilmemesi. APK imzalı derlenir.
 
+**4f. Otomatik süreler dosyası.** (`bot/README.md` şeması; dal: `adim-4f-otomatik-sureler`)
+1. Okuma: 4b ile aynı yol. Bağlı "Ajanda verisi" klasöründe `DocumentFolderPlugin` ile en yeni `otomatik-sureler*.json` okunur (açılışta ve öne gelmede). SHA-256 değişmediyse atlanır. Dosya yoksa ya da bozuksa sarı uyarı verilir, uygulama çalışmaya devam eder. `surum !== 1` ise içe alma yapılmaz, uyarı verilir.
+2. İçe alma (upsert, `id` ile): Her kayıt `otomatik:true`, `kaynak`, `kaynakRef`, `kaynakBaglanti`, `guven`, `durum`, `evrakTuru`, `barkod`, `botSonGun` (`=sonGun`) alanlarıyla saklanır. Kullanıcının düzenlediği alanların, "İşlemi yaptım" / `done` durumunun ve notlarının üzerine ASLA yazılmaz. Dosyadan kaybolan kayıt silinmez, "kaynakta artık yok" diye gri işaretlenir. Kullanıcının elle girdiği kayıtlar hiç etkilenmez.
+3. Süre hesabı: `durum` `"hesaplandi"` ise son gün uygulamanın kendi `calcDeadline`'ıyla `tebligTarihi + sure + birim + rejim` üzerinden yeniden hesaplanır (`rejim` boşsa `suggestRegime`). Bot `sonGun`'u farklıysa İKİ TARİHTEN ERKEN OLANI gösterilir ve sarı uyarı çıkar: `"Bot X, uygulama Y hesapladı – kontrol edin"`. `uzamasizSonGun` varsa mevcut `rawEnd` ihtiyat bildirimi aynen kurulur. `kaynak` `"dejure-icra"` ve `sure` boşsa botun `sonGun`'u kullanılır.
+4. `"tur_belirsiz"` ve `"sure_yok"`: son gün üretilmez. `tur_belirsiz` kayıtlar `tebligTarihi` ile "Kontrol et" listesinde kırmızı rozetle görünür. Tebliğden 1 gün sonra 09:00'da tek bir hatırlatma kurulur: `"Türü belirsiz tebligat – kontrol edin"`. `sure_yok` bilgi olarak gri görünür, bildirim kurulmaz.
+5. `"durusma"`: `mahkeme + esasNo + tarih` takvimden gelen bir duruşmayla eşleşiyorsa yeni kayıt açılmaz, mevcut duruşmaya kaynak bilgisi eklenir. Eşleşmiyorsa otomatik etiketli duruşma olarak eklenir.
+6. Görünüm: kartta ve listede "Otomatik" rozeti ve kaynak etiketi (`De Jure tebligat` / `UETS e-posta` / `De Jure icra` / `De Jure duruşma`), `guven` `"dusuk"` ise "Teyit bekliyor" rozeti. Kartta "Teyit ettim" düğmesi rozeti kaldırır. "Kaynağı aç" düğmesi `kaynakBaglanti`'yı dış tarayıcıda açar, yalnız `https://mail.google.com/` ile başlıyorsa gösterilir. Uygulama kendisi ağ isteği yapmaz.
+7. Bildirimler: teyit beklese de süre bildirimleri kurulur (kaçırmak daha kötü), başlığa `"(teyit bekliyor)"` eklenir. Müvekkil/taraf adı yok. Taraflar mahkeme + esas no ile taraf rehberinden eşleşir.
+8. Testler (`tests/fixtures/otomatik-sureler.ornek.json`, yalnız uydurma veriyle): upsert, kullanıcı düzenlemesi ve `done` korunur, kaybolan kayıt gri işaretlenir, bot ile uygulama tarihi farklıysa erken tarih + uyarı, `tur_belirsiz` hatırlatması, `sure_yok` bildirim yok, duruşma eşleşmesi, `surum: 2` reddi, bozuk JSON uyarısı.
+
 ## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[ ]`
 
 Belirli Wi-Fi ağına (ofis/ev) bağlanınca otomatik güncelleme; Drive'daki dava dosyaları ve müvekkil kartları;
