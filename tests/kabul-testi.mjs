@@ -1744,11 +1744,11 @@ kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden se
   adim4g.pickedHakanDraft.body.includes('Duruşma:') &&
   adim4g.teamAllMailto.startsWith('mailto:deniz@ornekburo.test,ece@ornekburo.test?') &&
   adim4g.teamAllDraft.subject === '[2026/10] Örnek 1. Asliye Hukuk Mahkemesi – Tahliye davası' &&
-  adim4g.teamAllDraft.body.includes('Karşı Taraf: Örnek Karşı A.Ş.') &&
-  adim4g.teamAllDraft.body.includes('Gizli iç not') &&
+  adim4g.teamAllDraft.body.includes('Karşı taraf: Örnek Karşı A.Ş.') &&
+  !adim4g.teamAllDraft.body.includes('Gizli iç not') &&
   adim4g.teamAllDraft.body.endsWith("Dava Ajandası'ndan gönderildi") &&
-  adim4g.sureTeamDraft.body.includes('Kaynak: UETS e-posta') &&
-  adim4g.sureTeamDraft.body.includes('Uzamasız Son Gün:') &&
+  !adim4g.sureTeamDraft.body.includes('Kaynak:') &&
+  adim4g.sureTeamDraft.body.includes('Uzamasız son gün:') &&
   !adim4g.clientDraft.body.includes('Örnek Karşı A.Ş.') &&
   !adim4g.clientDraft.body.includes('Gizli iç not') &&
   !adim4g.clientDraft.body.includes('UETS e-posta') &&

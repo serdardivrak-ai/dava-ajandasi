@@ -2299,60 +2299,112 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
   if(caseObj)normalizeCaseObj(caseObj);
   const court=(item&&item.court)||(caseObj&&caseObj.court)||'';
   const no=(item&&item.no)||(caseObj&&caseObj.no)||'';
-  const isTitle=(item&&(item.title||TYPES[item.type]))||(caseObj&&caseObj.subject)||'Dava bilgisi';
-  const subjRight=[court,isTitle].filter(Boolean).join(' – ');
-  const subject=(no?`[${no}] `:'')+subjRight;
+  const rawTitle=(item&&(item.title||TYPES[item.type]))||(caseObj&&caseObj.subject)||'Dava bilgisi';
+  const isTitle=String(rawTitle||'').replace(/\s*\([^)]*\)/g,'').trim()||'Dava bilgisi';
+
+  const shortCourt=court;
+  const subjectBase=(no?`[${no}] `:'')+ [shortCourt,isTitle].filter(Boolean).join(' – ');
+  const subject=subjectBase.length>90?subjectBase.slice(0,90):subjectBase;
+
+  const GUNLER=['Pazar','Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi'];
+  const kisaAd=ad=>{
+    let s=String(ad||'').trim();
+    if(!s)return '';
+    const up=s.toLocaleUpperCase('tr');
+    let t=up.replace(/SANAYİ VE TİCARET/g,'').replace(/SANAYİ TİCARET/g,'').trim().replace(/\s+/g,' ');
+    t=t.replace(/LİMİTED ŞİRKETİ/g,'@@ltd@@').replace(/ANONİM ŞİRKETİ/g,'@@as@@');
+    t=t.toLocaleLowerCase('tr').replace(/(^|\s)([a-zçğıöşü])/g,(m,p,ch)=>p+ch.toLocaleUpperCase('tr'));
+    t=t.replace(/@@ltd@@/g,'Ltd. Şti.').replace(/@@as@@/g,'A.Ş.');
+    t=t.replace(/A\.ş\./g,'A.Ş.').replace(/Ltd\. şti\./g,'Ltd. Şti.');
+    return t.trim().replace(/\s+/g,' ');
+  };
+  const partyLine=names=>{
+    const arr=(names||[]).map(x=>String(x||'').trim()).filter(Boolean);
+    if(!arr.length)return '';
+    if(arr.length===1)return kisaAd(arr[0]);
+    return kisaAd(arr[0])+' ve '+(arr.length-1)+' diğer';
+  };
+
+  const ps=(caseObj&&Array.isArray(caseObj.parties))?caseObj.parties:[];
+  const cliNames=partyLine(ps.filter(p=>p&&p.muvekkil&&p.ad).map(p=>p.ad));
+  const fallbackClient=String((caseObj&&caseObj.client)||'').trim();
+  const clientText=cliNames||(fallbackClient?kisaAd(fallbackClient):'');
+  const vek=caseObj?caseVekalet(caseObj):'';
+
+  const oppNames=partyLine(ps.filter(p=>p&&!p.muvekkil&&p.ad).map(p=>p.ad));
+  const fallbackOpp=String((caseObj&&caseObj.opponent)||'').trim();
+  const oppText=oppNames||(fallbackOpp?kisaAd(fallbackOpp):'');
+
+  const dottedWithDay=s=>{
+    const d=parseD(s);
+    const p=x=>String(x).padStart(2,'0');
+    return `${p(d.getDate())}.${p(d.getMonth()+1)}.${d.getFullYear()} ${GUNLER[d.getDay()]}`;
+  };
 
   const lines=[];
-  if(court)lines.push('Mahkeme: '+court);
-  if(no)lines.push('Esas No: '+no);
-  const ps=(caseObj&&Array.isArray(caseObj.parties))?caseObj.parties:[];
-  const cliNames=ps.filter(p=>p&&p.muvekkil&&p.ad).map(p=>p.ad).join(', ')||((caseObj&&caseObj.client)||'').trim();
-  const vek=caseObj?caseVekalet(caseObj):'';
-  if(cliNames)lines.push('Müvekkil: '+cliNames+(vek?' ('+vek+')':''));
+  if(court||no)lines.push([court,no?'– '+no:''].filter(Boolean).join(' ').trim()||[court,no].filter(Boolean).join(' '));
+  // normalize "Mahkeme – Esas No"
+  if(court&&no)lines[lines.length-1]=`${court} – ${no}`;
+  else if(court&&!no)lines[lines.length-1]=court;
+  else if(no&&!court)lines[lines.length-1]=no;
+
+  if(clientText)lines.push('Müvekkil: '+clientText+(vek?' ('+vek+')':''));
   else if(vek)lines.push('Sıfat: '+vek);
 
-  if(!isClient){
-    const oppNames=ps.filter(p=>p&&!p.muvekkil&&p.ad).map(p=>p.ad).join(', ')||((caseObj&&caseObj.opponent)||'').trim();
-    if(oppNames)lines.push('Karşı Taraf: '+oppNames);
-  }
+  if(!isClient&&oppText)lines.push('Karşı taraf: '+oppText);
+
   if(isTitle)lines.push('İş: '+isTitle);
 
+  const addItemLines=(it)=>{
+    if(!it)return;
+    if(it.type==='sure'){
+      if(isRealDeadline(it)&&it.date)lines.push('Son gün: '+dottedWithDay(it.date));
+      if(it.rawEnd&&it.rawEnd!==it.date)lines.push('Uzamasız son gün: '+trDate(it.rawEnd));
+      // warning
+      if(!isClient){
+        const hay=String((it.notes||'')+' '+(it.botNotes||[]).join(' ')+' '+(it.botAppDiffWarn||'')).toLocaleLowerCase('tr');
+        let warn='';
+        if(hay.includes('kural_disi')||hay.includes('doğrulanmamış'))warn='⚠ Son gün kaynakta doğrulanmamış; kontrol edin.';
+        else if(it.otomatik&&!it.confirmed)warn='⚠ Teyit bekliyor.';
+        else if(it.botAppDiffWarn)warn='⚠ Bot ve uygulama farklı tarih hesapladı; kontrol edin.';
+        if(warn)lines.push(warn);
+      }
+    }else if(HEARING_TYPES.has(it.type)&&it.date){
+      lines.push((TYPES[it.type]||'Duruşma')+': '+trDate(it.date)+(it.time?' '+it.time:''));
+    }else if(it.date){
+      lines.push('Tarih: '+trDate(it.date)+(it.time?' '+it.time:''));
+    }
+  };
+
   if(item){
-    if(item.type==='sure'){
-      if(isRealDeadline(item)&&item.date)lines.push('Son Gün: '+trDate(item.date));
-      if(item.rawEnd&&item.rawEnd!==item.date)lines.push('Uzamasız Son Gün: '+trDate(item.rawEnd));
-      if(isAutoCheck(item)&&item.tebligTarihi)lines.push('Tebliğ Tarihi (Kontrol): '+trDate(item.tebligTarihi));
-    }else if(HEARING_TYPES.has(item.type)&&item.date){
-      lines.push((TYPES[item.type]||'Duruşma')+': '+trDate(item.date)+(item.time?' '+item.time:''));
-    }else if(item.date){
-      lines.push('Tarih: '+trDate(item.date)+(item.time?' '+item.time:''));
+    addItemLines(item);
+    // future first hearing for deadline email
+    if(!isClient&&item.type==='sure'&&caseObj){
+      const ck=caseKey(caseObj.court,caseObj.no);
+      const its=S.items.filter(i=>i.caseKey===ck).sort(sortDT);
+      const nextH=its.find(i=>HEARING_TYPES.has(i.type)&&i.date>=todayS());
+      if(nextH&&nextH.date){
+        lines.push('Sonraki duruşma: '+(TYPES[nextH.type]||'Duruşma')+' '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
+      }
     }
   }else if(caseObj){
     const ck=caseKey(caseObj.court,caseObj.no);
     const its=S.items.filter(i=>i.caseKey===ck).sort(sortDT);
     const nextH=its.find(i=>HEARING_TYPES.has(i.type)&&i.date>=todayS())||its.filter(i=>HEARING_TYPES.has(i.type)).slice(-1)[0];
     const openD=its.find(i=>isRealDeadline(i)&&!i.done);
-    if(openD&&openD.date){
-      lines.push('Son Gün: '+trDate(openD.date)+(openD.title?' ('+openD.title+')':''));
-      if(openD.rawEnd&&openD.rawEnd!==openD.date)lines.push('Uzamasız Son Gün: '+trDate(openD.rawEnd));
+    if(openD){
+      addItemLines(openD);
     }
     if(nextH&&nextH.date){
-      lines.push((TYPES[nextH.type]||'Duruşma')+': '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
+      lines.push('Sonraki duruşma: '+(TYPES[nextH.type]||'Duruşma')+' '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
     }
   }
 
-  if(!isClient){
-    if(item&&item.otomatik&&item.kaynak){
-      lines.push('Kaynak: '+(AUTO_SOURCE_LABELS[item.kaynak]||item.kaynak));
-    }
-    const notes=[item&&item.notes,caseObj&&caseObj.notes].map(x=>String(x||'').trim()).filter(Boolean);
-    if(notes.length)lines.push('Not: '+[...new Set(notes)].join(' | '));
-  }
-
-  lines.push('');
-  lines.push("Dava Ajandası'ndan gönderildi");
-  return {subject,body:lines.join('\n')};
+  // cap content lines to 7
+  const content=lines.slice(0,7);
+  content.push('');
+  content.push("Dava Ajandası'ndan gönderildi");
+  return {subject,body:content.join('\n')};
 }
 
 function buildMailtoUrl(toList,subject,body){
