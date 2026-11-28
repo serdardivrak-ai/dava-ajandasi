@@ -100,8 +100,12 @@ public class ContactsReaderPlugin extends Plugin {
             call.reject("Geçersiz e-posta taslağı bağlantısı.");
             return;
         }
+        String pkg = call.getString("pkg", "");
 
         Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse(mailtoUri));
+        if (pkg != null && !pkg.trim().isEmpty()) {
+            intent.setPackage(pkg.trim());
+        }
         try {
             if (getActivity() != null) {
                 getActivity().startActivity(intent);
