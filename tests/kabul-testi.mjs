@@ -578,6 +578,99 @@ kontrol('Eski client/opponent verisi v3 geçişte korundu; arama taraf ve kodla 
   adim2b.missingFilterCount >= 1 && !adim2b.hasPartyInNotif,
   JSON.stringify({ v3: adim2b.v3StateOk, p: adim2b.searchByPartyCount, c: adim2b.searchByCodeCount, m: adim2b.missingFilterCount, n: adim2b.hasPartyInNotif }));
 
+// 8) Adım 3: Süre motoru güvenliği (calcDeadline birim testleri ve arayüz kontrolleri)
+const sureMotoru = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const gun = A.calcDeadline('2026-04-06', 10, 'gun', 'HMK');
+  const hafta = A.calcDeadline('2026-04-06', 2, 'hafta', 'HMK');
+  const ay = A.calcDeadline('2026-06-10', 1, 'ay', 'HMK');
+  const ayTasma = A.calcDeadline('2026-03-31', 1, 'ay', 'HMK');
+  const ayTasmaTatil = A.calcDeadline('2026-01-31', 1, 'ay', 'HMK');
+  const haftaSonu = A.calcDeadline('2026-04-01', 3, 'gun', 'HMK');
+  const resmiTatil = A.calcDeadline('2026-04-13', 10, 'gun', 'HMK');
+  const bayram = A.calcDeadline('2026-03-10', 10, 'gun', 'HMK');
+  const adliHmk = A.calcDeadline('2026-07-15', 2, 'hafta', 'HMK');
+  const adliCmk = A.calcDeadline('2026-07-15', 2, 'hafta', 'CMK');
+  const adliIstisnaHmk = A.calcDeadline('2026-07-15', 2, 'hafta', 'HMK', { adliTatildeGorulur: true });
+  const adliIstisnaCmk = A.calcDeadline('2026-07-15', 2, 'hafta', 'CMK', { adliTatildeGorulur: true });
+  const adliIstisnaPazar = A.calcDeadline('2026-08-20', 10, 'gun', 'CMK', { adliTatildeGorulur: true });
+  const arife = A.calcDeadline('2026-10-14', 2, 'hafta', 'HMK');
+  const tabloDisi2028 = A.calcDeadline('2028-01-05', 2, 'hafta', 'HMK');
+  const tabloDisiGecis = A.calcDeadline('2027-12-20', 2, 'hafta', 'HMK');
+
+  // Arayüz kontrolü: Süreler sekmesinde "Adli tatilde görülen iş" ve 2028 kırmızı uyarısı
+  document.querySelector('[data-v="sureler"]').click();
+  document.querySelector('#sStart').value = '2026-07-15';
+  document.querySelector('#sN').value = '2';
+  document.querySelector('#sUnit').value = 'hafta';
+  document.querySelector('#sLaw').value = 'HMK';
+  document.querySelector('#sRecessExempt').checked = false;
+  document.querySelector('#sLaw').dispatchEvent(new Event('input'));
+  const uiNormalText = document.querySelector('#sOut').textContent;
+
+  document.querySelector('#sRecessExempt').checked = true;
+  document.querySelector('#sRecessExempt').dispatchEvent(new Event('change'));
+  const uiExemptText = document.querySelector('#sOut').textContent;
+
+  document.querySelector('#sStart').value = '2028-01-05';
+  document.querySelector('#sRecessExempt').checked = false;
+  document.querySelector('#sStart').dispatchEvent(new Event('input'));
+  const ui2028Err = document.querySelector('#sOut .err');
+  const ui2028ErrText = ui2028Err ? ui2028Err.textContent : '';
+
+  return {
+    years: Object.keys(A.HOLIDAY_TABLE.years || {}),
+    gun, hafta, ay, ayTasma, ayTasmaTatil, haftaSonu,
+    resmiTatil, bayram, adliHmk, adliCmk,
+    adliIstisnaHmk, adliIstisnaCmk, adliIstisnaPazar,
+    arife, tabloDisi2028, tabloDisiGecis,
+    uiNormalText, uiExemptText, ui2028ErrText
+  };
+});
+
+kontrol('HOLIDAY_TABLE 2026 ve 2027 yıllarını ayrı nesne olarak içerir',
+  sureMotoru.years.includes('2026') && sureMotoru.years.includes('2027'),
+  JSON.stringify(sureMotoru.years));
+
+kontrol('calcDeadline gün / hafta / ay hesabı doğru çalışır',
+  sureMotoru.gun.end === '2026-04-16' &&
+  sureMotoru.hafta.end === '2026-04-20' &&
+  sureMotoru.ay.end === '2026-07-10',
+  JSON.stringify({ gun: sureMotoru.gun.end, hafta: sureMotoru.hafta.end, ay: sureMotoru.ay.end }));
+
+kontrol('calcDeadline ay sonu taşmasını (ve hafta sonuna kaymayı) doğru hesaplar',
+  sureMotoru.ayTasma.raw === '2026-04-30' && sureMotoru.ayTasma.end === '2026-04-30' &&
+  sureMotoru.ayTasma.notes.some(n => n.includes('ayın son günü')) &&
+  sureMotoru.ayTasmaTatil.raw === '2026-02-28' && sureMotoru.ayTasmaTatil.end === '2026-03-02',
+  JSON.stringify({ a1: sureMotoru.ayTasma, a2: sureMotoru.ayTasmaTatil }));
+
+kontrol('calcDeadline hafta sonu ve resmî tatili sonraki iş gününe kaydırır',
+  sureMotoru.haftaSonu.raw === '2026-04-04' && sureMotoru.haftaSonu.end === '2026-04-06' &&
+  sureMotoru.resmiTatil.raw === '2026-04-23' && sureMotoru.resmiTatil.end === '2026-04-24' &&
+  sureMotoru.bayram.raw === '2026-03-20' && sureMotoru.bayram.end === '2026-03-23',
+  JSON.stringify({ hs: sureMotoru.haftaSonu.end, rt: sureMotoru.resmiTatil.end, by: sureMotoru.bayram.end }));
+
+kontrol('calcDeadline adli tatil (HMK +7 gün, CMK +3 gün) ve "Adli tatilde görülen iş" seçeneğini doğru uygular',
+  sureMotoru.adliHmk.end === '2026-09-07' && sureMotoru.adliHmk.recessApplied === true &&
+  sureMotoru.adliCmk.end === '2026-09-03' && sureMotoru.adliCmk.recessApplied === true &&
+  sureMotoru.adliIstisnaHmk.end === '2026-07-29' && sureMotoru.adliIstisnaHmk.recessApplied === false &&
+  sureMotoru.adliIstisnaCmk.end === '2026-07-29' && sureMotoru.adliIstisnaCmk.recessApplied === false &&
+  sureMotoru.adliIstisnaPazar.end === '2026-08-31' &&
+  sureMotoru.uiNormalText.includes('7 Eylül 2026') && sureMotoru.uiExemptText.includes('29 Temmuz 2026'),
+  JSON.stringify({ hmk: sureMotoru.adliHmk.end, cmk: sureMotoru.adliCmk.end, ex: sureMotoru.adliIstisnaHmk.end, pz: sureMotoru.adliIstisnaPazar.end }));
+
+kontrol('calcDeadline arife gününde yarım gün uyarısı verir',
+  sureMotoru.arife.end === '2026-10-28' &&
+  sureMotoru.arife.notes.some(n => n.includes('arifesi') && n.includes('yarım gün')),
+  JSON.stringify(sureMotoru.arife));
+
+kontrol('calcDeadline tatil listesi dışındaki yıllar (2028+) için kırmızı uyarı üretir',
+  sureMotoru.tabloDisi2028.outOfHolidayRange === true &&
+  sureMotoru.tabloDisi2028.warnings.some(w => w.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin')) &&
+  sureMotoru.tabloDisiGecis.outOfHolidayRange === true &&
+  sureMotoru.ui2028ErrText.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin'),
+  JSON.stringify({ d2028: sureMotoru.tabloDisi2028, g: sureMotoru.tabloDisiGecis, ui: sureMotoru.ui2028ErrText }));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);

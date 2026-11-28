@@ -159,6 +159,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
       <label>Birim<select id="sUnit"><option value="gun">gün</option><option value="hafta" selected>hafta</option><option value="ay">ay</option></select></label>
       <label>Usul<select id="sLaw"><option value="HMK">HMK (hukuk)</option><option value="CMK">CMK (ceza)</option><option value="YOK">Adli tatil uygulanmaz</option></select></label>
     </div>
+    <label class="mt" style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)"><input type="checkbox" id="sRecessExempt"> Adli tatilde görülen iş (tutuklu, ivedi vb.)</label>
     <div id="sOut" class="mt"></div>
     <div class="form mt">
       <label>İşlem<input id="sTitle" placeholder="ör. İstinaf başvurusu"></label>
@@ -274,41 +275,66 @@ const norm=s=>trLower(s).replace(/\s+/g,' ').trim();
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const daysBetween=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
 
-/* ---------- Resmî tatiller (2026-2027) ---------- */
+/* ---------- Resmî tatiller (ayrı güncellenebilir tablo: 2026-2027) ---------- */
 // Dinî bayram tarihleri Diyanet takvimine göredir; 2027 tarihlerini resmî duyuruyla teyit edin.
-const HOL={
- '2026-01-01':'Yılbaşı','2026-03-20':'Ramazan Bayramı','2026-03-21':'Ramazan Bayramı','2026-03-22':'Ramazan Bayramı',
- '2026-04-23':'Ulusal Egemenlik ve Çocuk Bayramı','2026-05-01':'Emek ve Dayanışma Günü','2026-05-19':'Atatürk\'ü Anma, Gençlik ve Spor Bayramı',
- '2026-05-27':'Kurban Bayramı','2026-05-28':'Kurban Bayramı','2026-05-29':'Kurban Bayramı','2026-05-30':'Kurban Bayramı',
- '2026-07-15':'Demokrasi ve Millî Birlik Günü','2026-08-30':'Zafer Bayramı','2026-10-29':'Cumhuriyet Bayramı',
- '2027-01-01':'Yılbaşı','2027-03-09':'Ramazan Bayramı','2027-03-10':'Ramazan Bayramı','2027-03-11':'Ramazan Bayramı',
- '2027-04-23':'Ulusal Egemenlik ve Çocuk Bayramı','2027-05-01':'Emek ve Dayanışma Günü',
- '2027-05-16':'Kurban Bayramı','2027-05-17':'Kurban Bayramı','2027-05-18':'Kurban Bayramı','2027-05-19':'Kurban Bayramı / 19 Mayıs',
- '2027-07-15':'Demokrasi ve Millî Birlik Günü','2027-08-30':'Zafer Bayramı','2027-10-29':'Cumhuriyet Bayramı'
+const HOLIDAY_TABLE={
+  years:{
+    2026:{
+      holidays:{
+        '2026-01-01':'Yılbaşı','2026-03-20':'Ramazan Bayramı','2026-03-21':'Ramazan Bayramı','2026-03-22':'Ramazan Bayramı',
+        '2026-04-23':'Ulusal Egemenlik ve Çocuk Bayramı','2026-05-01':'Emek ve Dayanışma Günü','2026-05-19':'Atatürk\'ü Anma, Gençlik ve Spor Bayramı',
+        '2026-05-27':'Kurban Bayramı','2026-05-28':'Kurban Bayramı','2026-05-29':'Kurban Bayramı','2026-05-30':'Kurban Bayramı',
+        '2026-07-15':'Demokrasi ve Millî Birlik Günü','2026-08-30':'Zafer Bayramı','2026-10-29':'Cumhuriyet Bayramı'
+      },
+      arife:{'2026-03-19':'Ramazan Bayramı arifesi','2026-05-26':'Kurban Bayramı arifesi','2026-10-28':'Cumhuriyet Bayramı arifesi'}
+    },
+    2027:{
+      holidays:{
+        '2027-01-01':'Yılbaşı','2027-03-09':'Ramazan Bayramı','2027-03-10':'Ramazan Bayramı','2027-03-11':'Ramazan Bayramı',
+        '2027-04-23':'Ulusal Egemenlik ve Çocuk Bayramı','2027-05-01':'Emek ve Dayanışma Günü',
+        '2027-05-16':'Kurban Bayramı','2027-05-17':'Kurban Bayramı','2027-05-18':'Kurban Bayramı','2027-05-19':'Kurban Bayramı / 19 Mayıs',
+        '2027-07-15':'Demokrasi ve Millî Birlik Günü','2027-08-30':'Zafer Bayramı','2027-10-29':'Cumhuriyet Bayramı'
+      },
+      arife:{'2027-03-08':'Ramazan Bayramı arifesi','2027-05-15':'Kurban Bayramı arifesi','2027-10-28':'Cumhuriyet Bayramı arifesi'}
+    }
+  }
 };
-const ARIFE={'2026-03-19':'Ramazan Bayramı arifesi','2026-05-26':'Kurban Bayramı arifesi','2026-10-28':'Cumhuriyet Bayramı arifesi',
- '2027-03-08':'Ramazan Bayramı arifesi','2027-05-15':'Kurban Bayramı arifesi','2027-10-28':'Cumhuriyet Bayramı arifesi'};
+const HOL=Object.assign({},...Object.values(HOLIDAY_TABLE.years).map(y=>y.holidays));
+const ARIFE=Object.assign({},...Object.values(HOLIDAY_TABLE.years).map(y=>y.arife));
+const hasHolidayYear=year=>Object.prototype.hasOwnProperty.call(HOLIDAY_TABLE.years,String(year));
 const isOff=d=>{const w=d.getDay();return w===0||w===6||!!HOL[ymd(d)];};
 
 /* ---------- Süre hesabı ---------- */
-function calcDeadline(startS,n,unit,law){
-  const notes=[];let d=parseD(startS);
+// Süre hesabı kaynakları: HMK m. 92 (gün/hafta/ay), m. 93 (tatil günleri), m. 102-104 (adli tatil ve uzama);
+// CMK m. 39 (süre hesabı ve tatil), m. 331/1-4 (adli tatil ve uzama). Adli tatilde görülen iş istisnası: HMK m. 103, CMK m. 331/2.
+function calcDeadline(startS,n,unit,law,opts={}){
+  const adliTatildeGorulur=Boolean(opts&&opts.adliTatildeGorulur);
+  const notes=[],warnings=[];let d=parseD(startS);
   if(unit==='gun')d=addDays(d,n);
   else if(unit==='hafta')d=addDays(d,7*n);
   else{const day=d.getDate();const t=new Date(d.getFullYear(),d.getMonth()+n,1);const last=new Date(t.getFullYear(),t.getMonth()+1,0).getDate();t.setDate(Math.min(day,last));d=t;
     if(day>last)notes.push('Karşılık gelen gün o ayda olmadığından ayın son günü esas alındı.');}
   const raw=ymd(d);
-  // Adli tatil: 20 Temmuz - 31 Ağustos
+  let recessApplied=false;
+  // Adli tatil: 20 Temmuz - 31 Ağustos (HMK m. 102, CMK m. 331/1)
   const y=d.getFullYear();const ts=new Date(y,6,20),te=new Date(y,7,31);
   if(law!=='YOK'&&d>=ts&&d<=te){
-    const ext=law==='HMK'?7:3;d=addDays(te,ext);
-    notes.push('Son gün adli tatile rastladı: '+(law==='HMK'?'HMK 104 uyarınca tatil bitiminden itibaren 1 hafta':'CMK 331/4 uyarınca tatil bitiminden itibaren 3 gün')+' uzatıldı.');
+    if(adliTatildeGorulur){
+      notes.push('Adli tatilde görülen iş seçildi: adli tatil uzatması uygulanmadı (HMK m. 103 / CMK m. 331/2 kapsamını kontrol edin).');
+    }else{
+      const ext=law==='HMK'?7:3;d=addDays(te,ext);recessApplied=true;
+      notes.push('Son gün adli tatile rastladı: '+(law==='HMK'?'HMK 104 uyarınca tatil bitiminden itibaren 1 hafta':'CMK 331/4 uyarınca tatil bitiminden itibaren 3 gün')+' uzatıldı.');
+    }
   }
   let moved=0;while(isOff(d)){d=addDays(d,1);moved++;}
   if(moved)notes.push('Son gün tatile rastladığından '+moved+' gün sonraki ilk iş gününe kaydırıldı.');
   const fin=ymd(d);
+  const rawYear=parseD(raw).getFullYear();
+  const endYear=d.getFullYear();
+  const outOfHolidayRange=!hasHolidayYear(endYear)||!hasHolidayYear(rawYear);
+  if(outOfHolidayRange)warnings.push('Bu yıl için tatil listesi yok, son günü elle kontrol edin.');
   if(ARIFE[fin])notes.push(ARIFE[fin]+': yarım gün. Son günü arifeye denk gelen işlemi öğlene kadar yapmanız önerilir.');
-  return {raw,end:fin,notes};
+  return {raw,end:fin,notes,warnings,outOfHolidayRange,recessApplied};
 }
 
 /* ---------- Model ---------- */
@@ -976,8 +1002,11 @@ function fillCaseSelect(sel,val){sel.innerHTML='<option value="">(dava seçilmed
 function calcPreview(){
   const s=$('#sStart').value,n=+$('#sN').value;
   if(!s||!n){$('#sOut').innerHTML='<div class="note">Başlangıç tarihi ve süre girin.</div>';return null;}
-  const r=calcDeadline(s,n,$('#sUnit').value,$('#sLaw').value);
-  $('#sOut').innerHTML=`<div class="ok"><b>Son gün: ${esc(trDate(r.end))}</b>${r.raw!==r.end?' (takvim hesabı: '+esc(shortDate(r.raw))+')':''}</div>`+r.notes.map(x=>`<div class="warn mt">${esc(x)}</div>`).join('');
+  const exempt=Boolean($('#sRecessExempt')&&$('#sRecessExempt').checked);
+  const r=calcDeadline(s,n,$('#sUnit').value,$('#sLaw').value,{adliTatildeGorulur:exempt});
+  $('#sOut').innerHTML=`<div class="ok"><b>Son gün: ${esc(trDate(r.end))}</b>${r.raw!==r.end?' (takvim hesabı: '+esc(shortDate(r.raw))+')':''}</div>`+
+    r.warnings.map(x=>`<div class="err mt">${esc(x)}</div>`).join('')+
+    r.notes.map(x=>`<div class="warn mt">${esc(x)}</div>`).join('');
   return r;
 }
 
@@ -1477,10 +1506,13 @@ $('#nextM').onclick=()=>{calM.setMonth(calM.getMonth()+1);renderTakvim();};
 $('#todayM').onclick=()=>{calM=new Date();calM.setDate(1);selDay=todayS();renderTakvim();};
 $('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
 ['sStart','sN','sUnit','sLaw'].forEach(id=>$('#'+id).addEventListener('input',calcPreview));
+if($('#sRecessExempt'))$('#sRecessExempt').addEventListener('change',calcPreview);
 $('#sStart').value=todayS();
 $('#sAdd').onclick=()=>{const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
   const k=$('#sCase').value;const c=S.cases[k]||{court:'',no:''};
-  const it={id:uid(),type:'sure',date:r.end,time:'',title,court:c.court,no:c.no,notes:'Başlangıç '+trDate($('#sStart').value)+', '+$('#sN').value+' '+$('#sUnit').selectedOptions[0].text+' ('+$('#sLaw').value+'). '+r.notes.join(' '),done:false,src:'hesap'};
+  const exempt=Boolean($('#sRecessExempt')&&$('#sRecessExempt').checked);
+  const extra=[...r.warnings,...r.notes].join(' ');
+  const it={id:uid(),type:'sure',date:r.end,time:'',title,court:c.court,no:c.no,notes:'Başlangıç '+trDate($('#sStart').value)+', '+$('#sN').value+' '+$('#sUnit').selectedOptions[0].text+' ('+$('#sLaw').value+(exempt?', adli tatilde görülen iş':'')+'). '+extra,done:false,src:'hesap'};
   it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();syncNotifications({askPermission:false}).catch(()=>{});$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
 $('#addBtn').onclick=()=>editItem(null);
 $('#syncNowBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
@@ -1512,7 +1544,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,get S(){return S;}};
 })();
 </script>
 </body>
