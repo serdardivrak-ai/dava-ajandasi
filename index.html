@@ -1686,7 +1686,7 @@ function hexRgb(hex){
   return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];
 }
 function rgbLum(r,g,b){
-  const f=v=>{const s=v/255;return s<=0.04045?s/12.92:Math.pow((s+0.055)/1.055,2.4)-0.055;};
+  const f=v=>{const s=v/255;return s<=0.04045?s/12.92:Math.pow((s+0.055)/1.055,2.4);};
   return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b);
 }
 function contrastRatio(hexA,hexB){
@@ -1732,10 +1732,11 @@ function bridgeRowInner(court,no){
       if(def.pkg){
         const st=bridgeApps[key];
         if(st&&st.installed){
-          btns.push(`<button class="btn sm" data-bridge-launch="${esc(key)}" ${attrs}>${esc(st.label||def.label)}</button>`);
+          btns.push(bridgeLaunchBtnHtml(key,st.label||def.label,st.icon||null,st.color||null,attrs));
         }
       }else if(def.url&&isHttpsUrl(portalUrl())){
-        btns.push(`<button class="btn sm" data-bridge-launch="${esc(key)}" ${attrs}>${esc(def.label)}</button>`);
+        const st=bridgeApps[key]||{};
+        btns.push(bridgeLaunchBtnHtml(key,def.label,st.icon||null,st.color||null,attrs));
       }
     }
   }
@@ -1754,24 +1755,46 @@ async function refreshAppBridges(){
   const launcher=getLauncherPlugin();
   const next={};
   for(const [key,def] of Object.entries(APP_BRIDGES)){
-    if(!def.pkg)continue;
+    if(!def.pkg){
+      // Avukat Portalı: Chrome ikonu/rengi kullanılır.
+      if(key==='avukatPortali'){
+        let icon=null,color=null;
+        if(launcher&&launcher.icon){
+          try{
+            const ir=await launcher.icon({pkg:CHROME_PKG});
+            if(ir&&ir.icon)icon=String(ir.icon);
+            if(ir&&ir.color)color=String(ir.color);
+          }catch(e){}
+        }
+        next[key]={installed:isHttpsUrl(portalUrl()),label:def.label,icon,color};
+      }
+      continue;
+    }
     if(!launcher||!launcher.isInstalled){
-      next[key]={installed:false,label:def.label};
+      next[key]={installed:false,label:def.label,icon:null,color:null};
       continue;
     }
     try{
       const res=await launcher.isInstalled({pkg:def.pkg});
       const installed=Boolean(res&&res.installed);
       let label=def.label;
+      let icon=null,color=null;
       if(installed&&launcher.label){
         try{
           const lr=await launcher.label({pkg:def.pkg});
           if(lr&&lr.label)label=String(lr.label);
         }catch(e){}
       }
-      next[key]={installed,label};
+      if(installed&&launcher.icon){
+        try{
+          const ir=await launcher.icon({pkg:def.pkg});
+          if(ir&&ir.icon)icon=String(ir.icon);
+          if(ir&&ir.color)color=String(ir.color);
+        }catch(e){}
+      }
+      next[key]={installed,label,icon,color};
     }catch(e){
-      next[key]={installed:false,label:def.label};
+      next[key]={installed:false,label:def.label,icon:null,color:null};
     }
   }
   bridgeApps=next;bridgeLoaded=true;
@@ -2054,7 +2077,17 @@ async function refreshEmailApps(){
   for(const app of EMAIL_APPS){
     try{
       const res=await launcher.isInstalled({pkg:app.pkg});
-      if(res&&res.installed)found.push(app);
+      if(res&&res.installed){
+        let icon=null,color=app.color;
+        if(launcher.icon){
+          try{
+            const ir=await launcher.icon({pkg:app.pkg});
+            if(ir&&ir.icon)icon=String(ir.icon);
+            if(ir&&ir.color)color=String(ir.color);
+          }catch(e){}
+        }
+        found.push(Object.assign({},app,{icon,color}));
+      }
     }catch(e){}
   }
   return found;
@@ -2066,7 +2099,7 @@ function renderEmailAppChooser(){
   const apps=(p.apps||[]).map(a=>Object.assign({},a,{pal:buttonPalette(a.color||'#EA4335')})).filter(a=>a.pkg);
   let html=`<h2 style="margin-top:0;font-size:16px">E-posta gönderici</h2>
     <div class="note" style="margin-bottom:8px">${esc(p.recipientLabel||'')}</div>
-    <div class="row">${apps.map(a=>`<button type="button" class="btn sm" data-email-app="${esc(a.pkg)}" style="background:${a.pal.bg};color:${a.pal.text};border:${a.pal.border};border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;min-height:36px">${esc(a.label)}</button>`).join('')}</div>
+    <div class="row">${apps.map(a=>bridgeLaunchBtnHtml(a.pkg,a.label,a.icon||null,a.color||'#EA4335',`data-email-app="${esc(a.pkg)}"`)).join('')}</div>
     <div class="row mt"><button type="button" class="btn ghost" data-email-cancel>Kapat</button></div>`;
   body.innerHTML=html;
 }
@@ -3336,7 +3369,7 @@ document.addEventListener('click',async e=>{
   if(emailAppBtn){
     e.preventDefault();
     const mailRes=await openEmailApp(emailAppBtn.dataset.emailApp);
-    if(!mailRes||mailRes.err)return;
+    if(!mailRes||mailRes.err){alertBox('E-posta açılamadı: '+(mailRes&&mailRes.err?mailRes.err:''));return;}
     pendingEmailSend=null;
     const emailDlgEl=$('#emailDlg');
     if(emailDlgEl&&emailDlgEl.open)emailDlgEl.close();
