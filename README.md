@@ -21,8 +21,8 @@ Telefondaki eski **debug** APK'sından yeni sabit anahtarlı imzalı sürüme ge
 1. Mevcut uygulamada **Veri ve senkron > Yedek ve dışa aktarma > Yedek indir (JSON)** (veya bağlı klasörde otomatik `dava-ajandasi-yedek.json` yedeği) ile yedeği alın.
 2. Telefondan eski hata ayıklama (debug) uygulamasını kaldırın.
 3. Yeni imzalı `android/app/build/outputs/apk/release/app-release.apk` dosyasını kurun.
-4. Uygulamayı açıp **Veri ve senkron > Yedekten geri yükle** ile aldığınız yedeği yükleyin.
-5. **Veri ve senkron > Drive klasörünü bağla** ile "Ajanda verisi" klasörünüzü seçin (taraf rehberi ve tek dosyalı yedek buradan kendiliğinden işler).
+4. Uygulamayı açıp **Veri ve senkron > Yedekten geri yükle** (veya klasör bağlıysa **Klasördeki yedekten geri yükle**) ile aldığınız yedeği yükleyin.
+5. **Veri ve senkron > Drive klasörünü bağla** ile telefondaki `Ajanda verisi` klasörünü seçip onaylayın. (Google Drive'ın Android uygulaması klasör seçicisini desteklemediği için, Drive'daki `Büro > Ajanda verisi` klasörünü **Autosync for Google Drive** veya **Syncthing** ile telefondaki yerel `Ajanda verisi` klasörüne eşitleyin; taraf rehberi, otomatik süreler ve tek dosyalı yedek buradan kendiliğinden işler.)
 
 ## Eski Uygulama Hakkında
 

@@ -1202,6 +1202,26 @@ const adim4f = await sayfa.evaluate(async ([autoJsonText, dosyaListesiCsv]) => {
   const rCorrupt = await A.syncAutoDeadlinesFromFolder({ reason: 'bozuk' });
   const corruptWarn = A.S.settings.autoWarning;
 
+  const rVer2Unsupported = Boolean(rVer2.unsupportedVersion);
+  const rCorruptFlag = Boolean(rCorrupt.corrupt);
+
+  // Android 10 dosya seçici accept ve bağlı klasördeki yedekten geri yükleme (folderUri korunarak)
+  const jsonAcceptOk = (document.querySelector('#jsonFile').getAttribute('accept') || '').includes('*/*');
+  autoStore['dava-ajandasi-yedek.json'] = {
+    name: 'dava-ajandasi-yedek.json',
+    lastModified: 600,
+    content: JSON.stringify({
+      v: 1,
+      schemaVersion: 4,
+      items: [{ id: 'rst1', type: 'sure', date: '2027-08-10', title: 'Geri yüklenen süre', court: 'Örnekköy 1. Asliye Hukuk Mahkemesi', no: '2026/5', done: false, notes: '' }],
+      cases: { 'örnekköy 1. asliye hukuk mahkemesi|2026/5': { court: 'Örnekköy 1. Asliye Hukuk Mahkemesi', no: '2026/5', client: '', opponent: '', parties: [], otherParties: [], actions: [] } }
+    })
+  };
+  await A.restoreFromFolder({ interactive: true });
+  if (document.querySelector('#cfYes')) document.querySelector('#cfYes').click();
+  const restoredItemOk = A.S.items.some(i => i.title === 'Geri yüklenen süre') &&
+    A.S.settings.folderUri === 'content://mock/tree/ajanda-verisi';
+
   // Güvenlik / gizlilik: hiç müvekkil adı bildirimlerde geçmemeli
   const allNotifs = [...notifsJuly2026, ...notifsBel04, ...notifsTeb01];
   const allNotifText = allNotifs.map(n => n.title + ' ' + n.body).join(' | ');
@@ -1229,7 +1249,7 @@ const adim4f = await sayfa.evaluate(async ([autoJsonText, dosyaListesiCsv]) => {
     missingFlagOnOto5, manualUntouched,
     rVer2Unsupported: Boolean(rVer2.unsupportedVersion), ver2Warn,
     rCorruptFlag: Boolean(rCorrupt.corrupt), corruptWarn,
-    noClientNameInAutoNotifs
+    noClientNameInAutoNotifs, jsonAcceptOk, restoredItemOk
   };
 }, [oku('otomatik-sureler.ornek.json'), oku('ornek-dosya-listesi.csv')]);
 
@@ -1265,7 +1285,8 @@ kontrol('4f: (teyit bekliyor) bildirimi ve "Teyit ettim", Gmail dışı link giz
   adim4f.oto2HasOpenLink && !adim4f.oto4HasOpenLink &&
   adim4f.rVer2Unsupported && adim4f.ver2Warn.includes('desteklenmiyor') &&
   adim4f.rCorruptFlag && adim4f.corruptWarn.includes('bozuk') &&
-  adim4f.noClientNameInAutoNotifs && adim4f.oto1CasePartiesOk,
+  adim4f.noClientNameInAutoNotifs && adim4f.oto1CasePartiesOk &&
+  adim4f.jsonAcceptOk && adim4f.restoredItemOk,
   JSON.stringify({ n2: adim4f.notifsJuly2026, conf: adim4f.notifAfterConfirmTitle, v2: adim4f.ver2Warn, c: adim4f.corruptWarn }));
 
 await tarayici.close();

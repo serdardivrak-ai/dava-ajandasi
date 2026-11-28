@@ -5,6 +5,7 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.DocumentsContract;
 import androidx.activity.result.ActivityResult;
 import com.getcapacitor.JSObject;
@@ -135,6 +136,13 @@ public class DocumentFolderPlugin extends Plugin {
                 | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
                 | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
         );
+        intent.putExtra("android.content.extra.SHOW_ADVANCED", true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Uri initialUri = Uri.parse(
+                "content://com.android.externalstorage.documents/document/" + Uri.encode("primary:Ajanda verisi")
+            );
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, initialUri);
+        }
         startActivityForResult(call, intent, "handlePickFolderResult");
     }
 
