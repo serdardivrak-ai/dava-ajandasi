@@ -190,3 +190,7 @@ doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş g
 Belirli Wi-Fi ağına (ofis/ev) bağlanınca otomatik güncelleme; Drive'daki dava dosyaları ve müvekkil kartları;
 telefon ile bilgisayar arasında uçtan uca şifreli senkron. Ayrıntıları Adım 4 bittikten sonra kullanıcıyla kararlaştırılacak. (PIN/şifreleme kullanıcı kararıyla yapılmıyor; şifreli senkron gerekirse o zaman yeniden değerlendirilir.)
 Bu adıma kullanıcı onayı olmadan başlanmaz.
+
+> **28.11.2026 güncellemesi:** Telefon–PC senkronu için Syncthing seçildi; ayrı Wi-Fi tetikleyici kodu yazılmayacak.
+> Adım 5 ve sonrası (uygulama köprüleri, paylaş menüsü, duruşma günü kartı, masraf defteri vb.) için sıra ve kapsam
+> `docs/YOL-HARITASI.md` içindedir. Ayrıntılı şartname, sırası gelen adım için buraya eklenir.
