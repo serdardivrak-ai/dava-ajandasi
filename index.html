@@ -310,6 +310,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <dialog id="dlg"><div id="dlgBody"></div></dialog>
+<dialog id="emailDlg"><div id="emailBody"></div></dialog>
 
 <script>
 (function(){
@@ -1673,6 +1674,51 @@ function isHttpsUrl(url){
     return u.protocol==='https:'&&Boolean(u.hostname);
   }catch(e){return false;}
 }
+/* ---------- Görsel köprü düğmeleri: ikon + kontrast ---------- */
+const EMAIL_APPS=[
+  {pkg:'com.google.android.gm',label:'Gmail',color:'#EA4335'},
+  {pkg:'com.microsoft.office.outlook',label:'Outlook',color:'#0078D4'}
+];
+const CHROME_PKG='com.android.chrome';
+function hexRgb(hex){
+  const h=String(hex||'').trim().toUpperCase().replace('#','');
+  if(!/^[0-9A-F]{6}$/.test(h))return [27,34,48];
+  return [parseInt(h.slice(0,2),16),parseInt(h.slice(2,4),16),parseInt(h.slice(4,6),16)];
+}
+function rgbLum(r,g,b){
+  const f=v=>{const s=v/255;return s<=0.04045?s/12.92:Math.pow((s+0.055)/1.055,2.4)-0.055;};
+  return 0.2126*f(r)+0.7152*f(g)+0.0722*f(b);
+}
+function contrastRatio(hexA,hexB){
+  const a=hexRgb(hexA),b=hexRgb(hexB);
+  const l1=rgbLum(a[0],a[1],a[2]),l2=rgbLum(b[0],b[1],b[2]);
+  const hi=Math.max(l1,l2),lo=Math.min(l1,l2);
+  return (hi+0.05)/(lo+0.05);
+}
+function buttonPalette(bgHex){
+  const bg=/^#[0-9A-F]{6}$/i.test(String(bgHex||'').trim())?String(bgHex).trim().toUpperCase():'#1B2230';
+  const bc=contrastRatio(bg,'#000000');
+  const bw=contrastRatio(bg,'#FFFFFF');
+  const useBlack=bc>=bw;
+  const ratio=useBlack?bc:bw;
+  if(!(ratio>=4.5))return {bg:'#FFFFFF',text:'#000000',border:'1px solid #1B2230',ratio};
+  const text=useBlack?'#000000':'#FFFFFF';
+  const border=text==='#000000'?'1px solid #1B2230':'';
+  return {bg:bg,text:text,border:border,ratio:ratio};
+}
+function bridgeLaunchStyle(icon,color){
+  const fbBg='#1B2230',fbText='#FFFFFF';
+  if(!icon)return {icon:null,bg:fbBg,text:fbText,border:'',ratio:contrastRatio(fbBg,'#FFFFFF'),fallback:true};
+  const pal=buttonPalette(color);
+  const ok=pal.ratio>=4.5;
+  return {icon:icon,bg:ok?pal.bg:'#FFFFFF',text:ok?pal.text:'#000000',border:ok?pal.border:'1px solid #1B2230',ratio:pal.ratio,fallback:false};
+}
+function bridgeLaunchBtnHtml(key,label,icon,color,attrs){
+  const st=bridgeLaunchStyle(icon,color);
+  const ico=st.icon?`<img src="${st.icon}" alt="" width="20" height="20" style="width:20px;height:20px;display:block;border-radius:5px;flex:none" draggable="false">`:'';
+  const style=`display:inline-flex;align-items:center;justify-content:center;gap:6px;height:36px;padding:0 10px;min-height:36px;font:inherit;font-weight:600;background:${st.bg};color:${st.text};border:${st.border};`;
+  return `<button type="button" class="btn sm bridge-launch-btn" data-bridge-launch="${esc(key)}" ${attrs} style="${style}">${ico}<span style="font-weight:600">${esc(label)}</span></button>`;
+}
 function portalUrl(){
   ensureSettingsDefaults(S);
   return String(S.settings.portalUrl||APP_BRIDGES.avukatPortali.url).trim();
@@ -2000,6 +2046,49 @@ function buildMailtoUrl(toList,subject,body){
   return `mailto:${uniq.join(',')}?subject=${encodeURIComponent(String(subject||''))}&body=${encodeURIComponent(String(body||''))}`;
 }
 
+let pendingEmailSend=null;
+async function refreshEmailApps(){
+  const launcher=getLauncherPlugin();
+  const found=[];
+  if(!launcher||!launcher.isInstalled)return found;
+  for(const app of EMAIL_APPS){
+    try{
+      const res=await launcher.isInstalled({pkg:app.pkg});
+      if(res&&res.installed)found.push(app);
+    }catch(e){}
+  }
+  return found;
+}
+function renderEmailAppChooser(){
+  const p=pendingEmailSend;
+  const body=$('#emailBody');
+  if(!p||!body)return;
+  const apps=(p.apps||[]).map(a=>Object.assign({},a,{pal:buttonPalette(a.color||'#EA4335')})).filter(a=>a.pkg);
+  let html=`<h2 style="margin-top:0;font-size:16px">E-posta gönderici</h2>
+    <div class="note" style="margin-bottom:8px">${esc(p.recipientLabel||'')}</div>
+    <div class="row">${apps.map(a=>`<button type="button" class="btn sm" data-email-app="${esc(a.pkg)}" style="background:${a.pal.bg};color:${a.pal.text};border:${a.pal.border};border-radius:8px;padding:8px 14px;font:inherit;font-weight:600;min-height:36px">${esc(a.label)}</button>`).join('')}</div>
+    <div class="row mt"><button type="button" class="btn ghost" data-email-cancel>Kapat</button></div>`;
+  body.innerHTML=html;
+}
+async function openEmailApp(pkg){
+  const p=pendingEmailSend;
+  if(!p)return {err:'E-posta taslağı bulunamadı.'};
+  pendingEmailSend=null;
+  const plugin=getContactsPlugin();
+  if(plugin&&plugin.openEmailDraft){
+    try{
+      const res=await plugin.openEmailDraft({mailtoUri:p.mailtoUrl,pkg:pkg});
+      return {ok:true,res:res};
+    }catch(err){
+      return {ok:false,err:err&&err.message?err.message:String(err)};
+    }
+  }
+  if(typeof window.__ajandaEmailOpener==='function'){
+    window.__ajandaEmailOpener(p.mailtoUrl,p.draft);
+    return {ok:true};
+  }
+  return {err:'E-posta uygulaması bulunamadı.'};
+}
 async function sendEmailDraft({to,recipientLabel,item=null,c=null,mode='team'}={}){
   const emails=(Array.isArray(to)?to:[to]).map(x=>String(x||'').trim()).filter(Boolean);
   if(!emails.length)return {err:'Alıcı e-posta adresi bulunamadı.'};
@@ -2036,6 +2125,14 @@ async function sendEmailDraft({to,recipientLabel,item=null,c=null,mode='team'}={
   save();
 
   lastEmailDraft={to:[...new Set(emails)],recipientLabel:label,mode,subject:draft.subject,body:draft.body,mailtoUrl,actionDesc:desc};
+  const emailApps=await refreshEmailApps();
+  if(emailApps&&emailApps.length){
+    pendingEmailSend={emails:[...new Set(emails)],recipientLabel:label,item:item,c:c,mode:mode,draft:draft,mailtoUrl:mailtoUrl,actionDesc:desc,act:act,apps:emailApps};
+    renderEmailAppChooser();
+    const emailDlgEl=$('#emailDlg');
+    if(emailDlgEl&&emailDlgEl.showModal)emailDlgEl.showModal();
+    return {ok:true,draft:lastEmailDraft,apps:emailApps};
+  }
   const plugin=getContactsPlugin();
   if(plugin&&plugin.openEmailDraft){
     try{
@@ -3235,6 +3332,24 @@ document.addEventListener('click',async e=>{
     }
     return;
   }
+  const emailAppBtn=e.target.closest('[data-email-app]');
+  if(emailAppBtn){
+    e.preventDefault();
+    const mailRes=await openEmailApp(emailAppBtn.dataset.emailApp);
+    if(!mailRes||mailRes.err)return;
+    pendingEmailSend=null;
+    const emailDlgEl=$('#emailDlg');
+    if(emailDlgEl&&emailDlgEl.open)emailDlgEl.close();
+    return;
+  }
+  const emailCancelBtn=e.target.closest('[data-email-cancel]');
+  if(emailCancelBtn){
+    e.preventDefault();
+    pendingEmailSend=null;
+    const emailDlgEl=$('#emailDlg');
+    if(emailDlgEl&&emailDlgEl.open)emailDlgEl.close();
+    return;
+  }
   const launchBtn=e.target.closest('[data-bridge-launch]');
   if(launchBtn){
     e.preventDefault();
@@ -3302,7 +3417,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,get S(){return S;},get bridgeApps(){return bridgeApps;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>

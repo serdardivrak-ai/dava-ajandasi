@@ -1758,6 +1758,78 @@ kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden se
   adim4g.sampleUrl.includes('%C5%9Ei%C5%9Fli') && adim4g.sampleUrl.includes('%0A'),
   JSON.stringify({ btns: adim4g.singleHasTeamBtns, mAll: adim4g.teamAllMailto, cBody: adim4g.clientDraft?.body, acts: adim4g.caseActionsAfterEmails }));
 
+// ---- 8) Görsel köprü: ikon tabanlı düğme stili, kontrast ve e-posta düğmeleri ----
+const gorsel = await sayfa.evaluate(async () => {
+  const A = window.__ajanda;
+  const palG = A.buttonPalette('#EA4335');
+  const palB = A.buttonPalette('#FFFFFF');
+  const palO = A.buttonPalette('#0078D4');
+  const bridgeWithIcon = A.bridgeLaunchBtnHtml('uyap', 'UYAP Mobil', 'data:image/png;base64,QUJD', '#EA4335', 'data-court="x" data-no="y"');
+  const bridgeNoIcon = A.bridgeLaunchBtnHtml('uyap', 'UYAP Mobil', null, '#EA4335', 'data-court="x" data-no="y"');
+  const bridgeStyle = A.bridgeLaunchStyle('data:image/png;base64,QUJD', '#EA4335');
+  const fbFallback = A.bridgeLaunchStyle(null, '#EA4335');
+  const launched = [];
+  const emailCalls = [];
+  let installedMap = { 'com.google.android.gm': true, 'com.microsoft.office.outlook': false };
+  window.Capacitor = {
+    Plugins: {
+      AppLauncher: {
+        isInstalled: async ({ pkg }) => ({ installed: Boolean(installedMap[pkg]) }),
+        label: async ({ pkg }) => ({ label: String(pkg) }),
+        icon: async ({ pkg }) => ({ icon: 'data:image/png;base64,QUJD', color: '#EA4335' }),
+        launch: async ({ pkg }) => { launched.push({ type: 'launch', pkg }); return { ok: true }; },
+        openUrl: async ({ url }) => { launched.push({ type: 'url', url }); return { ok: true }; }
+      },
+      ContactsReader: {
+        openEmailDraft: async ({ mailtoUri, pkg }) => { emailCalls.push({ mailtoUri: mailtoUri || '', pkg: pkg || null }); return { ok: true }; }
+      }
+    }
+  };
+  const emailDlg0 = document.querySelector('#emailDlg');
+  if (emailDlg0 && emailDlg0.open) emailDlg0.close();
+  const appsGmail = await A.refreshEmailApps();
+  const sendGmail = await A.sendEmailDraft({ to: ['deniz@ornekburo.test'], recipientLabel: 'Deniz', item: null, c: null, mode: 'team' });
+  const dlg = document.querySelector('#emailDlg');
+  const emailOpen = Boolean(dlg && dlg.open);
+  const emailBtns = dlg ? Array.from(dlg.querySelectorAll('[data-email-app]')).map(b => b.dataset.emailApp) : [];
+  const cancelBtn = Boolean(document.querySelector('[data-email-cancel]'));
+  let mailTo = null;
+  let mailPkg = null;
+  if (dlg) { const b = dlg.querySelector('[data-email-app="com.google.android.gm"]'); if (b) b.click(); }
+  await new Promise(r => setTimeout(r, 80));
+  if (emailCalls.length) { mailTo = emailCalls[0].mailtoUri; mailPkg = emailCalls[0].pkg; }
+  const systemChooserFallback = await (async () => {
+    emailCalls.length = 0;
+    installedMap = {};
+    const sendNone = await A.sendEmailDraft({ to: ['ece@ornekburo.test'], recipientLabel: 'Ece', item: null, c: null, mode: 'team' });
+    const call = emailCalls[0] || null;
+    return { ok: Boolean(sendNone && sendNone.ok), apps: sendNone ? (sendNone.apps || []) : [], mailTo: call ? call.mailtoUri : null, mailPkg: call ? call.pkg : null };
+  })();
+  return { palG, palB, palO, bridgeWithIcon, bridgeNoIcon, fbFallback, bridgeStyle, appsGmail, sendGmail, emailOpen, emailBtns, cancelBtn, mailTo, mailPkg, systemChooserFallback };
+});
+
+kontrol('Görsel: Kontrast kuralları (Gmail #EA4335 beyaz yazı, #FFFFFF beyaz zemin+siyah yazı, Outlook #0078D4 beyaz yazı) ≥4.5:1',
+  Number(gorsel.palG.ratio) >= 4.5 && gorsel.palG.text === '#FFFFFF' &&
+  Number(gorsel.palB.ratio) >= 4.5 && gorsel.palB.bg === '#FFFFFF' && gorsel.palB.text === '#000000' &&
+  Number(gorsel.palO.ratio) >= 4.5 && gorsel.palO.text === '#FFFFFF',
+  JSON.stringify({ pG: gorsel.palG, pB: gorsel.palB, pO: gorsel.palO }));
+
+kontrol('Görsel: İkon alınamazsa yedek stil (koyu zemin #1B2230 + beyaz yazı)', 
+  gorsel.fbFallback.fallback === true && gorsel.fbFallback.bg === '#1B2230' && gorsel.fbFallback.text === '#FFFFFF',
+  JSON.stringify(gorsel.fbFallback));
+
+kontrol('Görsel: Köprü düğmesi stili ikon rengini kullanır, 36px boy ve yazı 600 olmalı', 
+  gorsel.bridgeStyle.fallback === false && gorsel.bridgeStyle.bg === '#EA4335' && gorsel.bridgeStyle.text === '#FFFFFF' && gorsel.bridgeWithIcon.includes('height:36px') && gorsel.bridgeWithIcon.includes('font-weight:600') && gorsel.bridgeWithIcon.includes('width:20px'),
+  JSON.stringify({ b: gorsel.bridgeStyle, html: gorsel.bridgeWithIcon }));
+
+kontrol('Görsel: E-posta — yalnız kurulu uygulamanın düğmesi görünür ve doğru paketle yönlendirilir', 
+  Boolean(gorsel.sendGmail && gorsel.sendGmail.ok) && Array.isArray(gorsel.sendGmail.apps) && gorsel.sendGmail.apps.length === 1 && gorsel.emailOpen === true && JSON.stringify(gorsel.emailBtns) === JSON.stringify(['com.google.android.gm']) && gorsel.cancelBtn === true && String(gorsel.mailTo || '').startsWith('mailto:') && gorsel.mailPkg === 'com.google.android.gm',
+  JSON.stringify({ ok: gorsel.sendGmail && gorsel.sendGmail.ok, apps: gorsel.sendGmail && gorsel.sendGmail.apps, open: gorsel.emailOpen, btns: gorsel.emailBtns, cancel: gorsel.cancelBtn, mailTo: gorsel.mailTo, mailPkg: gorsel.mailPkg }));
+
+kontrol('Görsel: E-posta — hiçbir uygulama kurulu değilse sistem seçicisi (openEmailDraft mailto) kullanılır', 
+  Boolean(gorsel.systemChooserFallback.ok) && Array.isArray(gorsel.systemChooserFallback.apps) && gorsel.systemChooserFallback.apps.length === 0 && String(gorsel.systemChooserFallback.mailTo || '').startsWith('mailto:') && gorsel.systemChooserFallback.mailPkg === null,
+  JSON.stringify(gorsel.systemChooserFallback));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
