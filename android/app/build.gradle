@@ -16,7 +16,9 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    def keystorePropertiesFile = rootProject.file('keystore.properties')
+    def userKeystorePropertiesFile = new File(System.getProperty('user.home'), '.dava-ajandasi/keystore.properties')
+    def localKeystorePropertiesFile = rootProject.file('keystore.properties')
+    def keystorePropertiesFile = userKeystorePropertiesFile.exists() ? userKeystorePropertiesFile : localKeystorePropertiesFile
     def keystoreProperties = new Properties()
     if (keystorePropertiesFile.exists()) {
         keystoreProperties.load(new FileInputStream(keystorePropertiesFile))

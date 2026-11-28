@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -47,44 +47,51 @@ if (!sdkDir) {
   process.exit(1);
 }
 
-// Sabit imza anahtarı deposu (depo dışında: ~/.dava-ajandasi/release.keystore)
+// Sabit imza anahtarı deposu ve parolaları (depo dışında: ~/.dava-ajandasi/)
 const keystoreDir = join(homedir(), '.dava-ajandasi');
 const keystorePath = join(keystoreDir, 'release.keystore');
-const keystorePropsPath = join(androidDir, 'keystore.properties');
+const keystorePropsPath = join(keystoreDir, 'keystore.properties');
+const legacyPropsPath = join(androidDir, 'keystore.properties');
 const keyAlias = 'dava-ajandasi';
 
 if (!existsSync(keystorePropsPath)) {
-  if (existsSync(keystorePath)) {
+  if (existsSync(legacyPropsPath)) {
+    mkdirSync(keystoreDir, { recursive: true, mode: 0o700 });
+    writeFileSync(keystorePropsPath, readFileSync(legacyPropsPath, 'utf8'), { encoding: 'utf8', mode: 0o600 });
+    unlinkSync(legacyPropsPath);
+    console.log(`İmza yapılandırması anahtar deposunun yanına taşındı: ${keystorePropsPath}`);
+  } else if (existsSync(keystorePath)) {
     console.error(
       `Hata: ${keystorePath} zaten var ama ${keystorePropsPath} bulunamadı.\n` +
       'Mevcut anahtar deposunun üzerine yazılmadı. keystore.properties dosyasını eski parolalarla yeniden oluşturun.'
     );
     process.exit(1);
-  }
-  mkdirSync(keystoreDir, { recursive: true, mode: 0o700 });
-  const pass = randomBytes(24).toString('base64url');
-  const keytoolCmd = join(env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'keytool.exe' : 'keytool');
-  execFileSync(keytoolCmd, [
-    '-genkeypair',
-    '-v',
-    '-keystore', keystorePath,
-    '-alias', keyAlias,
-    '-keyalg', 'RSA',
-    '-keysize', '2048',
-    '-validity', '10000',
-    '-storepass', pass,
-    '-keypass', pass,
-    '-dname', 'CN=Dava Ajandasi, O=Kisisel, C=TR'
-  ], { cwd: kok, env, stdio: 'inherit' });
+  } else {
+    mkdirSync(keystoreDir, { recursive: true, mode: 0o700 });
+    const pass = randomBytes(24).toString('base64url');
+    const keytoolCmd = join(env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'keytool.exe' : 'keytool');
+    execFileSync(keytoolCmd, [
+      '-genkeypair',
+      '-v',
+      '-keystore', keystorePath,
+      '-alias', keyAlias,
+      '-keyalg', 'RSA',
+      '-keysize', '2048',
+      '-validity', '10000',
+      '-storepass', pass,
+      '-keypass', pass,
+      '-dname', 'CN=Dava Ajandasi, O=Kisisel, C=TR'
+    ], { cwd: kok, env, stdio: 'inherit' });
 
-  const normalizedPath = keystorePath.replace(/\\/g, '/');
-  writeFileSync(
-    keystorePropsPath,
-    `storeFile=${normalizedPath}\nstorePassword=${pass}\nkeyAlias=${keyAlias}\nkeyPassword=${pass}\n`,
-    { encoding: 'utf8', mode: 0o600 }
-  );
-  console.log(`\n[UYARI] İmza anahtarı oluşturuldu: ${keystorePath}`);
-  console.log('Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin.\n');
+    const normalizedPath = keystorePath.replace(/\\/g, '/');
+    writeFileSync(
+      keystorePropsPath,
+      `storeFile=${normalizedPath}\nstorePassword=${pass}\nkeyAlias=${keyAlias}\nkeyPassword=${pass}\n`,
+      { encoding: 'utf8', mode: 0o600 }
+    );
+    console.log(`\n[UYARI] İmza anahtarı ve yapılandırma oluşturuldu: ${keystoreDir}`);
+    console.log('~/.dava-ajandasi klasörünü (anahtar + parola) yedekleyin; ikisi birlikte kaybolursa güncelleme kurulamaz.\n');
+  }
 }
 
 execFileSync(process.execPath, [join(kok, 'scripts/prepare-web.mjs')], { cwd: kok, env, stdio: 'inherit' });

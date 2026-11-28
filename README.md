@@ -12,9 +12,9 @@ Veri yalnızca cihazda tutulur; hiçbir sunucuya gönderilmez.
 ## İmzalı Sürüm APK'sı ve Hata Ayıklama (Debug) Sürümünden Geçiş
 
 `npm run build:android` komutu `android/app/build/outputs/apk/release/app-release.apk` imzalı sürüm APK'sını üretir.
-İlk çalıştırmada imza anahtar deposu depo dışında (`~/.dava-ajandasi/release.keystore`), parolalar ise depo dışındaki `android/keystore.properties` dosyasında oluşturulur (ikisi de Git'e girmez).
+İlk çalıştırmada imza anahtar deposu (`release.keystore`) ve parolaları içeren `keystore.properties` dosyası depo dışında `~/.dava-ajandasi/` klasöründe oluşturulur (`android/keystore.properties` varsa o da yedek yol olarak kabul edilir; ikisi de Git'e girmez).
 
-> **Uyarı:** Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin.
+> **Uyarı:** `~/.dava-ajandasi` klasörünü (anahtar + parola) yedekleyin; ikisi birlikte kaybolursa güncelleme kurulamaz. Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin.
 
 Telefondaki eski **debug** APK'sından yeni sabit anahtarlı imzalı sürüme geçiş **tek seferlik** kaldır-kur gerektirir (sonraki tüm güncellemeler veri kaybetmeden doğrudan üzerine kurulur):
 
