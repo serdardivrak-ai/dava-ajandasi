@@ -333,6 +333,8 @@ def uret(args):
         if es:
             k["is_listesi_gorevleri"] = es
 
+    kayitlar = ck.tekillestir(kayitlar)
+
     sayac = {}
     for k in kayitlar:
         sayac[k["kaynak"]] = sayac.get(k["kaynak"], 0) + 1

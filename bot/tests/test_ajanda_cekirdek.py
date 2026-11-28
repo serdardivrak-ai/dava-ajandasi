@@ -117,6 +117,12 @@ class TurBelirsiz(unittest.TestCase):
         self.assertEqual(ist, [])
         self.assertEqual(ck.disa_aktar(k[0])["islem"], ck.TUR_BELIRSIZ)
 
+    def test_is_belirlenemedi_baslatildi_notu_yok(self):
+        isler = [{"kimlik": "y", "is": "İş belirlenemedi", "sure": {"miktar": 2, "birim": "hafta"},
+                  "baslangicOlayi": {"kod": "unknown"}}]
+        k, _ = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
+        self.assertFalse(any("başlatıldı" in n for n in k[0]["notlar"]))
+
     def test_birim_bilinmiyorsa_hesap_yok(self):
         isler = [{"kimlik": "x2", "is": "Bir şey", "sure": {"miktar": 3, "birim": "iş günü"}}]
         k, ist = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
@@ -125,6 +131,55 @@ class TurBelirsiz(unittest.TestCase):
 
 
 @unittest.skipUnless(shutil.which("node"), "node yok")
+class Tekillestirme(unittest.TestCase):
+    IS = {"kimlik": "is-1", "is": "Temyiz başvurusu", "sure": {"miktar": 2, "birim": "hafta"},
+          "baslangicOlayi": {"kod": "teblig"}}
+
+    def _iki_kopya(self):
+        d1 = detay(isler=[dict(self.IS)])
+        d2 = detay(isler=[dict(self.IS, kimlik="is-2")])
+        d2["id"] = "teb-uydurma-2"  # De Jure aynı barkodu ikinci kez, başka kimlikle listeliyor
+        k1, _ = ck.dejure_tebligat_kayitlari({}, d1, None, date(2026, 11, 28))
+        k2, _ = ck.dejure_tebligat_kayitlari({}, d2, None, date(2026, 11, 28))
+        return k1, k2
+
+    def test_ayni_barkod_ayni_id(self):
+        k1, k2 = self._iki_kopya()
+        self.assertEqual(k1[0]["id"], k2[0]["id"])
+
+    def test_tek_kayit_kalir(self):
+        k1, k2 = self._iki_kopya()
+        k1[0].update(durum="hesaplandi", son_gun="2026-12-15")
+        k2[0].update(durum="hesaplandi", son_gun="2026-12-14")
+        sonuc = ck.tekillestir(k1 + k2)
+        self.assertEqual(len(sonuc), 1)
+        self.assertEqual(sonuc[0]["son_gun"], "2026-12-14")  # temkinli: en erken son gün
+        self.assertTrue(any("2 kez" in n for n in sonuc[0]["notlar"]))
+
+    def test_hesaplanan_tercih_edilir(self):
+        k1, k2 = self._iki_kopya()
+        k1[0].update(durum="tur_belirsiz")
+        k2[0].update(durum="hesaplandi", son_gun="2026-12-15")
+        self.assertEqual(ck.tekillestir(k1 + k2)[0]["durum"], "hesaplandi")
+
+    def test_issiz_kopya_duser(self):
+        k1, _ = self._iki_kopya()
+        issiz, _ = ck.dejure_tebligat_kayitlari({}, dict(detay(isler=[]), id="teb-uydurma-3"), None, date(2026, 11, 28))
+        sonuc = ck.tekillestir(k1 + issiz)
+        self.assertEqual(len(sonuc), 1)
+        self.assertEqual(sonuc[0]["is"], "Temyiz başvurusu")
+
+    def test_farkli_isler_ayri_kalir(self):
+        d = detay(isler=[dict(self.IS), dict(self.IS, kimlik="is-9", **{"is": "Cevap dilekçesi"})])
+        k, _ = ck.dejure_tebligat_kayitlari({}, d, None, date(2026, 11, 28))
+        self.assertEqual(len(ck.tekillestir(k)), 2)
+
+    def test_uzamasiz_son_gun_her_zaman_var(self):
+        k1, _ = self._iki_kopya()
+        self.assertIn("uzamasizSonGun", ck.disa_aktar(k1[0]))
+        self.assertIsNone(ck.disa_aktar(k1[0])["uzamasizSonGun"])
+
+
 class UygulamaMotoru(unittest.TestCase):
     def test_sartname_tablosu(self):
         istek = [{"baslangic": "2026-07-15", "miktar": 2, "birim": "hafta", "mahkeme": "Örnekköy 1. Asliye Hukuk Mahkemesi"},

@@ -235,7 +235,7 @@ def dejure_tebligat_kayitlari(ozet: dict, detay: dict, mail: dict | None, uretim
                 baslangic = ""
         k = dict(taban)
         k.update({
-            "id": kararli_id(barkod or taban["dejure_tebligat_id"], i.get("kimlik") or i.get("is")),
+            "id": kararli_id(barkod or taban["dejure_tebligat_id"], _sade(i.get("is") or "") or i.get("kimlik") or ""),
             "evrak_turu": ", ".join(turler) or "belirsiz",
             "is": i.get("is") or "",
             "kural": None,
@@ -247,6 +247,7 @@ def dejure_tebligat_kayitlari(ozet: dict, detay: dict, mail: dict | None, uretim
         })
         if "belirlenemedi" in _sade(i.get("is") or "") or not (i.get("is") or "").strip():
             # İşin türü belli değilse süre tahmini yapılmaz (kullanıcı kuralı: tür belirsizse tahmin yok).
+            k["notlar"] = [n for n in k["notlar"] if "tebliğ tarihinden başlatıldı" not in n]
             k["notlar"].append(f"De Jure işin türünü belirleyemedi ({sure.get('etiket') or ''} önerdi); son gün hesaplanmadı.")
         elif baslangic:
             k["motor_istegi"] = {"baslangic": baslangic, "miktar": int(miktar), "birim": birim, "mahkeme": mahkeme}
@@ -300,6 +301,44 @@ REJIMLER = {"HMK", "HMK_103", "ICRA_MAH", "ICRA_DAIRE", "IS_ISCI", "CMK", "IYUK"
 TUR_BELIRSIZ = "Tür belirsiz – kontrol et"
 
 
+def _tercih_anahtari(k: dict):
+    """Aynı id'li kayıtlardan hangisinin kalacağı: önce hesaplanmış olan, sonra en erken son gün (temkinli)."""
+    hesap = k.get("durum") == "hesaplandi"
+    return (0 if hesap else 1, k.get("son_gun") or "9999-12-31")
+
+
+def tekillestir(kayitlar: list[dict]) -> list[dict]:
+    """Aynı id'yi alan kayıtları (ör. De Jure'de iki kez listelenen aynı barkodlu tebligat) tek kayda indirir.
+
+    Sıra korunur; kalan kayıt, birleştirilen kopya sayısını notlarına yazar.
+    """
+    # Aynı barkodun De Jure'de hem işli hem işsiz kopyası varsa, işsiz ("tür belirsiz"/"süre yok") kopya düşer.
+    isli_barkodlar = {k["barkod"] for k in kayitlar
+                      if k.get("kaynak") == "dejure_tebligat" and k.get("barkod") and k.get("is")}
+    kayitlar = [k for k in kayitlar
+                if not (k.get("kaynak") == "dejure_tebligat" and not k.get("is")
+                        and k.get("barkod") in isli_barkodlar)]
+    gruplar: dict[str, list[dict]] = {}
+    sira: list[str] = []
+    for k in kayitlar:
+        if k["id"] not in gruplar:
+            gruplar[k["id"]] = []
+            sira.append(k["id"])
+        gruplar[k["id"]].append(k)
+    sonuc = []
+    for kid in sira:
+        grup = gruplar[kid]
+        secilen = dict(min(grup, key=_tercih_anahtari))
+        if len(grup) > 1:
+            secilen["notlar"] = list(secilen.get("notlar") or []) + [
+                f"Aynı tebligat De Jure'de {len(grup)} kez listelendi; tek kayıt olarak gösteriliyor."]
+            gorevler = sorted({g for k in grup for g in (k.get("is_listesi_gorevleri") or [])})
+            if gorevler:
+                secilen["is_listesi_gorevleri"] = gorevler
+        sonuc.append(secilen)
+    return sonuc
+
+
 def disa_aktar(k: dict) -> dict:
     """İç kaydı uygulamayla kararlaştırılan şemaya çevirir. Kişi/taraf adı ve belge alıntısı dışarı çıkmaz."""
     kaynak = k["kaynak"].replace("_", "-")
@@ -341,8 +380,7 @@ def disa_aktar(k: dict) -> dict:
         out["kaynakBaglanti"] = k["kaynak_baglanti"]
     if k.get("barkod"):
         out["barkod"] = k["barkod"]
-    if k.get("uzamasiz_son_gun") and hesaplandi:
-        out["uzamasizSonGun"] = k["uzamasiz_son_gun"]
+    out["uzamasizSonGun"] = k["uzamasiz_son_gun"] if (k.get("uzamasiz_son_gun") and hesaplandi) else None
     if k.get("tarih"):
         out["tarih"], out["saat"] = k["tarih"], k.get("saat")
     if k.get("is_listesi_gorevleri"):
