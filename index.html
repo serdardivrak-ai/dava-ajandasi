@@ -2304,7 +2304,14 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
 
   const shortCourt=court;
   const subjectBase=(no?`[${no}] `:'')+ [shortCourt,isTitle].filter(Boolean).join(' – ');
-  const subject=subjectBase.length>90?subjectBase.slice(0,90):subjectBase;
+  const truncateSubject=s=>{
+    if(s.length<=90)return s;
+    const cut=s.slice(0,90);
+    const last=cut.lastIndexOf(' ');
+    const base=last>0?cut.slice(0,last):cut;
+    return base+'…';
+  };
+  const subject=truncateSubject(subjectBase);
 
   const GUNLER=['Pazar','Pazartesi','Salı','Çarşamba','Perşembe','Cuma','Cumartesi'];
   const kisaAd=ad=>{
@@ -2316,6 +2323,7 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
     t=t.toLocaleLowerCase('tr').replace(/(^|\s)([a-zçğıöşü])/g,(m,p,ch)=>p+ch.toLocaleUpperCase('tr'));
     t=t.replace(/@@ltd@@/g,'Ltd. Şti.').replace(/@@as@@/g,'A.Ş.');
     t=t.replace(/A\.ş\./g,'A.Ş.').replace(/Ltd\. şti\./g,'Ltd. Şti.');
+    t=t.replace(/\s+(Ve|İle|Veya)(?=\s|$)/g, m => m.toLocaleLowerCase('tr'));
     return t.trim().replace(/\s+/g,' ');
   };
   const partyLine=names=>{
@@ -2353,13 +2361,14 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
 
   if(!isClient&&oppText)lines.push('Karşı taraf: '+oppText);
 
-  if(isTitle)lines.push('İş: '+isTitle);
+  // İş satırı sure/dava kartı açık süre durumunda eklenir (aşağıda)
 
   const addItemLines=(it)=>{
     if(!it)return;
     if(it.type==='sure'){
+      if(isTitle)lines.push('İş: '+isTitle);
       if(isRealDeadline(it)&&it.date)lines.push('Son gün: '+dottedWithDay(it.date));
-      if(it.rawEnd&&it.rawEnd!==it.date)lines.push('Uzamasız son gün: '+trDate(it.rawEnd));
+      if(it.rawEnd&&it.rawEnd!==it.date)lines.push('Uzamasız son gün: '+dottedWithDay(it.rawEnd));
       // warning
       if(!isClient){
         const hay=String((it.notes||'')+' '+(it.botNotes||[]).join(' ')+' '+(it.botAppDiffWarn||'')).toLocaleLowerCase('tr');
@@ -2370,21 +2379,25 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
         if(warn)lines.push(warn);
       }
     }else if(HEARING_TYPES.has(it.type)&&it.date){
-      lines.push((TYPES[it.type]||'Duruşma')+': '+trDate(it.date)+(it.time?' '+it.time:''));
+      lines.push((TYPES[it.type]||'Duruşma')+': '+dottedWithDay(it.date)+(it.time?' '+it.time:''));
     }else if(it.date){
-      lines.push('Tarih: '+trDate(it.date)+(it.time?' '+it.time:''));
+      lines.push('Tarih: '+dottedWithDay(it.date)+(it.time?' '+it.time:''));
     }
   };
 
   if(item){
+    if(item.type==='sure'){
+      // İş satırı süre başlığı (parantezsiz) addItemLines içinde eklendi
+    }
     addItemLines(item);
-    // future first hearing for deadline email
+    // future/past first hearing for deadline email
     if(!isClient&&item.type==='sure'&&caseObj){
       const ck=caseKey(caseObj.court,caseObj.no);
       const its=S.items.filter(i=>i.caseKey===ck).sort(sortDT);
       const nextH=its.find(i=>HEARING_TYPES.has(i.type)&&i.date>=todayS());
       if(nextH&&nextH.date){
-        lines.push('Sonraki duruşma: '+(TYPES[nextH.type]||'Duruşma')+' '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
+        const label=nextH.date>=todayS()?'Sonraki duruşma:':'Son duruşma:';
+        lines.push(label+' '+(TYPES[nextH.type]||'Duruşma')+' '+dottedWithDay(nextH.date)+(nextH.time?' '+nextH.time:''));
       }
     }
   }else if(caseObj){
@@ -2393,15 +2406,25 @@ function buildEmailDraft({item=null,c=null,mode='team'}={}){
     const nextH=its.find(i=>HEARING_TYPES.has(i.type)&&i.date>=todayS())||its.filter(i=>HEARING_TYPES.has(i.type)).slice(-1)[0];
     const openD=its.find(i=>isRealDeadline(i)&&!i.done);
     if(openD){
+      const openTitle=String(openD.title||'').replace(/\s*\([^)]*\)/g,'').trim();
+      if(openTitle)lines.push('İş: '+openTitle);
       addItemLines(openD);
     }
     if(nextH&&nextH.date){
-      lines.push('Sonraki duruşma: '+(TYPES[nextH.type]||'Duruşma')+' '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
+      const label=nextH.date>=todayS()?'Sonraki duruşma:':'Son duruşma:';
+      lines.push(label+' '+(TYPES[nextH.type]||'Duruşma')+' '+dottedWithDay(nextH.date)+(nextH.time?' '+nextH.time:''));
     }
   }
 
-  // cap content lines to 7
-  const content=lines.slice(0,7);
+  // 7 satır sınırı: uyarı asla kesilmez; önce duruşma, sonra uzamasız düşer.
+  const content=[...lines];
+  while(content.length>7){
+    const hi=content.findIndex(l=>/^Sonraki duruşma:|^Son duruşma:/.test(l));
+    if(hi!==-1){content.splice(hi,1);continue;}
+    const ui=content.findIndex(l=>l.startsWith('Uzamasız son gün:'));
+    if(ui!==-1){content.splice(ui,1);continue;}
+    break;
+  }
   content.push('');
   content.push("Dava Ajandası'ndan gönderildi");
   return {subject,body:content.join('\n')};

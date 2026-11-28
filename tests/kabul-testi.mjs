@@ -2073,6 +2073,18 @@ kontrol('PR17h: ShareReceiverPlugin.java load() ACTION_SEND ve setAction(ACTION_
   readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('setAction(Intent.ACTION_MAIN)'),
   '');
 
+const epExtra = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const c = { court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/10', parties: [{ ad: 'ÖRNEK İLAÇ VE KOZMETİK SANAYİ TİCARET LİMİTED ŞİRKETİ', rol: 'davacı', muvekkil: true }], client: '', opponent: '', vekalet: '', subject: 'Tahliye davası', notes: '' };
+  const d1 = A.buildEmailDraft({ item: { type: 'sure', title: 'Tahliye davası', court: c.court, no: c.no, date: '2026-12-01', rawEnd: null }, c, mode: 'team' });
+  const longTitle = 'A'.repeat(60) + ' ' + 'B'.repeat(60);
+  const d2 = A.buildEmailDraft({ item: { type: 'sure', title: longTitle, court: c.court, no: c.no, date: '2026-12-01' }, c, mode: 'team' });
+  return { body1: d1.body, subject2: d2.subject };
+});
+kontrol('PR19: bağlaç küçük (İlaç ve Kozmetik)', epExtra.body1.includes('Örnek İlaç ve Kozmetik Ltd. Şti.'), JSON.stringify(epExtra));
+kontrol('PR19: konu 90+ → ≤91 ve … ile biter', epExtra.subject2.length <= 91 && epExtra.subject2.endsWith('…'), JSON.stringify(epExtra));
+
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
