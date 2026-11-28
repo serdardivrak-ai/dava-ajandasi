@@ -20,6 +20,9 @@ android/capacitor-cordova-android-plugins/
 android/app/src/main/assets/public/
 *.apk
 *.aab
+android/keystore.properties
+*.keystore
+*.jks
 
 # Ajanda botu: çıktı, günlük ve önbellek depoya girmez
 bot/cikti/

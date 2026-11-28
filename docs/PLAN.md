@@ -68,7 +68,7 @@ esas no ve "Ceza/Hukuk Dava Dosyası" ibaresi var. Bu yüzden taraflar iki yolda
 - Dava kartı: taraf ekle/sil/düzenle (ad, rol, müvekkil işareti). Müvekkil satırı belirgin.
 - Dava listesi, ajanda satırları ve gün listesinde: "Müvekkil: X (Davacı vekili) · Karşı: Y" özeti.
 - Davalar sekmesinde arama taraf adlarını da kapsar; "Taraf bilgisi eksik dosyalar" süzgeci eklenir.
-- Bildirim metinlerine taraf/müvekkil adı **eklenmez** (kilit ekranı gizliliği, Adım 4'te çözülecek).
+- Bildirim metinlerine taraf/müvekkil adı **eklenmez** (kilit ekranı gizliliği).
 
 **Toplu içe aktarma — Dosya listesi CSV (taraf rehberi):**
 Kullanıcının büro arşivinden üretilmiş hazır bir dosya vardır (`dava-taraflari.csv`, UTF-8 BOM'lu, virgül ayraçlı,
@@ -106,7 +106,7 @@ yaklaşık 630 satır). Bu dosya **depoya girmez**; kullanıcı telefonda bir ke
 dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eşleşmeyen satır rehbere alınır ve sonradan gelen takvim kaydı kartını otomatik doldurur; eski `client`/`opponent` verisi geçişte
 korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. APK yeniden derlenir.
 
-## Adım 3 — Süre motoru güvenliği  `[ ]`  (dal: `adim-3-sure-motoru`)
+## Adım 3 — Süre motoru güvenliği  `[x]`  (dal: `adim-3-sure-motoru`)
 
 - Resmî tatil tablosu 2027 sonunda bitiyor. Hesaplanan son gün tablo dışına düşerse **kırmızı uyarı** ver
   ("Bu yıl için tatil listesi yok, son günü elle kontrol edin"). Tabloyu ayrı, kolay güncellenir bir nesneye taşı.
@@ -126,17 +126,57 @@ korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. AP
     eski `law` değerinden türetilir (HMK→HMK, CMK→CMK, YOK→YOK); var olan tarihler değiştirilmez.
   - Belgede "BELİRSİZ / avukat teyidi gerekir" diye işaretli noktalar PR açıklamasında ayrıca listelenir.
 
-## Adım 4 — Gizlilik  `[ ]`  (dal: `adim-4-pin-sifreleme`)
+## Adım 4 — Kendiliğinden güncelleme ve güvenli sürüm yükseltme  `[ ]`  (dal: `adim-4-otomatik-guncelleme`)
 
-- Açılışta PIN/parola ekranı. Veri, parola ile türetilen anahtarla (Web Crypto: PBKDF2 + AES-GCM) şifrelenip saklanır.
-- İlk kurulumda mevcut şifresiz veri şifreliye taşınır; parola unutulursa veri açılamaz, bu açıkça yazılır.
-- JSON yedeği isteğe bağlı olarak şifreli indirilebilir.
-- Belirli süre işlem yapılmazsa otomatik kilit.
+Kullanıcı kararı (28.11.2026): PIN/şifreleme **yapılmayacak**; telefonu yalnız kullanıcı kullanıyor. Hedef, güncellemelerin
+kullanıcıyı uğraştırmaması ve sürüm yükseltmede verinin asla kaybolmaması.
 
-- Android'de mümkünse parmak izi ile açma (Biometric eklentisi).
+**4a. Takvim kendiliğinden okunur.** Açılışa ek olarak uygulama her öne geldiğinde (Capacitor `App` eklentisi, `appStateChange`
+/ `resume`) son okumadan 15 dakikadan fazla geçtiyse telefon takvimi okunur. Sonuç senkron günlüğüne yazılır; "Şimdi güncelle" kalır.
+
+**4b. Taraf rehberi Drive'dan kendiliğinden yenilenir.** Uygulama ağ isteği yapmaz (AGENTS.md kural 2); Drive'a Android'in
+belge seçicisi (Storage Access Framework) üzerinden Google Drive uygulamasının sağlayıcısıyla erişilir.
+- Taraf dosyası Drive'da Büro > **Ajanda verisi** klasöründe tek dosyadır (`dava-taraflari.csv`) ve her sabah bulutta kendiliğinden
+  yenilenir (eski sürüm çöpe gider, klasörde hep tek dosya kalır). Dosya kimliği değişebileceği için uygulama **dosyaya değil klasöre** bağlanır.
+- Veri ve senkron sekmesinde "Drive klasörünü bağla" düğmesi: `ACTION_OPEN_DOCUMENT_TREE` ile kullanıcı bir kez "Ajanda verisi"
+  klasörünü seçer; `takePersistableUriPermission` (okuma + yazma) ile izin kalıcı alınır; ağaç URI'si ayarlarda saklanır.
+- Açılışta ve 4a'daki her öne gelişte klasördeki `dava-taraflari*.csv` dosyalarından en yeni değiştirilmiş olanı okunur; içerik özeti
+  (SHA-256) öncekinden farklıysa `importDirectoryRows` çalışır. Dolu kart bilgisinin üzerine yazmama kuralı aynen geçerlidir. Sonuç
+  günlüğe "Taraf rehberi güncellendi: N kart dolduruldu" diye yazılır.
+- Klasöre erişilemezse (izin düştü, çevrimdışı) uygulama çalışmaya devam eder, günlüğe ve Veri sekmesine sarı uyarı yazar.
+- Bunun için `CalendarReaderPlugin` gibi küçük bir yerel eklenti (`DocumentFolderPlugin`) yazılır; yeni üçüncü taraf bağımlılık yok.
+
+**4c. Otomatik yedek: tek dosya, üzerine yazılır.** Kullanıcı kararı (28.11.2026): Drive'da dosya birikmeyecek. Yedek, 4b'de bağlanan
+aynı "Ajanda verisi" klasörüne **tek** dosya olarak yazılır: `dava-ajandasi-yedek.json`. Her gün ilk açılışta ve her içe aktarmadan önce
+aynı belge `openOutputStream(uri, "wt")` ile **üzerine yazılır**; tarihli kopya veya ikinci dosya oluşturulmaz.
+- Koruma: yeni yedekteki dava + süre sayısı mevcut yedektekinden %10'dan fazla azsa üzerine yazılmaz, sarı uyarı gösterilir
+  ("Veri beklenmedik şekilde azaldı, yedek korunuyor"). Kullanıcı Veri sekmesinden "Yine de yedekle" diyebilir.
+- JSON yedekten geri yükleme mevcut yolla çalışır. (`allowBackup=false` kalır; yedek yalnız kullanıcının seçtiği klasöre gider.)
+
+**4d. Sabit imza anahtarı.** Sürüm yükseltmede veri kalsın diye APK her zaman aynı anahtarla imzalanır.
+- `npm run build:android` imzalı sürüm APK'sı üretir. Anahtar deposu ilk çalıştırmada kullanıcının bilgisayarında **depo dışında**
+  oluşturulur (ör. `%USERPROFILE%/.dava-ajandasi/release.keystore`); yol ve parolalar depo dışındaki `android/keystore.properties`
+  dosyasından okunur ve bu dosya `.gitignore`'a eklenir. Anahtar ve parola depoya **asla** girmez.
+- Şu an telefonda kurulu olan hata ayıklama (debug) APK'sından yeni anahtara geçiş bir kereliğine kaldır-kur gerektirir. Bu yüzden:
+  önce 4c yedeği alınır (ya da mevcut "JSON yedek al" ile), sonra kaldır-kur yapılır, sonra yedek geri yüklenir. Bu sıra README'ye ve PR açıklamasına adım adım yazılır.
+- README: "Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin."
+
+**4e. Eski "Duruşma Takvimi" uygulamasından alınanlar.** Kullanıcı kararı (28.11.2026): iki uygulama birleşir, eski
+`com.serdar.durusma` kaldırılır. Eski uygulama verisini bilgisayardaki köprü sunucusundan (De Jure Desktop + `server.mjs`) çektiği
+için bilgisayar kapalıyken çalışmıyordu; bu bağımlılık **taşınmaz** (AGENTS.md kural 2). Yalnız şu iki özellik yerel olarak eklenir:
+- **Ana ekran widget'ı** (`AppWidgetProvider`, ayrı yerel kod; ağ yok): bugün ve sonraki 7 günün duruşmaları ile son günü yaklaşan
+  süreler (en çok 8 satır, tarih + mahkeme + esas no; müvekkil adı yok). Veri, uygulama her kaydettiğinde yerel bir JSON özetine
+  yazılır ve widget yenilenir; widget'a dokununca uygulama açılır.
+- **Sabah özeti bildirimi**: her gün 08:00'de (Ayarlar'dan değiştirilebilir, kapatılabilir) "Bugün N duruşma, M süre bitiyor" tek
+  bildirimi. Bildirimde müvekkil adı yazılmaz. Gün boşsa bildirim gönderilmez.
+- README'ye: "Eski Duruşma Takvimi uygulaması kaldırılabilir; kaldırmak De Jure'u ve telefon takvimini etkilemez."
+
+**Kabul ölçütü:** `npm test` geçer; testler (yerel eklentiler taklit edilerek): resume'da 15 dk kuralı, taraf dosyası değişince yeniden
+içe aktarma / değişmeyince atlama / erişilemeyince uyarı, yedeğin tek dosyanın üzerine yazılması (ikinci dosya oluşmaması) ve %10 azalma korumasında yazılmaması, widget özetinin
+doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş günde bildirim gönderilmemesi. APK imzalı derlenir.
 
 ## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[ ]`
 
 Belirli Wi-Fi ağına (ofis/ev) bağlanınca otomatik güncelleme; Drive'daki dava dosyaları ve müvekkil kartları;
-telefon ile bilgisayar arasında uçtan uca şifreli senkron. Ayrıntıları Adım 4 bittikten sonra kullanıcıyla kararlaştırılacak.
+telefon ile bilgisayar arasında uçtan uca şifreli senkron. Ayrıntıları Adım 4 bittikten sonra kullanıcıyla kararlaştırılacak. (PIN/şifreleme kullanıcı kararıyla yapılmıyor; şifreli senkron gerekirse o zaman yeniden değerlendirilir.)
 Bu adıma kullanıcı onayı olmadan başlanmaz.
