@@ -99,6 +99,10 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 .party-row{display:flex;gap:8px;align-items:center;justify-content:space-between;padding:6px 8px;border:1px solid var(--line);border-radius:8px;margin-top:6px;font-size:13px}
 .party-row.client{background:var(--green-bg);border-left:3px solid var(--green)}
 .code-badge{font-size:11px;color:var(--muted);font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.email-box{border:1px solid var(--line);border-radius:10px;padding:10px;background:var(--bg)}
+.contact-list{max-height:260px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;padding:4px 8px;background:var(--bg)}
+.contact-row{display:flex;gap:8px;align-items:center;padding:6px 2px;border-top:1px solid var(--line);font-size:13px;cursor:pointer}
+.contact-row:first-child{border-top:0}
 .fab{position:fixed;right:16px;bottom:16px;border-radius:999px;padding:12px 18px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
 </style>
 </head>
@@ -266,6 +270,15 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
       <h2>Senkron günlüğü</h2>
       <div id="log"></div>
     </div>
+    <div class="card" id="teamCard">
+      <h2>Ekip</h2>
+      <p class="note">E-posta taslağı düğmeleri için ekip üyelerini telefon Kişilerinden seçin. Kişi listesi yedeğe veya depoya yazılmaz.</p>
+      <div id="teamList"></div>
+      <div class="row mt">
+        <button class="btn" id="pickTeamBtn">Ekibi Kişiler'den seç</button>
+      </div>
+      <div id="teamStatus" class="note mt"></div>
+    </div>
     <div class="card">
       <h2>Deneme</h2>
       <p class="note">Uygulamayı tanımak için uydurma örnek kayıtlar yükler. Gerçek verinizle karışmaması için önce boş ajandada kullanın.</p>
@@ -304,16 +317,23 @@ const defaultSettings=()=>({
   lastBackupCount:0,
   folderError:'',
   backupWarning:'',
-  morningSummary:{enabled:true,time:'08:00'}
+  morningSummary:{enabled:true,time:'08:00'},
+  team:[],
+  teamSetupDone:false
 });
 function ensureSettingsDefaults(s){
   if(!s.settings||typeof s.settings!=='object')s.settings=defaultSettings();
   const def=defaultSettings();
   for(const k of Object.keys(def)){
-    if(k==='morningSummary')continue;
+    if(k==='morningSummary'||k==='team')continue;
     if(!(k in s.settings)||s.settings[k]===undefined)s.settings[k]=def[k];
   }
   if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
+  if(!Array.isArray(s.settings.team))s.settings.team=[];
+  s.settings.team=s.settings.team
+    .filter(m=>m&&String(m.email||'').trim())
+    .map(m=>({name:String(m.name||m.email||'').trim(),email:String(m.email||'').trim()}));
+  if(typeof s.settings.teamSetupDone!=='boolean')s.settings.teamSetupDone=false;
   if(!s.settings.morningSummary||typeof s.settings.morningSummary!=='object'){
     s.settings.morningSummary={...def.morningSummary};
   }else{
@@ -584,12 +604,14 @@ function casePartySummary(c){
 }
 
 function emptyCase(court,no){
-  return {court:court||'',no:no||'',code:'',client:'',opponent:'',vekalet:'',parties:[],otherParties:[],actions:[],subject:'',notes:'',takip:'',uyapStatus:'',source:''};
+  return {court:court||'',no:no||'',code:'',client:'',clientEmail:'',clientEmailUserSet:false,opponent:'',vekalet:'',parties:[],otherParties:[],actions:[],subject:'',notes:'',takip:'',uyapStatus:'',source:''};
 }
 
 function normalizeCaseObj(c){
   if(!c||typeof c!=='object')return emptyCase('','');
   if(!('code' in c))c.code='';
+  if(!('clientEmail' in c)||typeof c.clientEmail!=='string')c.clientEmail=String(c.clientEmail||'');
+  c.clientEmailUserSet=Boolean(c.clientEmailUserSet);
   if(!('vekalet' in c))c.vekalet='';
   if(!Array.isArray(c.parties))c.parties=[];
   if(!Array.isArray(c.otherParties))c.otherParties=[];
@@ -712,6 +734,7 @@ function migrateCases(casesObj){
       if(!ex.code&&c.code)ex.code=c.code;
       if(!ex.vekalet&&c.vekalet)ex.vekalet=c.vekalet;
       if(!ex.client&&c.client)ex.client=c.client;
+      if(!ex.clientEmail&&c.clientEmail){ex.clientEmail=c.clientEmail;ex.clientEmailUserSet=Boolean(c.clientEmailUserSet);}
       if(!ex.opponent&&c.opponent)ex.opponent=c.opponent;
       if(!ex.subject&&c.subject)ex.subject=c.subject;
       if(!ex.parties.length&&c.parties.length)ex.parties=c.parties;
@@ -1318,8 +1341,14 @@ function editItem(id){
   <label class="mt">Not<textarea id="eNotes">${esc(it.notes)}</textarea></label>
   ${id&&it.type==='sure'?`<label class="mt" style="flex-direction:row;gap:6px;align-items:center"><input type="checkbox" id="eDone" ${it.done?'checked':''}> İşlem yapıldı</label>`:''}
   ${autoMetaHtml}
+  ${id?'<div id="eEmailBox" class="email-box mt"></div>':''}
   <div class="row mt"><button class="btn" id="eSave">Kaydet</button>${it.caseKey?'<button class="btn ghost" id="eCase">Dava kartı</button>':''}${id?'<button class="btn danger" id="eDel">Sil</button>':''}<button class="btn ghost" data-close>Kapat</button></div>`;
   dlg.showModal();
+  if(id&&$('#eEmailBox')){
+    const liveItem=()=>({...it,type:$('#eType').value,date:$('#eDate').value,time:$('#eTime').value,title:$('#eTitle').value.trim()||TYPES[$('#eType').value],court:$('#eCourt').value.trim(),no:$('#eNo').value.trim(),notes:$('#eNotes').value});
+    const liveCase=()=>{const li=liveItem();const ck=it.caseKey||((li.court||li.no)?caseKey(li.court,li.no):null);return ck&&S.cases[ck]?S.cases[ck]:null;};
+    renderEmailSection($('#eEmailBox'),{getItem:liveItem,getCase:liveCase,onAfterSend:()=>{if(dlg.open)editItem(id);}});
+  }
   if($('#eConfirmAuto'))$('#eConfirmAuto').onclick=()=>{confirmAutoItem(it.id);render();openCaseOrEditClose();};
   function openCaseOrEditClose(){dlg.close();}
   $('#eSave').onclick=()=>{
@@ -1413,6 +1442,19 @@ function openCase(k,editIdx=-1){
     </div>
   </details>
 
+  <div class="mt">
+    <b style="font-size:13px">Müvekkil e-postası</b>
+    <div class="row mt" style="margin-top:6px">
+      <input type="email" id="cClientEmail" value="${esc(c.clientEmail||'')}" placeholder="Kişilerden otomatik eşleşir veya elle girin" style="flex:1;min-width:190px">
+      <button class="btn ghost sm" type="button" id="cPickClientEmail">Kişilerden seç</button>
+    </div>
+    <div id="cClientEmailHint" class="mt"></div>
+  </div>
+
+  <div class="mt" id="cEmailBoxWrap">
+    <div id="cEmailBox" class="email-box"></div>
+  </div>
+
   <div class="form mt">
     <label>Vekâlet sıfatı<input id="cVekalet" value="${esc(c.vekalet)}" placeholder="${esc(derivedVek||'ör. Davacı vekili')}"></label>
     <label>Dosya kodu<input id="cCode" value="${esc(c.code)}" placeholder="M0000-D001"></label>
@@ -1429,13 +1471,89 @@ function openCase(k,editIdx=-1){
   <div class="row mt"><button class="btn" id="cSave">Kaydet</button><button class="btn ghost" id="cAdd">Bu dosyaya kayıt ekle</button><button class="btn danger" id="cDel">Dosyayı sil</button><button class="btn ghost" data-close>Kapat</button></div>`;
   if(!dlg.open)dlg.showModal();
 
+  const renderClientEmailSection=()=>{
+    const hintEl=$('#cClientEmailHint');
+    if(!hintEl)return;
+    const cliName=primaryClientName(c);
+    if((c.clientEmail||'').trim()){
+      hintEl.innerHTML='';
+    }else if(!cliName){
+      hintEl.innerHTML='<span class="note">Eşleştirme için müvekkil adı girin.</span>';
+    }else if(Array.isArray(cachedContacts)){
+      const res=resolveCaseClientEmail(c,cachedContacts);
+      if(res.status==='single'&&res.email){
+        if($('#cClientEmail'))$('#cClientEmail').value=res.email;
+        hintEl.innerHTML='<span class="tag green">Kişilerden eşleşti</span>';
+      }else if(res.status==='multiple'){
+        hintEl.innerHTML='<div class="warn" style="padding:6px 8px">Birden çok kişi eşleşti, seçin: <div class="row" style="margin-top:6px">'+
+          res.matches.map((m,i)=>`<button type="button" class="btn ghost sm" data-client-cand="${i}">${esc(m.name)} (${esc(m.email)})</button>`).join('')+
+          '</div></div>';
+        hintEl.querySelectorAll('[data-client-cand]').forEach(btn=>{
+          btn.onclick=()=>{
+            const pick=res.matches[+btn.dataset.clientCand];
+            if(!pick)return;
+            c.clientEmail=pick.email;
+            c.clientEmailUserSet=true;
+            save();
+            openCase(k);
+          };
+        });
+      }else{
+        hintEl.innerHTML='<div class="warn" style="padding:6px 8px">Adres bulunamadı, kişilerden seç</div>';
+      }
+    }else if(contactsPermDenied){
+      hintEl.innerHTML='<span class="note">Kişiler okuma izni verilmedi; adresi elle yazabilirsiniz.</span>';
+    }else{
+      hintEl.innerHTML='<span class="note">Adres bulunamadı, kişilerden seç</span>';
+    }
+    if($('#cEmailBox')){
+      renderEmailSection($('#cEmailBox'),{getItem:()=>null,getCase:()=>{readMeta();return c;},onAfterSend:()=>{if(dlg.open)openCase(k);}});
+    }
+  };
+
   const readMeta=()=>{
+    if($('#cClientEmail')){
+      const ce=$('#cClientEmail').value.trim();
+      if(ce!==String(c.clientEmail||'').trim()){
+        c.clientEmail=ce;
+        c.clientEmailUserSet=Boolean(ce);
+      }
+    }
     c.vekalet=$('#cVekalet').value.trim();
     c.code=$('#cCode').value.trim();
     c.subject=$('#cSub').value.trim();
     c.notes=$('#cNotes').value;
     syncCaseLegacyFields(c);
   };
+  if($('#cClientEmail')){
+    $('#cClientEmail').oninput=()=>{
+      const ce=$('#cClientEmail').value.trim();
+      c.clientEmail=ce;
+      c.clientEmailUserSet=Boolean(ce);
+      renderEmailSection($('#cEmailBox'),{getItem:()=>null,getCase:()=>c,onAfterSend:()=>{if(dlg.open)openCase(k);}});
+    };
+  }
+  if($('#cPickClientEmail')){
+    $('#cPickClientEmail').onclick=()=>{
+      readMeta();
+      openContactsSinglePicker({
+        title:'Müvekkil e-postasını seç',
+        onSelect:ct=>{
+          c.clientEmail=ct.email;
+          c.clientEmailUserSet=true;
+          save();
+          openCase(k);
+        },
+        onCancel:()=>openCase(k)
+      });
+    };
+  }
+  renderClientEmailSection();
+  if(!(c.clientEmail||'').trim()&&!c.clientEmailUserSet&&primaryClientName(c)&&!Array.isArray(cachedContacts)&&!contactsPermDenied&&getContactsPlugin()){
+    loadEmailContacts({askPermission:true}).then(r=>{
+      if(r&&r.ok&&dlg.open&&$('#cClientEmail'))renderClientEmailSection();
+    }).catch(()=>{});
+  }
   $('#pAdd').onclick=()=>{
     readMeta();
     const ad=$('#pName').value.trim();if(!ad){alertBox('Taraf adını yazın.');return;}
@@ -1495,16 +1613,437 @@ function demo(){
 
 /* ---------- Android takvim ve yerel bildirimler (Capacitor) ---------- */
 const getCalPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.CalendarReader||null;
+const getContactsPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.ContactsReader||null;
 const getNotifPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.LocalNotifications||null;
 const getAppPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App||null;
 const getFolderPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.DocumentFolder||null;
 const getWidgetPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.WidgetBridge||null;
 let cachedCalendars=[];
 let boundAppPlugin=null;
+let cachedContacts=null;
+let contactsPermDenied=false;
+let lastEmailDraft=null;
+const clearCachedContacts=()=>{cachedContacts=null;contactsPermDenied=false;};
+const getLastEmailDraft=()=>lastEmailDraft;
 const NOTIF_CHANNEL_ID='dava-ajandasi-hatirlatma';
 const RESUME_MIN_INTERVAL_MS=15*60*1000;
 const DIR_FILE_PATTERN='dava-taraflari*.csv';
 const BACKUP_FILE_NAME='dava-ajandasi-yedek.json';
+
+/* ---------- Kişiler, ekip ve e-posta taslağı (yalnız bellekte kişi listesi) ---------- */
+function normPersonName(s){
+  let t=trLower(String(s||'')).replace(/['’]/g,' ');
+  const rx=/(?:^|[\s.])(?:av|dr)(?=[\s.]|$)/g;
+  let prev;
+  do{
+    prev=t;
+    t=t.replace(rx,' ');
+  }while(t!==prev);
+  return t.replace(/[\s.]+/g,'').trim();
+}
+
+function primaryClientName(c){
+  if(!c)return '';
+  const ps=Array.isArray(c.parties)?c.parties:[];
+  const cli=ps.find(p=>p&&p.muvekkil&&p.ad);
+  if(cli&&cli.ad)return String(cli.ad).trim();
+  return String(c.client||'').split(/\s*;\s*/).map(x=>x.trim()).filter(Boolean)[0]||'';
+}
+
+function matchClientContacts(clientName,contacts){
+  const target=normPersonName(clientName);
+  if(!target||!Array.isArray(contacts))return {status:'none',matches:[],email:''};
+  const seen=new Set();
+  const matches=[];
+  for(const ct of contacts){
+    if(!ct||!ct.email)continue;
+    if(normPersonName(ct.name)===target){
+      const key=String(ct.email).trim().toLowerCase();
+      if(!key||seen.has(key))continue;
+      seen.add(key);
+      matches.push({id:ct.id||'',name:String(ct.name||ct.email).trim(),email:String(ct.email).trim()});
+    }
+  }
+  if(matches.length===1)return {status:'single',matches,email:matches[0].email};
+  if(matches.length>1)return {status:'multiple',matches,email:''};
+  return {status:'none',matches:[],email:''};
+}
+
+function resolveCaseClientEmail(c,contacts){
+  if(!c)return {status:'none',matches:[],email:''};
+  normalizeCaseObj(c);
+  if(c.clientEmailUserSet||(c.clientEmail||'').trim()){
+    return {status:'kept',matches:[],email:c.clientEmail.trim()};
+  }
+  const name=primaryClientName(c);
+  if(!name||!Array.isArray(contacts))return {status:'none',matches:[],email:''};
+  const res=matchClientContacts(name,contacts);
+  if(res.status==='single'&&res.email){
+    c.clientEmail=res.email;
+    save();
+  }
+  return res;
+}
+
+async function loadEmailContacts({askPermission=true,force=false}={}){
+  const plugin=getContactsPlugin();
+  if(!plugin||!plugin.listEmailContacts){
+    return {ok:false,denied:false,unavailable:true,contacts:[]};
+  }
+  if(!force&&Array.isArray(cachedContacts)){
+    return {ok:true,denied:false,contacts:cachedContacts};
+  }
+  try{
+    let granted=true;
+    if(plugin.checkPermissions){
+      const perm=await plugin.checkPermissions();
+      granted=Boolean(perm&&perm.contacts==='granted');
+    }
+    if(!granted){
+      if(!askPermission){
+        return {ok:false,denied:contactsPermDenied,contacts:[]};
+      }
+      if(plugin.requestPermissions){
+        const req=await plugin.requestPermissions({permissions:['contacts']});
+        granted=Boolean(req&&req.contacts==='granted');
+      }
+    }
+    if(!granted){
+      contactsPermDenied=true;
+      return {ok:false,denied:true,contacts:[]};
+    }
+    const res=await plugin.listEmailContacts();
+    const raw=(res&&Array.isArray(res.contacts))?res.contacts:[];
+    const seen=new Set();
+    const clean=[];
+    for(const ct of raw){
+      const email=String((ct&&ct.email)||'').trim();
+      if(!email||!email.includes('@'))continue;
+      const name=String((ct&&ct.name)||email).trim()||email;
+      const dk=name.toLowerCase()+'|'+email.toLowerCase();
+      if(seen.has(dk))continue;
+      seen.add(dk);
+      clean.push({id:String((ct&&ct.id)||''),name,email});
+    }
+    cachedContacts=clean;
+    contactsPermDenied=false;
+    return {ok:true,denied:false,contacts:cachedContacts};
+  }catch(err){
+    contactsPermDenied=true;
+    return {ok:false,denied:true,err:err&&err.message?err.message:String(err),contacts:[]};
+  }
+}
+
+const firstName=name=>{
+  const s=String(name||'').trim();
+  if(!s)return '';
+  const parts=s.split(/\s+/);
+  return parts.length>1&&/^(av|dr)\.?$/i.test(parts[0])?parts[1]:parts[0];
+};
+
+function teamAllLabel(team){
+  const list=Array.isArray(team)?team:[];
+  if(list.length===2)return `${firstName(list[0].name)} + ${firstName(list[1].name)}`;
+  return 'Ekibin tamamı';
+}
+
+function buildEmailDraft({item=null,c=null,mode='team'}={}){
+  const isClient=mode==='client';
+  const caseObj=c||(item&&item.caseKey&&S.cases[item.caseKey])||null;
+  if(caseObj)normalizeCaseObj(caseObj);
+  const court=(item&&item.court)||(caseObj&&caseObj.court)||'';
+  const no=(item&&item.no)||(caseObj&&caseObj.no)||'';
+  const isTitle=(item&&(item.title||TYPES[item.type]))||(caseObj&&caseObj.subject)||'Dava bilgisi';
+  const subjRight=[court,isTitle].filter(Boolean).join(' – ');
+  const subject=(no?`[${no}] `:'')+subjRight;
+
+  const lines=[];
+  if(court)lines.push('Mahkeme: '+court);
+  if(no)lines.push('Esas No: '+no);
+  const ps=(caseObj&&Array.isArray(caseObj.parties))?caseObj.parties:[];
+  const cliNames=ps.filter(p=>p&&p.muvekkil&&p.ad).map(p=>p.ad).join(', ')||((caseObj&&caseObj.client)||'').trim();
+  const vek=caseObj?caseVekalet(caseObj):'';
+  if(cliNames)lines.push('Müvekkil: '+cliNames+(vek?' ('+vek+')':''));
+  else if(vek)lines.push('Sıfat: '+vek);
+
+  if(!isClient){
+    const oppNames=ps.filter(p=>p&&!p.muvekkil&&p.ad).map(p=>p.ad).join(', ')||((caseObj&&caseObj.opponent)||'').trim();
+    if(oppNames)lines.push('Karşı Taraf: '+oppNames);
+  }
+  if(isTitle)lines.push('İş: '+isTitle);
+
+  if(item){
+    if(item.type==='sure'){
+      if(isRealDeadline(item)&&item.date)lines.push('Son Gün: '+trDate(item.date));
+      if(item.rawEnd&&item.rawEnd!==item.date)lines.push('Uzamasız Son Gün: '+trDate(item.rawEnd));
+      if(isAutoCheck(item)&&item.tebligTarihi)lines.push('Tebliğ Tarihi (Kontrol): '+trDate(item.tebligTarihi));
+    }else if(HEARING_TYPES.has(item.type)&&item.date){
+      lines.push((TYPES[item.type]||'Duruşma')+': '+trDate(item.date)+(item.time?' '+item.time:''));
+    }else if(item.date){
+      lines.push('Tarih: '+trDate(item.date)+(item.time?' '+item.time:''));
+    }
+  }else if(caseObj){
+    const ck=caseKey(caseObj.court,caseObj.no);
+    const its=S.items.filter(i=>i.caseKey===ck).sort(sortDT);
+    const nextH=its.find(i=>HEARING_TYPES.has(i.type)&&i.date>=todayS())||its.filter(i=>HEARING_TYPES.has(i.type)).slice(-1)[0];
+    const openD=its.find(i=>isRealDeadline(i)&&!i.done);
+    if(openD&&openD.date){
+      lines.push('Son Gün: '+trDate(openD.date)+(openD.title?' ('+openD.title+')':''));
+      if(openD.rawEnd&&openD.rawEnd!==openD.date)lines.push('Uzamasız Son Gün: '+trDate(openD.rawEnd));
+    }
+    if(nextH&&nextH.date){
+      lines.push((TYPES[nextH.type]||'Duruşma')+': '+trDate(nextH.date)+(nextH.time?' '+nextH.time:''));
+    }
+  }
+
+  if(!isClient){
+    if(item&&item.otomatik&&item.kaynak){
+      lines.push('Kaynak: '+(AUTO_SOURCE_LABELS[item.kaynak]||item.kaynak));
+    }
+    const notes=[item&&item.notes,caseObj&&caseObj.notes].map(x=>String(x||'').trim()).filter(Boolean);
+    if(notes.length)lines.push('Not: '+[...new Set(notes)].join(' | '));
+  }
+
+  lines.push('');
+  lines.push("Dava Ajandası'ndan gönderildi");
+  return {subject,body:lines.join('\n')};
+}
+
+function buildMailtoUrl(toList,subject,body){
+  const list=(Array.isArray(toList)?toList:[toList]).map(x=>String(x||'').trim()).filter(Boolean);
+  const uniq=[...new Set(list)];
+  return `mailto:${uniq.join(',')}?subject=${encodeURIComponent(String(subject||''))}&body=${encodeURIComponent(String(body||''))}`;
+}
+
+async function sendEmailDraft({to,recipientLabel,item=null,c=null,mode='team'}={}){
+  const emails=(Array.isArray(to)?to:[to]).map(x=>String(x||'').trim()).filter(Boolean);
+  if(!emails.length)return {err:'Alıcı e-posta adresi bulunamadı.'};
+  const draft=buildEmailDraft({item,c,mode});
+  const mailtoUrl=buildMailtoUrl(emails,draft.subject,draft.body);
+  const label=String(recipientLabel||emails.join(', ')).trim();
+  const nowIso=new Date().toISOString();
+  const desc=`${label}'e e-posta taslağı açıldı (${shortDate(todayS())})`;
+
+  let caseObj=c||(item&&item.caseKey&&S.cases[item.caseKey])||null;
+  if(!caseObj&&item&&(item.court||item.no)){
+    const ck=ensureCase(item.court,item.no);
+    item.caseKey=ck;
+    caseObj=S.cases[ck]||null;
+  }
+  const act={
+    id:uid(),
+    date:todayS(),
+    channel:'E-posta/KEP',
+    desc,
+    itemId:item?item.id:null,
+    itemTitle:item?(item.title||''):'',
+    undone:false,
+    undoneAt:null,
+    at:nowIso
+  };
+  if(caseObj){
+    normalizeCaseObj(caseObj);
+    caseObj.actions.push(act);
+  }else if(item){
+    if(!Array.isArray(item.actions))item.actions=[];
+    item.actions.push(act);
+  }
+  save();
+
+  lastEmailDraft={to:[...new Set(emails)],recipientLabel:label,mode,subject:draft.subject,body:draft.body,mailtoUrl,actionDesc:desc};
+  const plugin=getContactsPlugin();
+  if(plugin&&plugin.openEmailDraft){
+    try{
+      await plugin.openEmailDraft({mailtoUri:mailtoUrl});
+    }catch(err){
+      return {ok:false,err:err&&err.message?err.message:String(err),draft:lastEmailDraft};
+    }
+  }else if(typeof window.__ajandaEmailOpener==='function'){
+    window.__ajandaEmailOpener(mailtoUrl,lastEmailDraft);
+  }
+  return {ok:true,draft:lastEmailDraft};
+}
+
+function renderEmailSection(boxEl,{getItem,getCase,onAfterSend}={}){
+  if(!boxEl)return;
+  ensureSettingsDefaults(S);
+  const team=S.settings.team||[];
+  const c=getCase?getCase():null;
+  const hasClientEmail=Boolean(c&&(c.clientEmail||'').trim());
+  const teamBtns=team.map((m,idx)=>`<button type="button" class="btn ghost sm" data-mail-team="${idx}">${esc(firstName(m.name)||m.email)}</button>`).join('');
+  const allBtn=team.length>=2?`<button type="button" class="btn ghost sm" data-mail-all="1">${esc(teamAllLabel(team))}</button>`:'';
+  const pickBtn='<button type="button" class="btn ghost sm" data-mail-pick="1">Kişilerden seç</button>';
+  const clientBtn=hasClientEmail?'<button type="button" class="btn sm" data-mail-client="1">Müvekkile gönder</button>':'';
+  boxEl.innerHTML=`<div class="note" style="margin-bottom:6px">E-posta gönder</div><div class="row">${teamBtns}${allBtn}${pickBtn}${clientBtn}</div>`;
+
+  boxEl.querySelectorAll('[data-mail-team]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const m=team[+btn.dataset.mailTeam];if(!m)return;
+      await sendEmailDraft({to:[m.email],recipientLabel:firstName(m.name)||m.name,item:getItem?getItem():null,c:getCase?getCase():null,mode:'team'});
+      if(onAfterSend)onAfterSend();
+    };
+  });
+  const allEl=boxEl.querySelector('[data-mail-all]');
+  if(allEl){
+    allEl.onclick=async()=>{
+      await sendEmailDraft({to:team.map(m=>m.email),recipientLabel:teamAllLabel(team),item:getItem?getItem():null,c:getCase?getCase():null,mode:'team'});
+      if(onAfterSend)onAfterSend();
+    };
+  }
+  const pickEl=boxEl.querySelector('[data-mail-pick]');
+  if(pickEl){
+    pickEl.onclick=()=>{
+      const snapItem=getItem?getItem():null;
+      const snapCase=getCase?getCase():null;
+      openContactsMultiPicker({
+        title:'E-posta alıcılarını seç',
+        onSelect:async picked=>{
+          if(!picked.length)return;
+          const lbl=picked.map(x=>firstName(x.name)||x.email).join(' + ');
+          await sendEmailDraft({to:picked.map(x=>x.email),recipientLabel:lbl,item:snapItem,c:snapCase,mode:'team'});
+          if(onAfterSend)onAfterSend();
+        },
+        onCancel:()=>{if(onAfterSend)onAfterSend();}
+      });
+    };
+  }
+  const cliEl=boxEl.querySelector('[data-mail-client]');
+  if(cliEl){
+    cliEl.onclick=async()=>{
+      const curC=getCase?getCase():null;
+      if(!curC||!(curC.clientEmail||'').trim())return;
+      const cliName=primaryClientName(curC)||'Müvekkil';
+      await sendEmailDraft({to:[curC.clientEmail.trim()],recipientLabel:cliName,item:getItem?getItem():null,c:curC,mode:'client'});
+      if(onAfterSend)onAfterSend();
+    };
+  }
+}
+
+async function openContactsMultiPicker({title='Kişilerden seç',preselectedEmails=[],confirmLabel='Gönder',onSelect,onCancel}={}){
+  const res=await loadEmailContacts({askPermission:true});
+  if(!res.ok){
+    const msg=res.denied?'Kişiler okuma izni verilmedi. Uygulama normal çalışmaya devam eder.':(res.unavailable?'Kişi seçimi Android uygulamasında çalışır.':'Kişiler okunamadı.');
+    $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2><div class="warn">${esc(msg)}</div><div class="row mt"><button class="btn" id="cpClose">Tamam</button></div>`;
+    if(!dlg.open)dlg.showModal();
+    $('#cpClose').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
+    return {ok:false,denied:Boolean(res.denied)};
+  }
+  const contacts=res.contacts;
+  const selected=new Set((preselectedEmails||[]).map(x=>String(x||'').trim().toLowerCase()).filter(Boolean));
+  $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2>
+  <input id="cpSearch" placeholder="Ad veya e-posta ara" style="width:100%">
+  <div id="cpList" class="contact-list mt"></div>
+  <div class="row mt"><button class="btn" id="cpSave">${esc(confirmLabel)}</button><button class="btn ghost" id="cpCancel">Vazgeç</button></div>`;
+  if(!dlg.open)dlg.showModal();
+
+  const renderRows=()=>{
+    const q=norm($('#cpSearch').value);
+    const filtered=contacts.filter(ct=>!q||norm(ct.name+' '+ct.email).includes(q));
+    $('#cpList').innerHTML=filtered.length?filtered.map((ct,i)=>`<label class="contact-row" style="flex-direction:row">
+      <input type="checkbox" data-cp-email="${esc(ct.email)}" ${selected.has(ct.email.toLowerCase())?'checked':''}>
+      <span><b>${esc(ct.name)}</b> <span class="note">${esc(ct.email)}</span></span>
+    </label>`).join(''):'<div class="empty">Eşleşen e-postalı kişi yok.</div>';
+    $('#cpList').querySelectorAll('[data-cp-email]').forEach(cb=>{
+      cb.onchange=()=>{
+        const k=cb.dataset.cpEmail.toLowerCase();
+        if(cb.checked)selected.add(k);else selected.delete(k);
+      };
+    });
+  };
+  renderRows();
+  $('#cpSearch').oninput=renderRows;
+  $('#cpCancel').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
+  $('#cpSave').onclick=async()=>{
+    const picked=contacts.filter(ct=>selected.has(ct.email.toLowerCase()));
+    dlg.close();
+    if(onSelect)await onSelect(picked);
+  };
+  return {ok:true,contacts};
+}
+
+async function openContactsSinglePicker({title='Kişi seç',onSelect,onCancel}={}){
+  const res=await loadEmailContacts({askPermission:true});
+  if(!res.ok){
+    const msg=res.denied?'Kişiler okuma izni verilmedi. Adresi müvekkil e-postası kutusuna elle yazabilirsiniz.':(res.unavailable?'Kişiler Android uygulamasında çalışır; adresi elle yazabilirsiniz.':'Kişiler okunamadı.');
+    $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2><div class="warn">${esc(msg)}</div><div class="row mt"><button class="btn" id="spClose">Tamam</button></div>`;
+    if(!dlg.open)dlg.showModal();
+    $('#spClose').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
+    return {ok:false,denied:Boolean(res.denied)};
+  }
+  const contacts=res.contacts;
+  $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2>
+  <input id="spSearch" placeholder="Ad veya e-posta ara" style="width:100%">
+  <div id="spList" class="contact-list mt"></div>
+  <div class="row mt"><button class="btn ghost" id="spCancel">Vazgeç</button></div>`;
+  if(!dlg.open)dlg.showModal();
+  const renderRows=()=>{
+    const q=norm($('#spSearch').value);
+    const filtered=contacts.filter(ct=>!q||norm(ct.name+' '+ct.email).includes(q));
+    $('#spList').innerHTML=filtered.length?filtered.map((ct,idx)=>`<div class="contact-row" data-sp-idx="${idx}">
+      <div><b>${esc(ct.name)}</b> <span class="note">${esc(ct.email)}</span></div>
+    </div>`).join(''):'<div class="empty">Eşleşen e-postalı kişi yok.</div>';
+    $('#spList').querySelectorAll('[data-sp-idx]').forEach(el=>{
+      el.onclick=()=>{
+        const pick=filtered[+el.dataset.spIdx];
+        dlg.close();
+        if(pick&&onSelect)onSelect(pick);
+      };
+    });
+  };
+  renderRows();
+  $('#spSearch').oninput=renderRows;
+  $('#spCancel').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
+  return {ok:true,contacts};
+}
+
+function renderTeamCard(){
+  ensureSettingsDefaults(S);
+  const listEl=$('#teamList');
+  const statusEl=$('#teamStatus');
+  if(!listEl)return;
+  const team=S.settings.team||[];
+  listEl.innerHTML=team.length?team.map((m,idx)=>`<div class="party-row">
+    <div><b>${esc(m.name)}</b> <span class="note">${esc(m.email)}</span></div>
+    <button type="button" class="btn danger xs" data-team-del="${idx}">Kaldır</button>
+  </div>`).join(''):'<div class="empty">Henüz ekip üyesi seçilmedi.</div>';
+  listEl.querySelectorAll('[data-team-del]').forEach(btn=>{
+    btn.onclick=()=>{
+      S.settings.team.splice(+btn.dataset.teamDel,1);
+      save();
+      renderTeamCard();
+    };
+  });
+  if(statusEl){
+    statusEl.textContent=team.length?`Seçili ekip: ${team.map(m=>firstName(m.name)||m.email).join(', ')}`:'';
+  }
+}
+
+async function openTeamPicker({firstRun=false}={}){
+  ensureSettingsDefaults(S);
+  const pre=(S.settings.team||[]).map(m=>m.email);
+  const res=await openContactsMultiPicker({
+    title:firstRun?"İlk açılış: Ekibi Kişiler'den seç":"Ekibi Kişiler'den seç",
+    preselectedEmails:pre,
+    confirmLabel:'Ekibi kaydet',
+    onSelect:picked=>{
+      S.settings.team=picked.map(ct=>({name:ct.name,email:ct.email}));
+      S.settings.teamSetupDone=true;
+      save();
+      renderTeamCard();
+    },
+    onCancel:()=>{
+      S.settings.teamSetupDone=true;
+      save();
+      dlg.close();
+    }
+  });
+  if(!res.ok){
+    S.settings.teamSetupDone=true;
+    save();
+    renderTeamCard();
+  }
+  return res;
+}
 
 function sha256Fallback(bytes){
   const K=new Uint32Array([
@@ -2289,6 +2828,7 @@ function refreshNativeUI(){
       ?`Sabah özeti ${S.settings.morningSummary.time} için açık (${cnt} dolu gün).`
       :'Sabah özeti kapalı.';
   }
+  renderTeamCard();
 }
 
 async function initNative(){
@@ -2300,7 +2840,7 @@ async function initNative(){
       if(st&&st.isActive)handleAppResume().catch(()=>{});
     });
   }
-  if(!getCalPlugin()&&!getNotifPlugin()&&!getFolderPlugin())return;
+  if(!getCalPlugin()&&!getNotifPlugin()&&!getFolderPlugin()&&!getContactsPlugin())return;
   await ensureDailyBackup();
   await syncNotifications({askPermission:true});
   if(getCalPlugin()){
@@ -2311,6 +2851,9 @@ async function initNative(){
     await syncAutoDeadlinesFromFolder({reason:'açılış'});
   }
   await syncWidgetSummary();
+  if(getContactsPlugin()&&!S.settings.teamSetupDone){
+    await openTeamPicker({firstRun:true});
+  }
 }
 
 /* ---------- İçe aktarma raporu ---------- */
@@ -2451,6 +2994,7 @@ $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
 $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'taraf csv içe aktarma öncesi'});const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
   renderDirectoryReport(rep);render();};
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
+if($('#pickTeamBtn'))$('#pickTeamBtn').onclick=()=>openTeamPicker({firstRun:false});
 if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
 if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
@@ -2521,7 +3065,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,get S(){return S;}};
 })();
 </script>
 </body>
