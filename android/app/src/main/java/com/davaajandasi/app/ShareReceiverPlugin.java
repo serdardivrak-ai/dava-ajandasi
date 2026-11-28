@@ -57,6 +57,23 @@ public class ShareReceiverPlugin extends Plugin {
         }
         // Uygulama açıkken gelen paylaşım: olay, dinleyici kurulana kadar saklanır.
         notifyListeners("shareReceived", js(veri), true);
+        // İşlendikten sonra işaret temizlenir.
+        intent.setAction(Intent.ACTION_MAIN);
+    }
+
+    @Override
+    public void load() {
+        super.load();
+        Activity activity = getActivity();
+        if (activity == null) return;
+        Intent intent = activity.getIntent();
+        if (intent != null && Intent.ACTION_SEND.equals(intent.getAction())) {
+            Map<String, String> veri = oku(getContext(), intent, activity.getReferrer());
+            synchronized (KILIT) {
+                bekleyen = veri;
+            }
+            intent.setAction(Intent.ACTION_MAIN);
+        }
     }
 
     private static JSObject js(Map<String, String> veri) {

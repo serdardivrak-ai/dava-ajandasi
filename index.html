@@ -759,21 +759,32 @@ function parseSharedText(text,fileName,opts={}){
     const g=+m[1],a=+m[2],y=+m[3],d=new Date(y,a-1,g);
     return (d.getFullYear()===y&&d.getMonth()===a-1&&d.getDate()===g)?ymd(d):'';
   };
+  // Açık "tebliğ tarihi" varsa o tarih esas alınır (+5 uygulanmaz).
+  const acikTebligM=/(?:tebliğ|teblig)\s*tarihi\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu.exec(ham);
+  const acikTebligTarihi=acikTebligM?gecerliTarih(acikTebligM[1]):'';
   let ulasmaTarihi='';
-  if(uets){
-    for(const rx of [
-      /(?:ulaşma|tebliğ|teslim)\s*(?:tarihi)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu,
-      /(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:tarihinde)?\s*(?:ulaştı|teslim edildi|tebliğ edildi)/iu,
-      /(?:ulaştı|teslim edildi|tebliğ edildi)\s*(?:tarih(?:i)?)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu
-    ]){
-      const m=rx.exec(ham);
-      if(m){ulasmaTarihi=gecerliTarih(m[1]);if(ulasmaTarihi)break;}
-    }
+  // +5 gün yalnız ulaşma/ulaştı/teslim tarihine uygulanır.
+  for(const rx of [
+    /(?:ulaşma|teslim)\s*(?:tarihi)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu,
+    /(\d{1,2}\.\d{1,2}\.\d{4})\s*(?:tarihinde)?\s*(?:ulaştı|teslim edildi)/iu,
+    /(?:ulaştı|teslim edildi)\s*(?:tarih(?:i)?)?\s*[:.]?\s*(\d{1,2}\.\d{1,2}\.\d{4})/iu
+  ]){
+    const m=rx.exec(ham);
+    if(m){ulasmaTarihi=gecerliTarih(m[1]);if(ulasmaTarihi)break;}
   }
-  // 7201 s. TK m.7/a: ulaşma tarihini izleyen 5. gün (botla aynı kural).
-  const tebligTarihi=(uets&&ulasmaTarihi)?ymd(addDays(parseD(ulasmaTarihi),5)):bugun;
-  if(uets&&ulasmaTarihi)notlar.push(TK_7A_NOTU);
-  else uyarilar.push('Tebliğ tarihini kontrol edin');
+  const herIki=Boolean(acikTebligTarihi&&ulasmaTarihi);
+  let tebligTarihi='';
+  if(acikTebligTarihi){
+    tebligTarihi=acikTebligTarihi;
+    notlar.push('Metindeki tebliğ tarihi kullanıldı');
+  }else if(ulasmaTarihi){
+    tebligTarihi=ymd(addDays(parseD(ulasmaTarihi),5));
+    if(uets)notlar.push(TK_7A_NOTU);
+  }else{
+    tebligTarihi=bugun;
+    uyarilar.push('Tebliğ tarihini kontrol edin');
+  }
+  if(herIki)uyarilar.push('Metinde hem ulaşma hem tebliğ tarihi var; kontrol edin');
 
   const kartlar=Object.keys(tumKartlar).filter(k=>tumKartlar[k]&&typeof tumKartlar[k]==='object');
   let adaylar=[];
@@ -1445,17 +1456,14 @@ function openShareDialog(){
     if(!/^\d{4}-\d{2}-\d{2}$/.test(tarih)){hata('Tebliğ tarihini kontrol edin; kayıt yapılmadı.');return;}
     const eski=findTurBelirsiz(ck,tarih);
     const ref=shareKaynakRef(p);
-    if(eski){
-      completeTurBelirsiz(eski,{evrakTuru:tur,tebligTarihi:tarih,kaynakRef:ref});
-      finishShare();return;
-    }
     // Mevcut süre formunu doldur; süre/birim kullanıcı teyidi için açık kalır.
-    shareSeed={kaynak:'paylasim',kaynakRef:ref,evrakTuru:tur,tebligTarihi:tarih};
+    shareSeed={kaynak:'paylasim',kaynakRef:ref,evrakTuru:tur,tebligTarihi:tarih,turBelirsizId:eski?eski.id:null};
     const c=S.cases[ck]||{court:''};
     shareDlg.close();
     setView('sureler'); // form görünümü yeniden çizilir; seçim sonrasında uygulanır
     initRegimeSelectors();
     $('#sStart').value=tarih;
+    $('#sN').value=''; // paylaşımdan açılan formda süre boş; kullanıcı girer
     $('#sTitle').value=PAYLASIM_EVRAK_TURLERI[tur]||tur;
     fillCaseSelect($('#sCase'),ck);
     $('#sLaw').value=suggestRegime(c.court).rejim;
@@ -1481,10 +1489,13 @@ function findTurBelirsiz(ck,tarih){
 }
 function completeTurBelirsiz(it,{evrakTuru,tebligTarihi,sure,birim,rejim,kaynakRef}={}){
   if(!it)return null;
+  const n=Number(sure);
+  const u=String(birim||'').trim();
+  if(!(n>0)||!['gun','hafta','ay'].includes(u)){
+    return null; // sure/birim verilmeden hiçbir değişiklik yapma
+  }
   const ck=it.caseKey||((it.court||it.no)?caseKey(it.court,it.no):null);
   const c=(ck&&S.cases[ck])||{court:it.court||''};
-  const n=Number(sure)>0?Number(sure):(Number(it.sure)>0?Number(it.sure):2);
-  const u=['gun','hafta','ay'].includes(birim)?birim:(['gun','hafta','ay'].includes(it.birim)?it.birim:'hafta');
   const r=(rejim&&SURE_REJIMLERI[rejim])?rejim:(it.rejim&&SURE_REJIMLERI[it.rejim]?it.rejim:suggestRegime(c.court).rejim);
   const calc=calcDeadline(tebligTarihi,n,u,r,{court:c.court});
   const tur=String(evrakTuru||'').trim();
@@ -3099,6 +3110,13 @@ function importAutoDeadlines(input,opts={}){
       // 4f kuralı: paylaşımdan tamamlanan tur_belirsiz kaydını sonraki bot turu ezmesin.
       if(ex.paylasimdan&&ex.durum==='hesaplandi'){
         Object.assign(ex,{otomatik:true,autoId:recId,missingFromSource:false});
+        // Paylaşımdan tamamlanan kayıt: kullanıcı alanları değişmez, botSonGun güncellenir.
+        ex.botSonGun=botEnd||ex.botSonGun||null;
+        if(botEnd&&ex.date&&String(botEnd)<String(ex.date)){
+          ex.botAppDiffWarn=`Bot ${botEnd}, uygulama ${ex.date} hesapladı – kontrol edin`;
+        }else{
+          ex.botAppDiffWarn='';
+        }
       }else{
         Object.assign(ex,{
           otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
@@ -3456,8 +3474,19 @@ if($('#sCase'))$('#sCase').addEventListener('change',()=>{
   calcPreview();
 });
 $('#sStart').value=todayS();
-$('#sAdd').onclick=()=>{const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
+$('#sAdd').onclick=()=>{const nRaw=String($('#sN').value||'').trim();const n=+nRaw;if(!nRaw||!(n>0)){alertBox('Süreyi girin.');return;}
+  const r=calcPreview();if(!r)return;const title=$('#sTitle').value.trim();if(!title){alertBox('İşlem adını yazın (ör. İstinaf başvurusu).');return;}
   const k=$('#sCase').value;const c=S.cases[k]||{court:'',no:''};
+  // Paylaşımdan açılan formda tur_belirsiz bot kaydı varsa yeni kayıt açma, onu tamamla (id aynı).
+  if(shareSeed&&shareSeed.turBelirsizId){
+    const eski=S.items.find(i=>i.id===shareSeed.turBelirsizId);
+    if(eski){
+      completeTurBelirsiz(eski,{evrakTuru:shareSeed.evrakTuru,tebligTarihi:shareSeed.tebligTarihi,sure:n,birim:$('#sUnit').value,rejim:$('#sLaw').value,kaynakRef:shareSeed.kaynakRef});
+      S.pendingShare=null;
+      shareSeed=null;
+      save();render();alertBox('Süre eklendi: '+trDate(r.end));return;
+    }
+  }
   const extra=[...r.warnings,...r.notes].join(' ');
   const it={id:uid(),type:'sure',date:r.end,rawEnd:r.rawEnd||null,rejim:r.rejim,hmk103Reason:(r.rejim==='HMK_103'&&$('#sHmk103Reason'))?$('#sHmk103Reason').value:'',time:'',title,court:c.court,no:c.no,notes:'Başlangıç '+trDate($('#sStart').value)+', '+$('#sN').value+' '+$('#sUnit').selectedOptions[0].text+' ('+r.rejim+'). '+extra,done:false,src:'hesap'};
   if(shareSeed){

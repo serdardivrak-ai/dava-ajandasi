@@ -1831,6 +1831,7 @@ const adim7 = await sayfa.evaluate(async ([f, auto]) => {
     usul: $('#sLaw').value, seed: Boolean(A.shareSeed), sureView: $('#sureler').classList.contains('on'),
     shareKapandi: !$('#shareDlg').open
   };
+  $('#sN').value = '2';
   $('#sAdd').click();
   const kayit = A.S.items[A.S.items.length - 1];
   const olusturulan = {
@@ -1860,6 +1861,10 @@ const adim7 = await sayfa.evaluate(async ([f, auto]) => {
   const botAcilis = { dlg: $('#shareDlg').open, tarih: $('#shDate').value, dava: $('#shCase').value };
   $('#shEvrak').value = 'arakarar';
   $('#shCreate').click();
+  const formAcildi = { dlgKapandi: !$('#shareDlg').open, sureBos: $('#sN').value === '' };
+  $('#sN').value = '2';
+  $('#sUnit').value = 'hafta';
+  $('#sAdd').click();
   const tamamlanan = A.S.items.find(i => i.id === eskiId);
   const court = 'Örnekköy 3. Asliye Ceza Mahkemesi';
   const rejim = A.suggestRegime(court).rejim;
