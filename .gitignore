@@ -23,3 +23,11 @@ android/app/src/main/assets/public/
 android/keystore.properties
 *.keystore
 *.jks
+
+# Ajanda botu: çıktı, günlük ve önbellek depoya girmez
+bot/cikti/
+bot/logs/
+__pycache__/
+*.pyc
+*.sqlite3
+*.dpapi
