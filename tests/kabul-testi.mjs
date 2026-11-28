@@ -533,7 +533,7 @@ const adim2b = await sayfa.evaluate(([takvimCsv, dosyaListesiCsv, d10, d15]) => 
     searchByPartyCount, searchByCodeCount, missingFilterCount,
     ambRep,
     dirAfterClear, c301StillFilled,
-    v3StateOk: v2State.schemaVersion === 3 && v3Case.client === 'Eski Müvekkil' && v3Case.opponent === 'Eski Karşı' &&
+    v3StateOk: v2State.schemaVersion >= 3 && v3Case.client === 'Eski Müvekkil' && v3Case.opponent === 'Eski Karşı' &&
       v3Case.parties.some(p => p.ad === 'Eski Müvekkil' && p.muvekkil) &&
       v3Case.parties.some(p => p.ad === 'Eski Karşı' && !p.muvekkil)
   };
@@ -577,6 +577,193 @@ kontrol('Eski client/opponent verisi v3 geçişte korundu; arama taraf ve kodla 
   adim2b.v3StateOk && adim2b.searchByPartyCount === 1 && adim2b.searchByCodeCount === 1 &&
   adim2b.missingFilterCount >= 1 && !adim2b.hasPartyInNotif,
   JSON.stringify({ v3: adim2b.v3StateOk, p: adim2b.searchByPartyCount, c: adim2b.searchByCodeCount, m: adim2b.missingFilterCount, n: adim2b.hasPartyInNotif }));
+
+// 8) Adım 3 & docs/SURE-KURALLARI.md: Süre rejimleri, test tablosu (13 satır), rawEnd ve geçiş
+const sureMotoru = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const gun = A.calcDeadline('2026-04-06', 10, 'gun', 'HMK');
+  const hafta = A.calcDeadline('2026-04-06', 2, 'hafta', 'HMK');
+  const ay = A.calcDeadline('2026-06-10', 1, 'ay', 'HMK');
+  const ayTasma = A.calcDeadline('2026-03-31', 1, 'ay', 'HMK');
+  const ayTasmaTatil = A.calcDeadline('2026-01-31', 1, 'ay', 'HMK');
+  const haftaSonu = A.calcDeadline('2026-04-01', 3, 'gun', 'HMK');
+  const resmiTatil = A.calcDeadline('2026-04-13', 10, 'gun', 'HMK');
+  const bayram = A.calcDeadline('2026-03-10', 10, 'gun', 'HMK');
+  const tabloDisi2028 = A.calcDeadline('2028-01-05', 2, 'hafta', 'HMK');
+  const tabloDisiGecis = A.calcDeadline('2027-12-20', 2, 'hafta', 'HMK');
+
+  // docs/SURE-KURALLARI.md §3 Test tablosu (birebir 13 satır)
+  const t1_hmk = A.calcDeadline('2026-07-15', 2, 'hafta', 'HMK');
+  const t2_hmk103 = A.calcDeadline('2026-07-20', 2, 'hafta', 'HMK_103');
+  const t3_icraMah = A.calcDeadline('2026-07-20', 10, 'gun', 'ICRA_MAH');
+  const t4_isIsci = A.calcDeadline('2026-07-15', 2, 'hafta', 'IS_ISCI');
+  const t5_cmk = A.calcDeadline('2026-07-25', 15, 'gun', 'CMK');
+  const t6_cmkTutuklu = A.calcDeadline('2026-07-25', 15, 'gun', 'CMK');
+  const t7_iyuk = A.calcDeadline('2026-08-01', 30, 'gun', 'IYUK');
+  const t8_iyukTek = A.calcDeadline('2026-08-01', 30, 'gun', 'IYUK', { tekMahkemeli: true });
+  const t9_iyuk2019 = A.calcDeadline('2019-05-21', 60, 'gun', 'IYUK');
+  const t10_maddi = A.calcDeadline('2026-06-30', 2, 'ay', 'MADDI');
+  const t11_icraDaire = A.calcDeadline('2026-07-24', 7, 'gun', 'ICRA_DAIRE');
+  const t12_siralama = A.calcDeadline('2026-07-04', 2, 'hafta', 'HMK');
+  const t13_arife = A.calcDeadline('2027-02-22', 2, 'hafta', 'HMK');
+
+  // Ek şartname kontrolleri
+  const iyukIvedi = A.calcDeadline('2026-08-01', 30, 'gun', 'IYUK', { ivediNobetci: true });
+  const iyukVergi = A.calcDeadline('2026-08-01', 30, 'gun', 'IYUK', { court: 'İstanbul 2. Vergi Mahkemesi' });
+  const cmkTebligTatilde = A.calcDeadline('2026-08-25', 15, 'gun', 'CMK');
+  const oneriler = {
+    ceza: A.suggestRegime('Örnek 3. Ağır Ceza Mahkemesi'),
+    icraHukuk: A.suggestRegime('Örnek 2. İcra Hukuk Mahkemesi'),
+    icraCeza: A.suggestRegime('Örnek 1. İcra Ceza Mahkemesi'),
+    idare: A.suggestRegime('Örnek 4. İdare Mahkemesi'),
+    vergi: A.suggestRegime('Örnek 1. Vergi Mahkemesi'),
+    bim: A.suggestRegime('İstanbul BİM 3. İdari Dava Dairesi'),
+    danistay: A.suggestRegime('Danıştay 7. Daire'),
+    is: A.suggestRegime('Örnek 2. İş Mahkemesi'),
+    asliyeHukuk: A.suggestRegime('Örnek 1. Asliye Hukuk Mahkemesi')
+  };
+
+  // Arayüz kontrolleri: eski #sRecessExempt olmamalı, 9 rejim + HMK_103 + IYUK kutuları ve rawEnd kart/bildirim
+  const hasOldExemptCheckbox = Boolean(document.querySelector('#sRecessExempt'));
+  document.querySelector('[data-v="sureler"]').click();
+  const rejimOptionCount = document.querySelectorAll('#sLaw option').length;
+
+  document.querySelector('#sLaw').value = 'CMK';
+  document.querySelector('#sLaw').dispatchEvent(new Event('input'));
+  const cmkHmk103Visible = getComputedStyle(document.querySelector('#sHmk103Box')).display !== 'none';
+  const cmkIyukVisible = getComputedStyle(document.querySelector('#sIyukBox')).display !== 'none';
+
+  document.querySelector('#sLaw').value = 'HMK_103';
+  document.querySelector('#sLaw').dispatchEvent(new Event('input'));
+  const hmk103BoxVisible = getComputedStyle(document.querySelector('#sHmk103Box')).display !== 'none';
+  const hmk103ReasonCount = document.querySelectorAll('#sHmk103Reason option').length;
+
+  document.querySelector('#sLaw').value = 'IYUK';
+  document.querySelector('#sLaw').dispatchEvent(new Event('input'));
+  const iyukBoxVisible = getComputedStyle(document.querySelector('#sIyukBox')).display !== 'none';
+
+  // Uzamalı süre ekle (2027-07-15 + 2 hafta HMK -> end 2027-09-07, rawEnd 2027-07-29)
+  A.S.items.length = 0;
+  document.querySelector('#sStart').value = '2027-07-15';
+  document.querySelector('#sN').value = '2';
+  document.querySelector('#sUnit').value = 'hafta';
+  document.querySelector('#sLaw').value = 'HMK';
+  document.querySelector('#sLaw').dispatchEvent(new Event('input'));
+  const uiUzamaliText = document.querySelector('#sOut').textContent;
+  document.querySelector('#sTitle').value = 'Uzamalı Deneme Süresi';
+  document.querySelector('#sAdd').click();
+  if (document.querySelector('#dlg [data-close]')) document.querySelector('#dlg [data-close]').click();
+
+  const addedSure = A.S.items.find(i => i.title === 'Uzamalı Deneme Süresi');
+  const sureListText = document.querySelector('#sureList').textContent;
+  const notifsForSure = A.buildNotifications([addedSure]);
+
+  // 2028 kırmızı uyarısı
+  document.querySelector('#sStart').value = '2028-01-05';
+  document.querySelector('#sStart').dispatchEvent(new Event('input'));
+  const ui2028ErrText = (document.querySelector('#sOut .err') || {}).textContent || '';
+
+  // Eski süre kayıtlarının rejim geçişi (tarihler değişmemeli)
+  const eskiSureState = {
+    schemaVersion: 3,
+    items: [
+      { id: 'es1', type: 'sure', date: '2026-09-07', title: 'Eski HMK', court: '', no: '', law: 'HMK', notes: 'Başlangıç 15 Tem (HMK)', done: false },
+      { id: 'es2', type: 'sure', date: '2026-09-03', title: 'Eski CMK', court: '', no: '', notes: 'Başlangıç 20 Tem (CMK)', done: false },
+      { id: 'es3', type: 'sure', date: '2026-08-03', title: 'Eski YOK', court: '', no: '', law: 'YOK', notes: '', done: false }
+    ],
+    cases: {}
+  };
+  A.migrateState(eskiSureState);
+
+  return {
+    years: Object.keys(A.HOLIDAY_TABLE.years || {}),
+    gun, hafta, ay, ayTasma, ayTasmaTatil, haftaSonu, resmiTatil, bayram,
+    tabloDisi2028, tabloDisiGecis,
+    t1_hmk, t2_hmk103, t3_icraMah, t4_isIsci, t5_cmk, t6_cmkTutuklu,
+    t7_iyuk, t8_iyukTek, t9_iyuk2019, t10_maddi, t11_icraDaire, t12_siralama, t13_arife,
+    iyukIvedi, iyukVergi, cmkTebligTatilde, oneriler,
+    hasOldExemptCheckbox, rejimOptionCount,
+    cmkHmk103Visible, cmkIyukVisible, hmk103BoxVisible, hmk103ReasonCount, iyukBoxVisible,
+    uiUzamaliText, addedSure, sureListText,
+    notifTitles: notifsForSure.map(n => n.title),
+    notifBodies: notifsForSure.map(n => n.body),
+    ui2028ErrText,
+    eskiSureState
+  };
+});
+
+kontrol('HOLIDAY_TABLE 2026 ve 2027 yıllarını ayrı nesne olarak içerir',
+  sureMotoru.years.includes('2026') && sureMotoru.years.includes('2027'),
+  JSON.stringify(sureMotoru.years));
+
+kontrol('calcDeadline gün / hafta / ay, ay sonu taşması, hafta sonu ve resmî tatil hesabı doğru',
+  sureMotoru.gun.end === '2026-04-16' &&
+  sureMotoru.hafta.end === '2026-04-20' &&
+  sureMotoru.ay.end === '2026-07-10' &&
+  sureMotoru.ayTasma.raw === '2026-04-30' && sureMotoru.ayTasma.end === '2026-04-30' &&
+  sureMotoru.ayTasmaTatil.raw === '2026-02-28' && sureMotoru.ayTasmaTatil.end === '2026-03-02' &&
+  sureMotoru.haftaSonu.end === '2026-04-06' &&
+  sureMotoru.resmiTatil.end === '2026-04-24' &&
+  sureMotoru.bayram.end === '2026-03-23');
+
+kontrol('SURE-KURALLARI §3 Tablo (1-6): HMK, HMK_103, ICRA_MAH, IS_ISCI, CMK ve CMK tutuklu',
+  sureMotoru.t1_hmk.end === '2026-09-07' && sureMotoru.t1_hmk.rawEnd === '2026-07-29' &&
+  sureMotoru.t1_hmk.notes.some(n => n.includes('HGK 2017/1449') && n.includes('8 Eylül')) &&
+  sureMotoru.t2_hmk103.end === '2026-08-03' &&
+  sureMotoru.t3_icraMah.end === '2026-07-30' &&
+  sureMotoru.t4_isIsci.end === '2026-07-29' &&
+  sureMotoru.t5_cmk.end === '2026-09-03' &&
+  sureMotoru.t6_cmkTutuklu.end === '2026-09-03',
+  JSON.stringify({ t1: sureMotoru.t1_hmk, t2: sureMotoru.t2_hmk103.end, t3: sureMotoru.t3_icraMah.end, t4: sureMotoru.t4_isIsci.end, t5: sureMotoru.t5_cmk.end }));
+
+kontrol('SURE-KURALLARI §3 Tablo (7-13): IYUK, tek mahkeme, 2019 Danıştay, MADDI, ICRA_DAIRE, sıralama (2.8), arife (2.9)',
+  sureMotoru.t7_iyuk.end === '2026-09-07' &&
+  sureMotoru.t8_iyukTek.end === '2026-08-31' &&
+  sureMotoru.t9_iyuk2019.end === '2019-09-09' && sureMotoru.t9_iyuk2019.outOfHolidayRange === true &&
+  sureMotoru.t9_iyuk2019.warnings.some(w => w.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin')) &&
+  sureMotoru.t10_maddi.end === '2026-08-31' &&
+  sureMotoru.t11_icraDaire.end === '2026-07-31' &&
+  sureMotoru.t12_siralama.end === '2026-07-20' && sureMotoru.t12_siralama.recessApplied === false &&
+  sureMotoru.t12_siralama.notes.some(n => n.includes('kaydırma ile adli tatile girdi')) &&
+  sureMotoru.t13_arife.end === '2027-03-08' &&
+  sureMotoru.t13_arife.notes.some(n => n.includes('13.00') && n.includes('UYAP')),
+  JSON.stringify({ t7: sureMotoru.t7_iyuk.end, t8: sureMotoru.t8_iyukTek.end, t9: sureMotoru.t9_iyuk2019.end, t10: sureMotoru.t10_maddi.end, t11: sureMotoru.t11_icraDaire.end, t12: sureMotoru.t12_siralama.end, t13: sureMotoru.t13_arife }));
+
+kontrol('IYUK ivedi/vergi notu, CMK 2.5 belirsiz nokta ve dava türünden varsayılan rejim önerisi doğru',
+  sureMotoru.iyukIvedi.end === '2026-08-31' &&
+  sureMotoru.iyukIvedi.notes.some(n => n.includes('8/3 uzamasının uygulanıp uygulanmadığı')) &&
+  sureMotoru.iyukVergi.notes.some(n => n.includes('5604 s.K.')) &&
+  sureMotoru.cmkTebligTatilde.end === '2026-09-09' &&
+  sureMotoru.cmkTebligTatilde.notes.some(n => n.includes('17. CD 2019/4331 K.')) &&
+  sureMotoru.oneriler.ceza.rejim === 'CMK' &&
+  sureMotoru.oneriler.icraHukuk.rejim === 'ICRA_MAH' &&
+  sureMotoru.oneriler.icraCeza.rejim === 'YOK' && sureMotoru.oneriler.icraCeza.note.includes('İcra ceza') &&
+  sureMotoru.oneriler.idare.rejim === 'IYUK' && sureMotoru.oneriler.vergi.rejim === 'IYUK' &&
+  sureMotoru.oneriler.bim.rejim === 'IYUK' && sureMotoru.oneriler.danistay.rejim === 'IYUK' &&
+  sureMotoru.oneriler.is.rejim === 'IS_ISCI' &&
+  sureMotoru.oneriler.asliyeHukuk.rejim === 'HMK',
+  JSON.stringify({ ivedi: sureMotoru.iyukIvedi.end, cmk: sureMotoru.cmkTebligTatilde, on: sureMotoru.oneriler }));
+
+kontrol('Arayüzde 9 rejim, HMK_103 a-h bentleri ve IYUK kutuları var; eski onay kutusu kaldırıldı',
+  !sureMotoru.hasOldExemptCheckbox && sureMotoru.rejimOptionCount === 9 &&
+  !sureMotoru.cmkHmk103Visible && !sureMotoru.cmkIyukVisible &&
+  sureMotoru.hmk103BoxVisible && sureMotoru.hmk103ReasonCount === 10 && sureMotoru.iyukBoxVisible,
+  JSON.stringify({ old: sureMotoru.hasOldExemptCheckbox, cnt: sureMotoru.rejimOptionCount, rCnt: sureMotoru.hmk103ReasonCount }));
+
+kontrol('Uzamalı süre rawEnd saklar, kartta "Uzamasız son gün" gösterir, ihtiyat bildirimi kurar ve rejim geçişi tarihi değiştirmez',
+  sureMotoru.addedSure && sureMotoru.addedSure.rawEnd === '2027-07-29' &&
+  sureMotoru.addedSure.rejim === 'HMK' &&
+  sureMotoru.uiUzamaliText.includes('Uzamasız son gün') &&
+  sureMotoru.sureListText.includes('Uzamasız son gün') &&
+  sureMotoru.notifTitles.length === 2 &&
+  sureMotoru.notifBodies.some(b => b.includes('Uzamasız son gün')) &&
+  sureMotoru.tabloDisi2028.outOfHolidayRange === true &&
+  sureMotoru.ui2028ErrText.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin') &&
+  sureMotoru.eskiSureState.schemaVersion === 4 &&
+  sureMotoru.eskiSureState.items[0].rejim === 'HMK' && sureMotoru.eskiSureState.items[0].date === '2026-09-07' &&
+  sureMotoru.eskiSureState.items[1].rejim === 'CMK' && sureMotoru.eskiSureState.items[1].date === '2026-09-03' &&
+  sureMotoru.eskiSureState.items[2].rejim === 'YOK' && sureMotoru.eskiSureState.items[2].date === '2026-08-03',
+  JSON.stringify({ added: sureMotoru.addedSure, notifs: sureMotoru.notifTitles, mig: sureMotoru.eskiSureState.items }));
 
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');

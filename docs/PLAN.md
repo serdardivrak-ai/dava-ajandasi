@@ -47,7 +47,7 @@ Hedef cihaz: Samsung Galaxy Note 9, Android 10 (API 29). `minSdkVersion` 29 veya
 **Kabul ölçütü:** APK Android 10 öykünücüsünde açılır; öykünücü takvimine eklenen uydurma kayıtlar okunur;
 `npm test` hâlâ geçer. Gerçek cihaz testi kullanıcı tarafından yapılır.
 
-## Adım 2b — Dava kartları: taraflar ve vekâlet sıfatı  `[ ]`  (dal: `adim-2b-dava-karti`)
+## Adım 2b — Dava kartları: taraflar ve vekâlet sıfatı  `[x]`  (dal: `adim-2b-dava-karti`)
 
 Kullanıcının isteği: dava kartında tarafları ve kimin avukatı olduğunu görmek. Veri yalnızca kullanıcının
 telefonunda kalır; depoya gerçek müvekkil verisi yine **girmez** (testler uydurma veriyle).
