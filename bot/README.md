@@ -47,7 +47,7 @@ Uygulamayla kararlaştırılan şema (yalnız `surum`, `uretim`, `kayitlar`; öz
 - Duruşmalar `durum: "durusma"`, `tarih`, `saat` alanlarıyla gelir; `sonGun` null'dır.
 - Dosyada müvekkil/taraf adı ve belge alıntısı yoktur; mahkeme + esas no yeterlidir.
 
-`id` barkod (veya kaynak kimliği) üzerinden kararlıdır; aynı tebligat her turda aynı kimliği alır.
+`id` = barkod (yoksa De Jure tebligat kimliği) + işin adı üzerinden kararlıdır; aynı tebligat her turda aynı kimliği alır. Aynı id'yi alan kayıtlar (De Jure aynı barkodu birden fazla listelerse) dosyaya tek kez yazılır; hesaplanmış olan, o da birden fazlaysa en erken son gün tutulur. `uzamasizSonGun` her kayıtta vardır, hesap yoksa `null`.
 Dosya aynı klasörde geçici dosyaya yazılıp atomik olarak değiştirilir; tarihli kopya üretilmez.
 Varsayılan hedef `bot/cikti/otomatik-sureler.json` (depoya girmez). Canlı hedef:
 `G:\Drive'ım\Büro\Ajanda verisi\otomatik-sureler.json`.
