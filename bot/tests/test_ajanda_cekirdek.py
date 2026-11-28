@@ -123,6 +123,14 @@ class TurBelirsiz(unittest.TestCase):
         k, _ = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
         self.assertFalse(any("başlatıldı" in n for n in k[0]["notlar"]))
 
+    def test_isli_hesaplanamayan_islem_adi(self):
+        isler = [{"kimlik": "z", "is": "Beyan sunulması", "sure": {"miktar": 15, "birim": "gün"},
+                  "baslangicOlayi": {"kod": "other", "etiket": "Başka olay"}}]
+        k, _ = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
+        out = ck.disa_aktar(k[0])
+        self.assertEqual(out["islem"], "Beyan sunulması – son gün belirsiz, kontrol et")
+        self.assertIsNone(out["sonGun"])
+
     def test_birim_bilinmiyorsa_hesap_yok(self):
         isler = [{"kimlik": "x2", "is": "Bir şey", "sure": {"miktar": 3, "birim": "iş günü"}}]
         k, ist = ck.dejure_tebligat_kayitlari({}, detay(isler), None, date(2026, 11, 28))
@@ -168,6 +176,21 @@ class Tekillestirme(unittest.TestCase):
         sonuc = ck.tekillestir(k1 + issiz)
         self.assertEqual(len(sonuc), 1)
         self.assertEqual(sonuc[0]["is"], "Temyiz başvurusu")
+
+    def test_belirlenemedi_kopya_duser(self):
+        k1, _ = self._iki_kopya()
+        bel = [{"kimlik": "b", "is": "İş belirlenemedi", "sure": {"miktar": 2, "birim": "hafta"},
+                "baslangicOlayi": {"kod": "unknown"}}]
+        kb, _ = ck.dejure_tebligat_kayitlari({}, detay(bel), None, date(2026, 11, 28))
+        sonuc = ck.tekillestir(k1 + kb)
+        self.assertEqual([k["is"] for k in sonuc], ["Temyiz başvurusu"])
+
+    def test_isli_hesaplanamayan_kalir(self):
+        k1, _ = self._iki_kopya()
+        diger = [{"kimlik": "d", "is": "Beyan sunulması", "sure": {"miktar": 15, "birim": "gün"},
+                  "baslangicOlayi": {"kod": "other", "etiket": "Başka olay"}}]
+        kd, _ = ck.dejure_tebligat_kayitlari({}, detay(diger), None, date(2026, 11, 28))
+        self.assertEqual(len(ck.tekillestir(k1 + kd)), 2)
 
     def test_farkli_isler_ayri_kalir(self):
         d = detay(isler=[dict(self.IS), dict(self.IS, kimlik="is-9", **{"is": "Cevap dilekçesi"})])
