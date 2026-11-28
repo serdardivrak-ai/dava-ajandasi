@@ -81,7 +81,7 @@ yaklaşık 630 satır). Bu dosya **depoya girmez**; kullanıcı telefonda bir ke
 - `Vekâlet` doluysa aynen kullanılır (ör. "Sanık müdafii (CMK)"); boşsa rolden türetilir.
 - `Karşı Taraf` ve `Diğer Taraflar`: `AD (Rol); AD (Rol)` biçiminde; parantezin içindeki `;` ayraç sayılmaz.
   Karşı taraf `muvekkil:false`; diğer taraflar (ör. müvekkil dışındaki sanıklar) ayrı bir "Diğer taraflar" bölümünde gösterilir.
-- `Kod` (büro dosya kodu, ör. `M0151-D002`) kartta küçük yazıyla gösterilir ve aramaya dahildir.
+- `Kod` (büro dosya kodu, ör. `M0000-D001`) kartta küçük yazıyla gösterilir ve aramaya dahildir.
 - Eşleme mevcut `caseKey` (normalize mahkeme + esas no) ile. Mahkeme adı farkları tolere edilir: "İstanbul Anadolu 6. Tüketici"
   ile "Anadolu 6. Tüketici Mahkemesi" aynı sayılır (Türkçe küçük harf, "mahkemesi/dairesi" atılır, biri diğerini içeriyorsa
   ve esas no aynıysa eşleşir; birden fazla aday varsa eşleme yapılmaz, raporda gösterilir).
