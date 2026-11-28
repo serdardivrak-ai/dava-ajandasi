@@ -299,7 +299,13 @@ public class DocumentFolderPlugin extends Plugin {
                     }
                 }
             }
-            DocMatch newest = findNewestChild(resolver, treeUri, globToPattern("*"));
+            // "Bilgisayardan son veri" yalnızca taraf dosyası veya otomatik süre dosyasıdır;
+            // dava-ajandasi-yedek.json gibi uygulama çıktıları bu zamanı değiştirmez.
+            DocMatch newest = findNewestChild(resolver, treeUri, globToPattern("dava-taraflari*.csv"));
+            DocMatch auto = findNewestChild(resolver, treeUri, globToPattern("otomatik-sureler*.json"));
+            if (auto != null && (newest == null || auto.lastModified >= newest.lastModified)) {
+                newest = auto;
+            }
             long newestModified = newest != null ? newest.lastModified : 0L;
             JSObject ret = new JSObject();
             ret.put("ok", true);
