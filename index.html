@@ -12,6 +12,9 @@
   --brand:#1f3a5f;--brand-ink:#ffffff;--accent:#2f6fb3;--accent-ink:#ffffff;
   --red:#b42318;--red-bg:#fdecea;--amber:#9a6700;--amber-bg:#fff4d6;--green:#1a7f37;--green-bg:#e6f4ea;
   --chip:#eef1f6;--ghost-border:#dfe3ea;
+  --k-ceza:#b3261e;--k-ceza-ink:#ffffff;
+  --k-hukuk:#1b6e3a;--k-hukuk-ink:#ffffff;
+  --k-icra:#1a56b0;--k-icra-ink:#ffffff;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
@@ -19,6 +22,9 @@
     --brand:#2a4b78;--brand-ink:#ffffff;--accent:#79a8e0;--accent-ink:#0b1220;
     --red:#ff8a80;--red-bg:#3a1c1c;--amber:#f2c14e;--amber-bg:#3a3117;--green:#7bd389;--green-bg:#18321f;
     --chip:#242c38;--ghost-border:#9aa3b2;
+  --k-ceza:#ff8a80;--k-ceza-ink:#000000;
+  --k-hukuk:#7bd389;--k-hukuk-ink:#000000;
+  --k-icra:#79a8e0;--k-icra-ink:#000000;
   }
 }
 :root[data-theme="dark"]{
@@ -26,6 +32,9 @@
   --brand:#2a4b78;--brand-ink:#ffffff;--accent:#79a8e0;--accent-ink:#0b1220;
   --red:#ff8a80;--red-bg:#3a1c1c;--amber:#f2c14e;--amber-bg:#3a3117;--green:#7bd389;--green-bg:#18321f;
   --chip:#242c38;--ghost-border:#9aa3b2;
+  --k-ceza:#ff8a80;--k-ceza-ink:#000000;
+  --k-hukuk:#7bd389;--k-hukuk-ink:#000000;
+  --k-icra:#79a8e0;--k-icra-ink:#000000;
 }
 *{box-sizing:border-box}
 html,body{margin:0}
@@ -41,24 +50,32 @@ section{display:none}section.on{display:block}
 .grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h2{font-size:15px;margin:0 0 10px;display:flex;align-items:center;gap:8px}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:12px;margin-bottom:12px}
-.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-.stat b{display:block;font-size:24px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;font:inherit;text-align:left;cursor:pointer}
+.stat b{display:block;font-size:1.25rem}
 .stat span{color:var(--muted);font-size:13px}
-.item{display:flex;gap:10px;padding:8px 0;border-top:1px solid var(--line);align-items:flex-start}
+.item{display:flex;flex-wrap:wrap;gap:6px;padding:2px 0;border-top:1px solid var(--line);align-items:flex-start;position:relative}
 .item:first-of-type{border-top:0}
-.when{min-width:86px;font-variant-numeric:tabular-nums;color:var(--muted);font-size:13px}
+.item.ct-ceza{border-left:4px solid var(--k-ceza)}
+.item.ct-hukuk{border-left:4px solid var(--k-hukuk)}
+.item.ct-icra{border-left:4px solid var(--k-icra)}
+.item>.row{flex:1 0 100%;justify-content:flex-start}
+.when{min-width:86px;font-variant-numeric:tabular-nums;color:var(--muted);font-size:12px;line-height:1.2}
+@media (max-width:412px){.when{min-width:64px;}}
 .when b{color:var(--ink);display:block;font-size:14px}
-.what{flex:1;min-width:0}
-.what .t{font-weight:600}
-.what .s{color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.what{flex:1 1 220px;min-width:0}
+.what .t{font-weight:600;display:flex;flex-wrap:wrap;gap:4px;align-items:baseline;font-size:14px;line-height:1.25}
+.what .s{color:var(--muted);font-size:12px;overflow-wrap:break-word;word-break:normal;line-height:1.2}
 .tag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:999px;background:var(--chip);color:var(--muted);margin-right:4px;vertical-align:1px}
+.tag.type-ceza{background:var(--k-ceza);color:var(--k-ceza-ink)}
+.tag.type-hukuk{background:var(--k-hukuk);color:var(--k-hukuk-ink)}
+.tag.type-icra{background:var(--k-icra);color:var(--k-icra-ink)}
 .tag.red{background:var(--red-bg);color:var(--red)}.tag.amber{background:var(--amber-bg);color:var(--amber)}.tag.green{background:var(--green-bg);color:var(--green)}
 .empty{color:var(--muted);font-size:14px;padding:6px 0}
 .btn{background:var(--accent);color:var(--accent-ink);border:0;border-radius:8px;padding:8px 14px;font:inherit;cursor:pointer}
 .btn.ghost{background:var(--chip);color:var(--ink);border:1px solid var(--ghost-border)}
 .btn.danger{background:var(--red-bg);color:var(--red)}
-.btn.sm{padding:4px 10px;font-size:13px}
+.btn.sm{padding:3px 8px;font-size:12px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 input,select,textarea{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;max-width:100%}
 textarea{width:100%;min-height:70px}
@@ -106,6 +123,9 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .bridge-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding-top:6px;margin-top:6px;border-top:1px dashed var(--line)}
 .bridge-row .note{font-size:12px}
+.item-extra{margin:2px 0 0;padding:0;border:0}
+.item-extra summary{font-size:11px;cursor:pointer;color:var(--muted);list-style:none;padding:0}
+.item-extra summary::-webkit-details-marker{display:none}
 </style>
 </head>
 <body>
@@ -153,7 +173,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <section id="davalar">
   <div class="row" style="margin-bottom:10px">
     <input id="caseQ" placeholder="Mahkeme, esas no, kod, taraf ara" style="flex:1;min-width:200px">
-    <select id="caseKind"><option value="">Tümü</option><option value="ceza">Ceza</option><option value="hukuk">Hukuk</option></select>
+    <select id="caseKind"><option value="">Tümü</option><option value="ceza">Ceza</option><option value="hukuk">Hukuk</option><option value="icra">İcra</option></select>
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="caseMissingParties"> Taraf bilgisi eksik dosyalar</label>
   </div>
   <div class="grid" id="caseList"></div>
@@ -272,7 +292,10 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     </div>
     <div class="card">
       <h2>Senkron günlüğü</h2>
-      <div id="log"></div>
+      <details id="logDetails">
+        <summary>Senkron günlüğü ▸</summary>
+        <div id="log" class="mt"></div>
+      </details>
     </div>
     <div class="card" id="teamCard">
       <h2>Ekip</h2>
@@ -382,17 +405,17 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const pad=n=>String(n).padStart(2,'0');
 const ymd=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
-const parseD=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d);};
+const parseD=s=>{if(!s)return new Date(NaN);const parts=String(s).split('-');if(parts.length<3)return new Date(NaN);const [y,m,d]=parts.map(Number);if(!y||!m||!d)return new Date(NaN);return new Date(y,m-1,d);};
 const addDays=(d,n)=>{const x=new Date(d);x.setDate(x.getDate()+n);return x;};
 const todayS=()=>ymd(new Date());
 const AY=['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos','Eylül','Ekim','Kasım','Aralık'];
 const GUN=['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
-const trDate=s=>{const d=parseD(s);return d.getDate()+' '+AY[d.getMonth()]+' '+d.getFullYear()+', '+GUN[d.getDay()];};
-const shortDate=s=>{const d=parseD(s);return d.getDate()+' '+AY[d.getMonth()].slice(0,3)+' '+GUN[d.getDay()];};
+const trDate=s=>{const d=parseD(s);if(isNaN(d.getTime()))return 'tarih belirsiz';return d.getDate()+' '+AY[d.getMonth()]+' '+d.getFullYear()+', '+GUN[d.getDay()];};
+const shortDate=s=>{const d=parseD(s);if(isNaN(d.getTime()))return 'tarih belirsiz';return d.getDate()+' '+AY[d.getMonth()].slice(0,3)+' '+GUN[d.getDay()];};
 const trLower=s=>String(s||'').normalize('NFC').toLocaleLowerCase('tr');
 const norm=s=>trLower(s).replace(/\s+/g,' ').trim();
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const daysBetween=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
+const daysBetween=(a,b)=>{const da=parseD(a),db=parseD(b);if(isNaN(da.getTime())||isNaN(db.getTime()))return NaN;return Math.round((db-da)/864e5);};
 
 /* ---------- Resmî tatiller (ayrı güncellenebilir tablo: 2026-2027) ---------- */
 // Dinî bayram tarihleri Diyanet takvimine göredir; 2027 tarihlerini resmî duyuruyla teyit edin.
@@ -682,6 +705,12 @@ function normalizeCaseObj(c){
 
 function caseKey(court,no){return norm(court)+'|'+String(no||'').trim();}
 function kindOf(court){return /ceza|çocuk mahkemesi|infaz/.test(trLower(court))?'ceza':'hukuk';}
+function caseType(court){
+  const t=trLower(court||'');
+  if(/ceza|çocuk mahkemesi|infaz/.test(t))return 'ceza';
+  if(/icra/.test(t))return 'icra';
+  return 'hukuk';
+}
 function fileTypeKey(it){return [it.type,norm(it.court),String(it.no||'').trim()].join('|');}
 function itemKey(it){
   const court=norm(it.court),no=String(it.no||'').trim();
@@ -1306,7 +1335,9 @@ function itemRow(it,opts={}){
   const c=it.caseKey&&S.cases[it.caseKey];
   const chk=isAutoCheck(it),noDead=isAutoNoDeadline(it);
   const left=(!chk&&!noDead&&it.date)?daysBetween(todayS(),it.date):null;
-  let tag='';
+  const ct=caseType(it.court);
+  const typeBadge=ct==='ceza'?'CEZA':ct==='icra'?'İCRA':'HUKUK';
+  let tag=`<span class="tag type-${ct}">${typeBadge}</span>`;
   if(it.otomatik)tag+='<span class="tag">Otomatik</span>';
   const srcLbl=AUTO_SOURCE_LABELS[it.kaynak];
   if(srcLbl)tag+=`<span class="tag">${esc(srcLbl)}</span>`;
@@ -1326,20 +1357,26 @@ function itemRow(it,opts={}){
   const rawEndHtml=(isRealDeadline(it)&&it.rawEnd&&it.rawEnd!==it.date)?`<div class="s">Uzamasız son gün: <b>${esc(shortDate(it.rawEnd))}</b></div>`:'';
   const diffWarnHtml=it.botAppDiffWarn?`<div class="warn" style="margin-top:4px;padding:4px 8px;font-size:12px">${esc(it.botAppDiffWarn)}</div>`:'';
   const confBtn=needsConfirm(it)?`<button class="btn ghost sm" data-confirm-auto="${it.id}">Teyit ettim</button>`:'';
-  const openSrcBtn=isSafeSourceUrl(it.kaynakBaglanti)?`<a class="btn ghost sm" href="${esc(it.kaynakBaglanti)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Kaynağı aç</a>`:'';
+  const openSrcBtn=isSafeSourceUrl(it.kaynakBaglanti)?`<button type="button" class="btn ghost sm" data-src="${esc(it.kaynakBaglanti)}">Kaynağı aç</button>`:'';
   const actBtn=(it.type==='sure'&&!noDead)
     ?(it.done?`<button class="btn ghost sm" data-undo-done="${it.id}">Geri al</button>`:`<button class="btn sm" data-do-action="${it.id}">İşlemi yaptım</button>`)
     :'';
   const whenDate=it.date||(it.tebligTarihi||'');
   const whenSub=chk?'tebliğ (kontrol)':(noDead?'tebliğ (bilgi)':(it.time||(it.type==='sure'?'son gün':'')));
-  const rowCls=['item',it.done?'done':'',noDead?'muted-row':'',it.missingFromSource?'missing-src':''].filter(Boolean).join(' ');
+  const rowCls=['item',`ct-${ct}`,it.done?'done':'',noDead?'muted-row':'',it.missingFromSource?'missing-src':''].filter(Boolean).join(' ');
+  const extraParts=[];
+  if(it.kaynak)extraParts.push('Kaynak: '+(AUTO_SOURCE_LABELS[it.kaynak]||it.kaynak));
+  if(it.tebligTarihi)extraParts.push('Tebliğ: '+trDate(it.tebligTarihi));
+  if(Array.isArray(it.botNotes)&&it.botNotes.length)extraParts.push('Bot notları: '+it.botNotes.join('; '));
+  if(it.notes)extraParts.push(String(it.notes));
+  const extraHtml=(extraParts.length)?`<details class="item-extra"><summary>Detay ▸</summary><div class="s" style="margin-top:4px">${esc(extraParts.join(' · '))}</div></details>`:'';
   return `<div class="${rowCls}" data-id="${it.id}">
     <div class="when">${opts.noDate||!whenDate?'':'<b>'+esc(shortDate(whenDate))+'</b>'}${esc(whenSub)}</div>
     <div class="what"><div class="t">${tag}${it.type==='sure'||it.type==='toplanti'?esc(it.title):''}</div>
     <div class="s">${esc(sub)||'<i>mahkeme bilgisi yok</i>'}</div>${rawEndHtml}${diffWarnHtml}</div>
-    <div class="row">${confBtn}${openSrcBtn}${actBtn}<button class="btn ghost sm" data-edit="${it.id}">Düzenle</button></div></div>`;
+    <div class="row">${confBtn}${openSrcBtn}${actBtn}<button class="btn ghost sm" data-edit="${it.id}">Düzenle</button></div>${extraHtml}</div>`;
 }
-const list=(arr,empty,opts)=>arr.length?arr.map(i=>itemRow(i,opts)).join(''):`<div class="empty">${empty}</div>`;
+const list=(arr,empty,opts)=>arr.length?arr.map(i=>{try{return itemRow(i,opts);}catch(e){return '<div class="item">Bu kayıt gösterilemedi</div>';}}).join(''):`<div class="empty">${empty}</div>`;
 const sortDT=(a,b)=>((a.date||a.tebligTarihi||'9999')+(a.time||'99')).localeCompare((b.date||b.tebligTarihi||'9999')+(b.time||'99'));
 
 function renderOzet(){
@@ -1350,10 +1387,17 @@ function renderOzet(){
   const crit=sure.filter(i=>i.date<=w).sort(sortDT);
   const checks=S.items.filter(i=>isAutoCheck(i)&&!i.done).sort(sortDT);
   const conf=conflicts().filter(c=>c.a.date>=t);
-  $('#stats').innerHTML=[
-    [Object.keys(S.cases).length,'dava dosyası'],[hear.length,'yaklaşan duruşma/işlem'],
-    [sure.filter(i=>i.date<t).length,'süresi geçmiş kontrol'],[conf.length,'saat çakışması']
-  ].map(([n,l])=>`<div class="stat"><b>${n}</b><span>${l}</span></div>`).join('');
+  const statItems=[
+    [Object.keys(S.cases).length,'dava dosyası','davalar'],
+    [hear.length,'yaklaşan duruşma/işlem','takvim'],
+    [sure.filter(i=>i.date<t).length,'süresi geçmiş kontrol','sureler'],
+    [conf.length,'saat çakışması',null]
+  ];
+  $('#stats').innerHTML=statItems.map(([n,l,tgt])=>{
+    const click=tgt?` onclick="setView('${tgt}')"`:'';
+    const cursor=tgt?'':' style="cursor:default"';
+    return `<button class="stat"${click}${cursor}><b>${n}</b><span>${l}</span></button>`;
+  }).join('');
   $('#todayList').innerHTML=list(S.items.filter(i=>i.date===t).sort(sortDT),'Bugün kayıt yok.',{noDate:true});
   $('#weekList').innerHTML=list(ev.filter(i=>i.date>t&&i.date<=w).sort(sortDT),'Önümüzdeki 7 günde duruşma yok.');
   $('#critList').innerHTML=list(crit,'7 gün içinde dolan veya geçmiş süre yok.');
@@ -1550,29 +1594,55 @@ function renderDavalar(){
   const arr=Object.entries(S.cases).map(([k,c])=>{
     normalizeCaseObj(c);
     const its=S.items.filter(i=>i.caseKey===k);
-    const next=its.filter(i=>i.type!=='sure'&&i.date>=t).sort(sortDT)[0];
+    const next=its.filter(i=>i.type!=='sure'&&i.date&&i.date>=t).sort(sortDT)[0];
     const open=its.filter(i=>i.type==='sure'&&!i.done).sort(sortDT);
     const hasParties=(c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim());
     const searchHay=[c.court,c.no,c.code,c.client,c.opponent,caseVekalet(c),c.subject,...c.parties.map(p=>p.ad),...c.otherParties.map(p=>p.ad)].join(' ');
-    return {k,c,its,next,open,hasParties,kind:kindOf(c.court),searchHay};
+    return {k,c,its,next,open,hasParties,kind:caseType(c.court),searchHay};
   })
    .filter(x=>(!kd||x.kind===kd)&&(!missingOnly||!x.hasParties)&&(!q||norm(x.searchHay).includes(q)))
-   .sort((a,b)=>((a.next||a.open[0]||{date:'9999'}).date).localeCompare((b.next||b.open[0]||{date:'9999'}).date));
+   .sort((a,b)=>((a.next||a.open[0]||{date:'9999'}).date||'9999').localeCompare((b.next||b.open[0]||{date:'9999'}).date||'9999'));
   $('#caseList').innerHTML=arr.length?arr.map(x=>{
-    const partySum=casePartySummary(x.c);
-    return `<div class="card case" data-case="${esc(x.k)}">
-    <div class="t" style="font-weight:600">${esc(x.c.court||'Mahkeme belirtilmemiş')}${x.c.code?` <span class="code-badge">${esc(x.c.code)}</span>`:''}</div>
-    <div class="note">E. ${esc(x.c.no||'—')} · <span class="tag">${x.kind}</span></div>
-    ${partySum?`<div style="font-size:13px;margin-top:4px">${esc(partySum)}</div>`:''}
-    <div class="mt" style="font-size:13px">${x.next?'Sonraki: <b>'+esc(shortDate(x.next.date))+' '+esc(x.next.time)+'</b> '+esc(TYPES[x.next.type]):'<span class="note">İleri tarihli duruşma yok</span>'}
-    ${x.open.length?'<br>Açık süre: <b>'+esc(x.open[0].title)+'</b> ('+esc(shortDate(x.open[0].date))+')':''}</div></div>`;
+    try{
+      const partySum=casePartySummary(x.c);
+      const ct=x.kind;
+      const badgeLabel=ct==='ceza'?'CEZA':ct==='icra'?'İCRA':'HUKUK';
+      const nextHtml=x.next?'Sonraki: <b>'+esc(shortDate(x.next.date))+' '+esc(x.next.time)+'</b> '+esc(TYPES[x.next.type]):'<span class="note">İleri tarihli duruşma yok</span>';
+      const open0=x.open[0];
+      const openDateEmpty=open0&&!open0.date;
+      const openHtml=x.open.length?(openDateEmpty?'Son gün belirsiz – kontrol et':'<br>Açık süre: <b>'+esc(open0.title)+'</b> ('+esc(shortDate(open0.date))+')'):'';
+      return `<div class="card case ct-${ct}" data-case="${esc(x.k)}">
+      <div class="t" style="font-weight:600">${esc(x.c.court||'Mahkeme belirtilmemiş')}${x.c.code?` <span class="code-badge">${esc(x.c.code)}</span>`:''}</div>
+      <div class="note">E. ${esc(x.c.no||'—')} · <span class="tag type-${ct}">${badgeLabel}</span></div>
+      ${partySum?`<div style="font-size:13px;margin-top:4px">${esc(partySum)}</div>`:''}
+      <div class="mt" style="font-size:13px">${nextHtml}${openHtml? (x.next?'<br>':'')+openHtml:''}</div></div>`;
+    }catch(e){
+      return `<div class="card case">Bu kayıt gösterilemedi</div>`;
+    }
   }).join(''):'<div class="empty">Dava bulunamadı. Veri ve senkron sekmesinden takvim CSV\'sini içe aktarın veya + Kayıt ile ekleyin.</div>';
 }
 
 function renderSureler(){
   const sd=$('#showDone').checked;
+  const today=todayS(),w=ymd(addDays(new Date(),7));
   const arr=S.items.filter(i=>i.type==='sure'&&(sd||!i.done)).sort(sortDT);
-  $('#sureList').innerHTML=list(arr,'Kayıtlı süre yok.');
+  const isCheck=it=>!it.date||it.durum==='tur_belirsiz'||(it.otomatik&&needsConfirm(it));
+  const assigned=new Set();
+  const pick=pred=>arr.filter(it=>{if(assigned.has(it.id))return false;if(!pred(it))return false;assigned.add(it.id);return true;});
+  const groups=[
+    {key:'gecmis',title:'Geçmiş',items:pick(it=>!it.done&&!isCheck(it)&&it.date&&it.date<today)},
+    {key:'hafta',title:'Bu hafta',items:pick(it=>!isCheck(it)&&it.date&&it.date>=today&&it.date<=w)},
+    {key:'kontrol',title:'Kontrol edilecek',items:pick(it=>isCheck(it))},
+    {key:'sonra',title:'Sonra',items:pick(()=>true)}
+  ];
+  // done items that are not check go to Sonra
+  // (already filtered? done items with future date remain in sonra if not check)
+  const html=groups.map(g=>{
+    const openAttr=g.key==='sonra'?'':' open';
+    const itemsHtml=g.items.length?g.items.map(it=>itemRow(it,{})).join(''):`<div class="empty">Kayıt yok.</div>`;
+    return `<details class="sure-group"${openAttr}><summary>${g.title} (${g.items.length}) ▸</summary><div style="margin-top:6px">${itemsHtml}</div></details>`;
+  }).join('');
+  $('#sureList').innerHTML=arr.length?html:'<div class="empty">Kayıtlı süre yok.</div>';
   fillCaseSelect($('#sCase'));calcPreview();
 }
 function fillCaseSelect(sel,val){sel.innerHTML='<option value="">(dava seçilmedi)</option>'+Object.entries(S.cases).sort((a,b)=>a[1].court.localeCompare(b[1].court,'tr')).map(([k,c])=>`<option value="${esc(k)}" ${k===val?'selected':''}>${esc(c.court)} ${esc(c.no)}</option>`).join('');}
@@ -1646,7 +1716,7 @@ function editItem(id){
     ${it.botAppDiffWarn?`<div class="warn mt" style="padding:4px 8px">${esc(it.botAppDiffWarn)}</div>`:''}
     <div class="row mt" style="margin-top:6px">
       ${needsConfirm(it)?`<button class="btn sm" id="eConfirmAuto">Teyit ettim</button>`:''}
-      ${isSafeSourceUrl(it.kaynakBaglanti)?`<a class="btn ghost sm" href="${esc(it.kaynakBaglanti)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Kaynağı aç</a>`:''}
+      ${isSafeSourceUrl(it.kaynakBaglanti)?`<button type="button" class="btn ghost sm" data-src="${esc(it.kaynakBaglanti)}">Kaynağı aç</button>`:''}
     </div>
   </div>`:'';
   $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${id?'Kaydı düzenle':'Yeni kayıt'}</h2>
@@ -2125,10 +2195,14 @@ async function copyEsasNo(court,no){
   return text;
 }
 async function openBridgeUrl(url){
-  if(!isHttpsUrl(url))throw new Error('Yalnız https:// adresleri açılabilir.');
+  if(!isHttpsUrl(url))throw new Error('Bağlantı açılamadı');
   const launcher=getLauncherPlugin();
-  if(!launcher||!launcher.openUrl)throw new Error('Bağlantı açma yalnızca Android uygulamasında çalışır.');
-  return launcher.openUrl({url:String(url).trim()});
+  if(launcher && typeof launcher.openUrl==='function'){
+    try{return await launcher.openUrl({url:String(url).trim()});}
+    catch(e){throw new Error('Bağlantı açılamadı');}
+  }
+  try{window.open(String(url).trim(),'_blank','noopener');return {ok:true};}
+  catch(e){throw new Error('Bağlantı açılamadı');}
 }
 async function launchBridge(key,court,no){
   const def=APP_BRIDGES[key];
@@ -3851,9 +3925,25 @@ $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
 
+document.addEventListener('click',async e=>{
+  const btn=e.target&&e.target.closest?e.target.closest('button[data-src]'):null;
+  if(!btn)return;
+  e.preventDefault();
+  const url=btn.dataset.src;
+  try{await openBridgeUrl(url);}
+  catch(err){showToast('Bağlantı açılamadı');}
+});
+document.addEventListener('toggle',e=>{
+  const d=e.target;
+  if(d&&d.tagName==='DETAILS'){
+    const s=d.querySelector(':scope>summary');
+    if(s&&/[▸▾]/.test(s.textContent)){s.textContent=s.textContent.replace(/[▸▾]$/,(d.open?'▾':'▸'));}
+  }
+},true);
+
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>

@@ -1158,8 +1158,8 @@ const adim4f = await sayfa.evaluate(async ([autoJsonText, dosyaListesiCsv]) => {
   const rowOto2 = document.querySelector(`#sureList .item[data-id="${oto2.id}"]`);
   const rowOto4 = document.querySelector(`#sureList .item[data-id="${oto4.id}"]`);
   const rowOto5 = document.querySelector(`#sureList .item[data-id="${oto5.id}"]`);
-  const oto2HasOpenLink = Boolean(rowOto2 && rowOto2.querySelector('a[href^="https://mail.google.com/"]'));
-  const oto4HasOpenLink = Boolean(rowOto4 && rowOto4.querySelector('a'));
+  const oto2HasOpenLink = Boolean(rowOto2 && rowOto2.querySelector('button[data-src^="https://mail.google.com/"]'));
+  const oto4HasOpenLink = Boolean(rowOto4 && rowOto4.querySelector('button[data-src]'));
   const oto5MutedClass = Boolean(rowOto5 && rowOto5.classList.contains('muted-row'));
 
   // "Teyit ettim" düğmesine bas → rozet ve bildirim etiketi kalksın
