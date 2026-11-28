@@ -214,13 +214,14 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     </div>
     <div class="card">
       <h2>Drive klasörü ve otomatik yedek</h2>
-      <p class="note">Taraf rehberi (<code>dava-taraflari*.csv</code>) ve otomatik süreler (<code>otomatik-sureler*.json</code>) bu klasörden okunur; tek dosyalı yedek (<code>dava-ajandasi-yedek.json</code>) aynı klasörde güncellenir.</p>
+      <p class="note">Taraf rehberi (<code>dava-taraflari*.csv</code>), otomatik süreler (<code>otomatik-sureler*.json</code>) ve tek dosyalı yedek (<code>dava-ajandasi-yedek.json</code>) seçtiğiniz klasörde çalışır. Google Drive Android klasör seçicisini desteklemediği için telefonda yerel <code>Ajanda verisi</code> klasörünü seçip Drive ile eşitleyin (ör. Autosync for Google Drive).</p>
       <div id="folderBrowserInfo" class="note">Klasör bağlantısı Android uygulamasında çalışır. Tarayıcıda aşağıdaki CSV ve JSON araçlarını kullanabilirsiniz.</div>
       <div id="folderNativeBox" style="display:none">
         <div class="row">
           <button class="btn" id="bindFolderBtn">Drive klasörünü bağla</button>
           <button class="btn ghost sm" id="scanFolderBtn" style="display:none">Klasörü şimdi tara</button>
           <button class="btn ghost sm" id="backupNowBtn" style="display:none">Şimdi yedekle</button>
+          <button class="btn ghost sm" id="restoreFromFolderBtn" style="display:none">Klasördeki yedekten geri yükle</button>
           <button class="btn danger sm" id="forceBackupBtn" style="display:none">Yine de yedekle</button>
         </div>
         <div id="folderStatus" class="note mt">Bağlı klasör yok.</div>
@@ -232,13 +233,13 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     <div class="card">
       <h2>Takvim CSV'sini içe aktar</h2>
       <p class="note">Telefon takvimi dışa aktarımı veya De Jure Desktop çıktısı (Tarih, Saat, Başlık, Yer, Açıklama sütunları). Dosya yalnızca bu tarayıcıda işlenir, hiçbir sunucuya gönderilmez. Aynı duruşma iki takvimde olsa bile tek kayıt olarak alınır.</p>
-      <input type="file" id="csvFile" accept=".csv,text/csv">
+      <input type="file" id="csvFile" accept=".csv,text/csv,text/plain,*/*">
       <div id="importReport" class="mt"></div>
     </div>
     <div class="card">
       <h2>Dosya listesi CSV (Taraf rehberi)</h2>
       <p class="note">De Jure Desktop / UYAP veya Excel dosya listesi (Mahkeme, Esas No, Müvekkil...). Var olan kartları doldurur; eşleşmeyen satırlar rehbere alınır ve yeni dosya gelince otomatik uygulanır.</p>
-      <input type="file" id="dirFile" accept=".csv,text/csv">
+      <input type="file" id="dirFile" accept=".csv,text/csv,text/plain,*/*">
       <div class="row mt" style="justify-content:space-between">
         <span id="dirStatus" class="note">Taraf rehberi: 0 dosya</span>
         <button class="btn danger sm" id="clearDir">Rehberi sil</button>
@@ -254,7 +255,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
         <button class="btn ghost" id="expCsv">CSV indir</button>
       </div>
       <div class="row mt">
-        <label>Yedekten geri yükle<input type="file" id="jsonFile" accept=".json,application/json"></label>
+        <label>Yedekten geri yükle<input type="file" id="jsonFile" accept=".json,application/json,text/plain,*/*"></label>
       </div>
       <div class="row mt">
         <button class="btn ghost" id="undoImport">Son içe aktarmayı geri al</button>
@@ -2250,6 +2251,7 @@ function refreshNativeUI(){
   if($('#folderNativeBox'))$('#folderNativeBox').style.display=hasFolder?'':'none';
   if($('#scanFolderBtn'))$('#scanFolderBtn').style.display=(hasFolder&&hasBound)?'':'none';
   if($('#backupNowBtn'))$('#backupNowBtn').style.display=(hasFolder&&hasBound)?'':'none';
+  if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').style.display=(hasFolder&&hasBound)?'':'none';
   if($('#forceBackupBtn'))$('#forceBackupBtn').style.display=(hasFolder&&hasBound&&S.settings.backupWarning)?'':'none';
   if($('#folderStatus')){
     if(!hasBound){
@@ -2451,6 +2453,7 @@ $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
 if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
+if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
 if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
 const saveMorningPrefs=()=>{
   ensureSettingsDefaults(S);
@@ -2466,8 +2469,50 @@ $('#clearDir').onclick=()=>confirmBox('Taraf rehberi silinsin mi? (Dava kartlar�
 $('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify(exportBackupObj(),null,1),'application/json');
 $('#expIcs').onclick=()=>download('dava-ajandasi-'+todayS()+'.ics',toICS(),'text/calendar');
 $('#expCsv').onclick=()=>download('dava-ajandasi-'+todayS()+'.csv','\uFEFF'+toCSV(),'text/csv');
+function applyBackupPayload(d){
+  const keepUri=(S.settings&&S.settings.folderUri)||'';
+  const keepName=(S.settings&&S.settings.folderName)||'';
+  S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};
+  S.items=d.items;
+  S.cases=d.cases||{};
+  S.directory=d.directory||{items:[],lastImport:null};
+  S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);
+  S.lastSync=d.lastSync||null;
+  S.settings=d.settings||S.settings||defaultSettings();
+  ensureSettingsDefaults(S);
+  if(keepUri&&!S.settings.folderUri){S.settings.folderUri=keepUri;S.settings.folderName=keepName;}
+  S.schemaVersion=d.schemaVersion||1;
+  migrateState(S);
+  lastReport=null;renderImportReport(null);renderDirectoryReport(null);
+  save();syncNotifications({askPermission:false}).catch(()=>{});render();
+}
+
+async function restoreFromFolder({interactive=true}={}){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!folder.readFile||!uri)return {err:'Önce klasörü bağlayın.'};
+  try{
+    const res=await folder.readFile({uri,fileName:BACKUP_FILE_NAME});
+    if(!res||!res.found||!res.content){
+      const msg=`Bağlı klasörde ${BACKUP_FILE_NAME} bulunamadı.`;
+      if(interactive)alertBox(msg);
+      return {err:msg};
+    }
+    const d=JSON.parse(res.content);
+    if(!d||!Array.isArray(d.items))throw new Error('Geçersiz yedek biçimi');
+    if(!interactive){applyBackupPayload(d);return {ok:true,items:d.items.length};}
+    confirmBox('Klasördeki yedek ile mevcut ajanda değiştirilsin mi? ('+d.items.length+' kayıt)',()=>applyBackupPayload(d));
+    return {prompted:true,items:d.items.length};
+  }catch(e){
+    const msg='Klasördeki yedek okunamadı.';
+    if(interactive)alertBox(msg);
+    return {err:msg};
+  }
+}
+
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
-  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.directory=d.directory||{items:[],lastImport:null};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.settings=d.settings||S.settings||defaultSettings();S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
+  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>applyBackupPayload(d));}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
 $('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
 $('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
@@ -2476,7 +2521,7 @@ $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.da
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
 })();
 </script>
 </body>
