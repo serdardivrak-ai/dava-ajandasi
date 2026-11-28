@@ -47,6 +47,65 @@ Hedef cihaz: Samsung Galaxy Note 9, Android 10 (API 29). `minSdkVersion` 29 veya
 **Kabul ölçütü:** APK Android 10 öykünücüsünde açılır; öykünücü takvimine eklenen uydurma kayıtlar okunur;
 `npm test` hâlâ geçer. Gerçek cihaz testi kullanıcı tarafından yapılır.
 
+## Adım 2b — Dava kartları: taraflar ve vekâlet sıfatı  `[ ]`  (dal: `adim-2b-dava-karti`)
+
+Kullanıcının isteği: dava kartında tarafları ve kimin avukatı olduğunu görmek. Veri yalnızca kullanıcının
+telefonunda kalır; depoya gerçek müvekkil verisi yine **girmez** (testler uydurma veriyle).
+
+**Bilgi nereden gelecek:** Telefon takvimindeki De Jure/UYAP kayıtlarında taraf bilgisi **yok**; yalnızca mahkeme,
+esas no ve "Ceza/Hukuk Dava Dosyası" ibaresi var. Bu yüzden taraflar iki yoldan girilir:
+1. Dava kartında elle giriş (hızlı ve kolay olmalı).
+2. Toplu "Dosya listesi" CSV içe aktarma (De Jure Desktop veya UYAP'tan alınan dosya listesi, ya da Excel'de hazırlanmış liste).
+
+**Veri modeli** (`S.cases[k]`, geçiş/migration ile; eski `client`/`opponent` alanları kaybolmaz):
+- `parties: [{ad, rol, muvekkil:true|false}]`. Roller: davacı, davalı, sanık, şüpheli, müşteki, katılan, mağdur,
+  alacaklı, borçlu, başvurucu, karşı taraf, ihbar olunan, fer'i müdahil, diğer.
+- `vekalet`: kartta gösterilecek sıfat, müvekkilin rolünden türetilir: sanık/şüpheli → "Sanık müdafii"/"Şüpheli müdafii";
+  diğer roller → "<Rol> vekili" (ör. "Davacı vekili", "Katılan vekili"). Kullanıcı elle değiştirebilir.
+- Eski `client` doluysa geçişte `parties`e `muvekkil:true, rol:'diğer'` olarak taşınır; `opponent` doluysa `muvekkil:false`.
+
+**Arayüz:**
+- Dava kartı: taraf ekle/sil/düzenle (ad, rol, müvekkil işareti). Müvekkil satırı belirgin.
+- Dava listesi, ajanda satırları ve gün listesinde: "Müvekkil: X (Davacı vekili) · Karşı: Y" özeti.
+- Davalar sekmesinde arama taraf adlarını da kapsar; "Taraf bilgisi eksik dosyalar" süzgeci eklenir.
+- Bildirim metinlerine taraf/müvekkil adı **eklenmez** (kilit ekranı gizliliği, Adım 4'te çözülecek).
+
+**Toplu içe aktarma — Dosya listesi CSV (taraf rehberi):**
+Kullanıcının büro arşivinden üretilmiş hazır bir dosya vardır (`dava-taraflari.csv`, UTF-8 BOM'lu, virgül ayraçlı,
+yaklaşık 630 satır). Bu dosya **depoya girmez**; kullanıcı telefonda bir kez seçip içe alır. Biçimi:
+- Sütunlar (sırası değil başlık adı esas, başlık eşlemesi Türkçe büyük/küçük harf duyarsız):
+  `Kod, Mahkeme, Esas No, Müvekkil, Müvekkil Sıfatı, Vekâlet, Karşı Taraf, Diğer Taraflar, Takip, UYAP Durumu, Kaynak`.
+  Asgari zorunlu sütunlar: Mahkeme, Esas No, Müvekkil. Eksik sütun boş sayılır.
+- `Müvekkil`: bir veya birden çok ad, `;` ile ayrılır; hepsi `muvekkil:true` ve rolü `Müvekkil Sıfatı`.
+- `Müvekkil Sıfatı` birden çok rol içerebilir (`Sanık; Müşteki Sanık`); ilki asıl rol sayılır.
+- `Vekâlet` doluysa aynen kullanılır (ör. "Sanık müdafii (CMK)"); boşsa rolden türetilir.
+- `Karşı Taraf` ve `Diğer Taraflar`: `AD (Rol); AD (Rol)` biçiminde; parantezin içindeki `;` ayraç sayılmaz.
+  Karşı taraf `muvekkil:false`; diğer taraflar (ör. müvekkil dışındaki sanıklar) ayrı bir "Diğer taraflar" bölümünde gösterilir.
+- `Kod` (büro dosya kodu, ör. `M0000-D001`) kartta küçük yazıyla gösterilir ve aramaya dahildir.
+- Eşleme mevcut `caseKey` (normalize mahkeme + esas no) ile. Mahkeme adı farkları tolere edilir: "İstanbul Anadolu 6. Tüketici"
+  ile "Anadolu 6. Tüketici Mahkemesi" aynı sayılır (Türkçe küçük harf, "mahkemesi/dairesi" atılır, biri diğerini içeriyorsa
+  ve esas no aynıysa eşleşir; birden fazla aday varsa eşleme yapılmaz, raporda gösterilir).
+- **Rehber mantığı:** Eşleşmeyen satırlar yeni dava kartı **açmaz** (yüzlerce eski dosya ajandayı doldurmasın);
+  `S.directory` içinde saklanır. Takvimden/CSV'den sonradan yeni bir duruşma/süre geldiğinde dava kartı açılırken
+  rehberde karşılığı aranır ve taraflar **otomatik doldurulur**. Kullanıcı bir daha elle giriş yapmaz.
+- Dosya yeniden içe alınırsa rehber güncellenir; var olan **dolu** kart bilgisinin üzerine sormadan yazılmaz,
+  boş alanlar doldurulur, farklılıklar raporda "farklı bilgi" olarak listelenir.
+- Rapor: kaç kart dolduruldu, kaç satır rehbere alındı, kaç satır belirsiz eşleşme/atlandı (Adım 1 rapor biçimiyle).
+- Ayarlar'da "Taraf rehberi: N dosya, son içe alma tarihi" bilgisi ve "Rehberi sil" düğmesi olur.
+- `tests/fixtures/ornek-dosya-listesi.csv` (uydurma, aynı sütunlar, BOM'lu, parantez içi `;` içeren bir satır dahil) eklenir.
+
+**İşlem kaydı (kullanıcının kendi yaptığı işler):** Kullanıcı yaptığı işi ajandaya not olarak düşer, iş listeden temizlenir.
+- Her süre kaydında ve dava kartında **"İşlemi yaptım"** düğmesi: tarih (varsayılan bugün), kanal (UYAP, fiziki,
+  e-posta/KEP, diğer; varsayılan UYAP) ve kısa açıklama (ör. "İstinaf dilekçesi UYAP'tan gönderildi").
+- Süre kaydından yapılırsa o süre **tamamlandı** olur, açık süreler ve kritik süreler listesinden düşer, bildirimi iptal edilir.
+- Dava kartında bu işlemler tarih sırasıyla **"Yapılan işlemler"** geçmişi olarak görünür; süreden bağımsız serbest işlem de eklenebilir.
+- Tamamlanmış süre geri alınabilir (yanlış dokunuşa karşı); geri alınınca işlem kaydı silinmez, "geri alındı" diye işaretlenir.
+- İşlem kaydı CSV/takvim senkronunda **ezilmez**; aynı süre kaynaktan tekrar gelse bile tamamlandı durumu korunur.
+
+**Kabul ölçütü:** `npm test` geçer ve şunları doğrular: "İşlemi yaptım" süreyi tamamlar, açık listelerden düşürür, kart geçmişine yazar ve yeniden senkronda korunur; elle eklenen taraf ve türetilen sıfat kartta görünür;
+dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eşleşmeyen satır rehbere alınır ve sonradan gelen takvim kaydı kartını otomatik doldurur; eski `client`/`opponent` verisi geçişte
+korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. APK yeniden derlenir.
+
 ## Adım 3 — Süre motoru güvenliği  `[ ]`  (dal: `adim-3-sure-motoru`)
 
 - Resmî tatil tablosu 2027 sonunda bitiyor. Hesaplanan son gün tablo dışına düşerse **kırmızı uyarı** ver
