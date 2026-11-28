@@ -87,6 +87,12 @@ dialog::backdrop{background:rgba(0,0,0,.4)}
 table{border-collapse:collapse;width:100%;font-size:13px}
 td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-align:top}
 .mt{margin-top:12px}
+.rep-details{border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--bg)}
+.rep-details summary{cursor:pointer;font-weight:600;font-size:13px}
+.rep-details table{margin-top:8px}
+.rep-list{margin:6px 0 0 18px;padding:0;font-size:13px}
+.rep-item{padding:6px 0;border-top:1px solid var(--line)}
+.rep-item:first-of-type{border-top:0}
 .fab{position:fixed;right:16px;bottom:16px;border-radius:999px;padding:12px 18px;box-shadow:0 4px 14px rgba(0,0,0,.2)}
 </style>
 </head>
@@ -208,10 +214,10 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <script>
 (function(){
 "use strict";
-/* ---------- Depolama ---------- */
+/* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.items))return s;}catch(e){}return {items:[],cases:{},log:[],lastSync:null,backup:null};}
-let S=load();
+const SCHEMA_VERSION=2;
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};
 function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}}
 try{const t=localStorage.getItem(KEY+'.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}
 
@@ -227,7 +233,8 @@ const AY=['Ocak','Şubat','Mart','Nisan','Mayıs','Haziran','Temmuz','Ağustos',
 const GUN=['Paz','Pzt','Sal','Çar','Per','Cum','Cmt'];
 const trDate=s=>{const d=parseD(s);return d.getDate()+' '+AY[d.getMonth()]+' '+d.getFullYear()+', '+GUN[d.getDay()];};
 const shortDate=s=>{const d=parseD(s);return d.getDate()+' '+AY[d.getMonth()].slice(0,3)+' '+GUN[d.getDay()];};
-const norm=s=>String(s||'').toLocaleLowerCase('tr').replace(/\s+/g,' ').trim();
+const trLower=s=>String(s||'').normalize('NFC').toLocaleLowerCase('tr');
+const norm=s=>trLower(s).replace(/\s+/g,' ').trim();
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 const daysBetween=(a,b)=>Math.round((parseD(b)-parseD(a))/864e5);
 
@@ -270,10 +277,84 @@ function calcDeadline(startS,n,unit,law){
 
 /* ---------- Model ---------- */
 const TYPES={durusma:'Duruşma',on_inceleme:'Ön inceleme',kesif:'Keşif',sure:'Süre',toplanti:'Toplantı',diger:'Diğer'};
+const HEARING_TYPES=new Set(['durusma','on_inceleme','kesif']);
 function caseKey(court,no){return norm(court)+'|'+String(no||'').trim();}
-function kindOf(court){return /ceza|çocuk mahkemesi|infaz/i.test(court||'')?'ceza':'hukuk';}
-function itemKey(it){return [it.type,it.date,it.time||'',norm(it.court),it.no||'',it.type==='sure'?norm(it.title):''].join('|');}
+function kindOf(court){return /ceza|çocuk mahkemesi|infaz/.test(trLower(court))?'ceza':'hukuk';}
+function fileTypeKey(it){return [it.type,norm(it.court),String(it.no||'').trim()].join('|');}
+function itemKey(it){
+  const court=norm(it.court),no=String(it.no||'').trim();
+  if(HEARING_TYPES.has(it.type)&&(court||no))return [it.type,court,no,it.date].join('|');
+  return [it.type,it.date,it.time||'',court,no,(it.type==='sure'||it.type==='toplanti'||it.type==='diger')?norm(it.title):''].join('|');
+}
 function ensureCase(court,no){if(!court&&!no)return null;const k=caseKey(court,no);if(!S.cases[k])S.cases[k]={court:court||'',no:no||'',client:'',opponent:'',subject:'',notes:''};return k;}
+
+function migrateCases(casesObj){
+  const out={};
+  for(const c of Object.values(casesObj||{})){
+    if(!c||typeof c!=='object')continue;
+    const nk=caseKey(c.court,c.no);
+    if(!out[nk]){
+      out[nk]={court:c.court||'',no:c.no||'',client:c.client||'',opponent:c.opponent||'',subject:c.subject||'',notes:c.notes||''};
+    }else{
+      const ex=out[nk];
+      if(!ex.court&&c.court)ex.court=c.court;
+      if(!ex.no&&c.no)ex.no=c.no;
+      if(!ex.client&&c.client)ex.client=c.client;
+      if(!ex.opponent&&c.opponent)ex.opponent=c.opponent;
+      if(!ex.subject&&c.subject)ex.subject=c.subject;
+      if(c.notes&&ex.notes!==c.notes)ex.notes=[ex.notes,c.notes].filter(Boolean).join('\n');
+    }
+  }
+  return out;
+}
+
+function migrateState(s,force=false){
+  if(!s||typeof s!=='object')return false;
+  if(!Array.isArray(s.items))s.items=[];
+  if(!s.cases||typeof s.cases!=='object')s.cases={};
+  if(!Array.isArray(s.log))s.log=[];
+  if(!('lastSync' in s))s.lastSync=null;
+  if(!('backup' in s))s.backup=null;
+  if(!force&&(s.schemaVersion||1)>=SCHEMA_VERSION)return false;
+  s.cases=migrateCases(s.cases);
+  for(const it of s.items){
+    if(!it||typeof it!=='object')continue;
+    it.key=itemKey(it);
+    if(it.court||it.no){
+      const ck=caseKey(it.court,it.no);
+      it.caseKey=ck;
+      if(!s.cases[ck])s.cases[ck]={court:it.court||'',no:it.no||'',client:'',opponent:'',subject:'',notes:''};
+    }else if(!it.caseKey){
+      it.caseKey=null;
+    }
+  }
+  if(s.backup&&typeof s.backup==='object'){
+    if(s.backup.cases&&typeof s.backup.cases==='object')s.backup.cases=migrateCases(s.backup.cases);
+    if(Array.isArray(s.backup.items)){
+      for(const it of s.backup.items){
+        if(!it||typeof it!=='object')continue;
+        it.key=itemKey(it);
+        if(it.court||it.no)it.caseKey=caseKey(it.court,it.no);
+      }
+    }
+  }
+  s.schemaVersion=SCHEMA_VERSION;
+  return true;
+}
+
+function load(){
+  try{
+    const s=JSON.parse(localStorage.getItem(KEY));
+    if(s&&Array.isArray(s.items)){
+      if(migrateState(s)){
+        try{localStorage.setItem(KEY,JSON.stringify(s));}catch(e){}
+      }
+      return s;
+    }
+  }catch(e){}
+  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};
+}
+S=load();
 
 /* ---------- CSV ---------- */
 function parseCSV(text){
@@ -286,14 +367,15 @@ function parseCSV(text){
   if(f!==''||row.length){row.push(f);rows.push(row);}
   return rows.filter(r=>r.some(x=>x.trim()!==''));
 }
-const TYPE_RX=[[/^duruşma/i,'durusma'],[/^ön inceleme/i,'on_inceleme'],[/^keşif/i,'kesif'],[/^arabuluculuk/i,'toplanti']];
-function typeFrom(s){for(const [rx,t] of TYPE_RX)if(rx.test(s.trim()))return t;return null;}
+const TYPE_RX=[[/^duruşma/,'durusma'],[/^ön inceleme/,'on_inceleme'],[/^keşif/,'kesif'],[/^arabuluculuk/,'toplanti']];
+const SUSPECT_SKIP_RX=/duruşma|inceleme|keşif|mahkeme|esas/;
+function typeFrom(s){const low=norm(s);for(const [rx,t] of TYPE_RX)if(rx.test(low))return t;return null;}
 function rowToItem(r){
-  const date=(r.date||'').trim(),time=(r.time||'').trim().slice(0,5),title=(r.title||'').trim(),loc=(r.loc||'').trim(),desc=(r.desc||'').replace(/<[^>]+>/g,' ').trim();
+  const date=(r.date||'').trim(),time=(r.time||'').trim().slice(0,5),title=(r.title||'').normalize('NFC').trim(),loc=(r.loc||'').normalize('NFC').trim(),desc=(r.desc||'').normalize('NFC').replace(/<[^>]+>/g,' ').trim();
   if(!/^\d{4}-\d{2}-\d{2}$/.test(date)||!title)return null;
   const noRx=/(\d{4}\/\d+)/;
-  if(/^\[tarih kontrolü\]/i.test(title)){
-    const parts=title.replace(/^\[tarih kontrolü\]\s*/i,'').split(/\s+—\s+/);
+  if(/^\[tarih kontrolü\]/.test(trLower(title))){
+    const parts=title.replace(/^\[[^\]]+\]\s*/,'').split(/\s+—\s+/);
     const no=(parts.length>=3&&noRx.test(parts[parts.length-1]))?parts.pop().match(noRx)[1]:'';
     const court=parts.length>=2?parts.pop():'';
     return {type:'sure',date,time:'',title:parts.join(' — '),court,no,notes:desc};
@@ -303,7 +385,7 @@ function rowToItem(r){
     if(t){const no=noRx.test(parts[2]||'')?parts[2].match(noRx)[1]:'';return {type:t,date,time,title:TYPES[t],court:parts[1]||loc,no,notes:desc};}
   }
   const t=typeFrom(title);
-  if(t&&t!=='toplanti'&&(/mahkeme|daire|icra/i.test(loc)||noRx.test(desc))){
+  if(t&&t!=='toplanti'&&(/mahkeme|daire|icra/.test(trLower(loc))||noRx.test(desc))){
     const no=(desc.match(noRx)||[])[1]||'';return {type:t,date,time,title:TYPES[t],court:loc,no,notes:desc};
   }
   if(t==='toplanti')return {type:'toplanti',date,time,title,court:'',no:'',notes:[loc,desc].filter(Boolean).join(' · ')};
@@ -317,29 +399,105 @@ function importRows(rows){
   const ci={date:idx(['tarih','date']),time:idx(['saat','time']),title:idx(['başlık','baslik','title']),loc:idx(['yer','location','mahkeme']),desc:idx(['açıklama','aciklama','description'])};
   if(ci.date<0||ci.title<0)return {err:'Tarih ve Başlık sütunları bulunamadı. İlk satır sütun adlarını içermeli.'};
   S.backup={at:new Date().toISOString(),items:JSON.parse(JSON.stringify(S.items)),cases:JSON.parse(JSON.stringify(S.cases))};
-  const rep={added:0,updated:0,same:0,dup:0,skipped:0,generic:0};
+  const prevItems=S.items.slice();
+  const today=todayS();
+  const rep={added:0,updated:0,same:0,dup:0,skipped:0,generic:0,updates:[],postponements:[],missing:[],skippedRows:[],suspectSkipped:[]};
   const seen=new Set();const byKey=new Map(S.items.map(i=>[i.key,i]));
   const parsed=[];
   for(const r of rows.slice(1)){
-    const it=rowToItem({date:r[ci.date],time:ci.time>=0?r[ci.time]:'',title:r[ci.title],loc:ci.loc>=0?r[ci.loc]:'',desc:ci.desc>=0?r[ci.desc]:''});
-    if(!it){rep.skipped++;continue;}parsed.push(it);
+    const raw={date:r[ci.date],time:ci.time>=0?r[ci.time]:'',title:r[ci.title],loc:ci.loc>=0?r[ci.loc]:'',desc:ci.desc>=0?r[ci.desc]:''};
+    const it=rowToItem(raw);
+    if(!it){
+      rep.skipped++;
+      const sDate=String(raw.date||'').trim();
+      const sTime=String(raw.time||'').trim().slice(0,5);
+      const sTitle=String(raw.title||'').normalize('NFC').trim();
+      const sLoc=String(raw.loc||'').normalize('NFC').trim();
+      if(sDate||sTime||sTitle||sLoc){
+        const suspect=SUSPECT_SKIP_RX.test(trLower(sTitle));
+        const rowInfo={date:sDate,time:sTime,title:sTitle,loc:sLoc,suspect};
+        rep.skippedRows.push(rowInfo);
+        if(suspect)rep.suspectSkipped.push(rowInfo);
+      }
+      continue;
+    }
+    parsed.push(it);
   }
   // Ayrıntılı kayıtlar önce, genel "Duruşma" kayıtları sonra (çift kayıt ayıklama)
   parsed.sort((a,b)=>(a.generic?1:0)-(b.generic?1:0));
+  const csvKeys=new Set();
+  const csvFutureByFtk=new Map();
   for(const it of parsed){
     if(it.generic){
-      const twin=S.items.some(x=>x.date===it.date&&x.time===it.time&&x.type!=='sure'&&x.court);
-      if(twin){rep.dup++;continue;}rep.generic++;
+      const twin=S.items.find(x=>x.date===it.date&&x.time===it.time&&x.type!=='sure'&&x.court);
+      if(twin){csvKeys.add(twin.key);rep.dup++;continue;}
+      rep.generic++;
     }
     it.key=itemKey(it);
+    csvKeys.add(it.key);
+    if(HEARING_TYPES.has(it.type)&&it.date>=today&&norm(it.court)&&String(it.no||'').trim()){
+      const ftk=fileTypeKey(it);
+      if(!csvFutureByFtk.has(ftk))csvFutureByFtk.set(ftk,[]);
+      csvFutureByFtk.get(ftk).push(it);
+    }
     if(seen.has(it.key)){rep.dup++;continue;}seen.add(it.key);
     const ex=byKey.get(it.key);
-    if(ex){if(ex.notes!==it.notes&&it.notes){ex.notes=it.notes;rep.updated++;}else rep.same++;continue;}
+    if(ex){
+      const timeChanged=Boolean(it.time&&ex.time!==it.time);
+      const noteChanged=Boolean(it.notes&&ex.notes!==it.notes);
+      if(timeChanged||noteChanged){
+        const oldTime=ex.time||'';
+        if(timeChanged)ex.time=it.time;
+        if(noteChanged)ex.notes=it.notes;
+        rep.updated++;
+        rep.updates.push({id:ex.id,type:ex.type,date:ex.date,court:ex.court,no:ex.no,title:ex.title,oldTime,newTime:ex.time||'',timeChanged,noteChanged});
+      }else{
+        rep.same++;
+      }
+      continue;
+    }
     const n={id:uid(),key:it.key,type:it.type,date:it.date,time:it.time,title:it.title,court:it.court,no:it.no,notes:it.notes,done:false,src:'csv'};
     n.caseKey=ensureCase(n.court,n.no);S.items.push(n);byKey.set(n.key,n);rep.added++;
   }
+  // Olası erteleme tespiti (aynı tür+mahkeme+esas no için tek ileri tarihli kayıt başka bir ileri tarihe kaymışsa)
+  const prevFutureByFtk=new Map();
+  for(const x of prevItems){
+    if(HEARING_TYPES.has(x.type)&&!x.done&&x.date>=today&&norm(x.court)&&String(x.no||'').trim()){
+      const ftk=fileTypeKey(x);
+      if(!prevFutureByFtk.has(ftk))prevFutureByFtk.set(ftk,[]);
+      prevFutureByFtk.get(ftk).push(x);
+    }
+  }
+  const postponedOldIds=new Set();
+  for(const [ftk,olds] of prevFutureByFtk.entries()){
+    if(olds.length!==1)continue;
+    const incoming=csvFutureByFtk.get(ftk);
+    if(!incoming||!incoming.length)continue;
+    const oldItem=olds[0];
+    if(incoming.some(x=>x.date===oldItem.date))continue;
+    const sortedInc=incoming.slice().sort((a,b)=>Math.abs(daysBetween(oldItem.date,a.date))-Math.abs(daysBetween(oldItem.date,b.date)));
+    const newRef=sortedInc[0];
+    const storedNew=byKey.get(newRef.key);
+    rep.postponements.push({
+      oldId:oldItem.id,newId:storedNew?storedNew.id:null,type:oldItem.type,court:oldItem.court,no:oldItem.no,
+      oldDate:oldItem.date,oldTime:oldItem.time||'',newDate:newRef.date,newTime:newRef.time||'',resolved:null
+    });
+    postponedOldIds.add(oldItem.id);
+  }
+  // Kaynakta artık bulunmayan daha önce CSV'den gelmiş ileri tarihli kayıtlar (silinmez, raporlanır)
+  for(const x of prevItems){
+    if(x.src==='csv'&&!x.done&&x.date>=today&&!csvKeys.has(x.key)&&!postponedOldIds.has(x.id)){
+      rep.missing.push({id:x.id,type:x.type,date:x.date,time:x.time||'',title:x.title,court:x.court,no:x.no});
+    }
+  }
+  const timeUpds=rep.updates.filter(u=>u.timeChanged).map(u=>`saat ${u.oldTime||'—'} → ${u.newTime}`);
+  const updText=rep.updated?`${rep.updated} güncellendi`+(timeUpds.length?` (${timeUpds.join(', ')})`:''):'0 güncellendi';
+  let logMsg=`${rep.added} eklendi, ${updText}, ${rep.same} değişmedi, ${rep.dup} çift kayıt ayıklandı, ${rep.skipped} kişisel/ilgisiz satır atlandı`;
+  if(rep.generic)logMsg+=`, ${rep.generic} mahkemesi belirsiz duruşma`;
+  if(rep.postponements.length)logMsg+=`, ${rep.postponements.length} olası erteleme`;
+  if(rep.missing.length)logMsg+=`, ${rep.missing.length} kaynakta artık yok`;
   S.lastSync=new Date().toISOString();
-  S.log.unshift({at:S.lastSync,msg:`${rep.added} eklendi, ${rep.updated} güncellendi, ${rep.same} değişmedi, ${rep.dup} çift kayıt ayıklandı, ${rep.skipped} kişisel/ilgisiz satır atlandı`+(rep.generic?`, ${rep.generic} mahkemesi belirsiz duruşma`:'')});
+  S.log.unshift({at:S.lastSync,msg:logMsg});
   S.log=S.log.slice(0,30);save();return rep;
 }
 
@@ -529,10 +687,78 @@ function demo(){
   return importRows(rows);
 }
 
+/* ---------- İçe aktarma raporu ---------- */
+let lastReport=null;
+function renderImportReport(rep){
+  lastReport=rep;
+  const box=$('#importReport');if(!box)return;
+  if(!rep){box.innerHTML='';return;}
+  if(rep.err){box.innerHTML=`<div class="err">${esc(rep.err)}</div>`;return;}
+  const parts=[];
+  const summary=S.log[0]?S.log[0].msg:'İçe aktarma tamamlandı';
+  parts.push(`<div class="ok">${esc(summary)}.</div>`);
+  if(rep.updates&&rep.updates.length){
+    parts.push(`<div class="ok mt"><b>Güncellenen kayıtlar (${rep.updates.length})</b><ul class="rep-list">`+
+      rep.updates.map(u=>{
+        const lbl=u.court?`${u.court}${u.no?' ('+u.no+')':''}`:(u.title||TYPES[u.type]||u.type);
+        const ch=[];
+        if(u.timeChanged)ch.push(`saat ${u.oldTime||'—'} → ${u.newTime}`);
+        if(u.noteChanged)ch.push('not güncellendi');
+        const desc=u.timeChanged?`güncellendi (${ch.join(', ')})`:'not güncellendi';
+        return `<li>${esc(shortDate(u.date))} · ${esc(lbl)} — ${esc(desc)}</li>`;
+      }).join('')+'</ul></div>');
+  }
+  if(rep.suspectSkipped&&rep.suspectSkipped.length){
+    parts.push(`<div class="err mt">Dikkat: Başlığında duruşma/inceleme/keşif/mahkeme/esas geçen ${rep.suspectSkipped.length} satır atlandı. Aşağıdaki atlanan satırlar listesini kontrol edin.</div>`);
+  }
+  if(rep.postponements&&rep.postponements.length){
+    parts.push(`<div class="warn mt"><b>Olası erteleme (${rep.postponements.length})</b>`+
+      rep.postponements.map(p=>{
+        const lbl=`${TYPES[p.type]||p.type} — ${p.court}${p.no?' ('+p.no+')':''}`;
+        let act='';
+        if(p.resolved==='removed')act='<div class="mt" style="margin-top:4px"><span class="tag green">Eski kayıt kaldırıldı.</span></div>';
+        else if(p.resolved==='kept')act='<div class="mt" style="margin-top:4px"><span class="tag">İki kayıt da tutuluyor.</span></div>';
+        else act=`<div class="row mt" style="margin-top:6px"><button class="btn danger sm" data-postpone-remove="${esc(p.oldId)}">Eskiyi kaldır</button><button class="btn ghost sm" data-postpone-keep="${esc(p.oldId)}">İkisini de tut</button></div>`;
+        return `<div class="rep-item"><div><b>${esc(lbl)}</b></div><div>Eski: ${esc(shortDate(p.oldDate))} ${esc(p.oldTime||'—')} → Yeni: ${esc(shortDate(p.newDate))} ${esc(p.newTime||'—')}</div>${act}</div>`;
+      }).join('')+'</div>');
+  }
+  if(rep.missing&&rep.missing.length){
+    parts.push(`<details class="mt rep-details"><summary>Kaynakta artık yok (${rep.missing.length} ileri tarihli kayıt — silinmedi)</summary><table><thead><tr><th>Tarih</th><th>Saat</th><th>Tür</th><th>Mahkeme / Başlık</th><th>Esas no</th></tr></thead><tbody>`+
+      rep.missing.map(m=>`<tr><td>${esc(m.date)}</td><td>${esc(m.time||'—')}</td><td>${esc(TYPES[m.type]||m.type)}</td><td>${esc(m.court||m.title||'—')}</td><td>${esc(m.no||'—')}</td></tr>`).join('')+
+      `</tbody></table></details>`);
+  }
+  if(rep.skippedRows&&rep.skippedRows.length){
+    parts.push(`<details class="mt rep-details"${rep.suspectSkipped&&rep.suspectSkipped.length?' open':''}><summary>Atlanan satırlar (${rep.skippedRows.length})</summary><table><thead><tr><th>Tarih</th><th>Saat</th><th>Başlık</th></tr></thead><tbody>`+
+      rep.skippedRows.map(r=>`<tr><td>${esc(r.date||'—')}</td><td>${esc(r.time||'—')}</td><td>${esc(r.title||'—')}${r.suspect?' <span class="tag red">kontrol et</span>':''}</td></tr>`).join('')+
+      `</tbody></table></details>`);
+  }
+  box.innerHTML=parts.join('');
+}
+
 /* ---------- Olaylar ---------- */
 $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));document.querySelectorAll('main section').forEach(s=>s.classList.toggle('on',s.id===view));render();};
 document.addEventListener('click',e=>{
   if(e.target.closest('[data-close]')){dlg.close();return;}
+  const pr=e.target.closest('[data-postpone-remove]');
+  if(pr&&lastReport){
+    const oldId=pr.dataset.postponeRemove;
+    const p=lastReport.postponements.find(x=>x.oldId===oldId);
+    if(p&&!p.resolved){
+      S.items=S.items.filter(i=>i.id!==oldId);
+      p.resolved='removed';
+      S.log.unshift({at:new Date().toISOString(),msg:`Olası erteleme: eski kayıt kaldırıldı (${p.court} ${p.no}, ${p.oldDate})`});
+      S.log=S.log.slice(0,30);
+      save();renderImportReport(lastReport);render();
+    }
+    return;
+  }
+  const pk=e.target.closest('[data-postpone-keep]');
+  if(pk&&lastReport){
+    const oldId=pk.dataset.postponeKeep;
+    const p=lastReport.postponements.find(x=>x.oldId===oldId);
+    if(p&&!p.resolved){p.resolved='kept';renderImportReport(lastReport);}
+    return;
+  }
   const ed=e.target.closest('[data-edit]');if(ed){editItem(ed.dataset.edit);return;}
   const cs=e.target.closest('[data-case]');if(cs){openCase(cs.dataset.case);return;}
   const dd=e.target.closest('[data-day]');if(dd){selDay=dd.dataset.day;renderTakvim();}
@@ -549,20 +775,20 @@ $('#sAdd').onclick=()=>{const r=calcPreview();if(!r)return;const title=$('#sTitl
   it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
 $('#addBtn').onclick=()=>editItem(null);
 $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();const rep=importRows(parseCSV(txt));e.target.value='';
-  $('#importReport').innerHTML=rep.err?`<div class="err">${esc(rep.err)}</div>`:`<div class="ok">${esc(S.log[0].msg)}.</div>`;render();};
-$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify({v:1,exported:new Date().toISOString(),items:S.items,cases:S.cases,log:S.log,lastSync:S.lastSync},null,1),'application/json');
+  lastReport=rep;renderImportReport(rep);render();};
+$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,log:S.log,lastSync:S.lastSync},null,1),'application/json');
 $('#expIcs').onclick=()=>download('dava-ajandasi-'+todayS()+'.ics',toICS(),'text/calendar');
 $('#expCsv').onclick=()=>download('dava-ajandasi-'+todayS()+'.csv','\uFEFF'+toCSV(),'text/csv');
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
-  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;save();render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
-$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;save();render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={items:[],cases:{},log:[],lastSync:null,backup:null};save();render();});
-$('#demo').onclick=()=>{const r=demo();$('#importReport').innerHTML=`<div class="ok">Örnek veri: ${esc(S.log[0].msg)}.</div>`;render();};
+  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);save();render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
+$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();render();});};
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},log:[],lastSync:null,backup:null};lastReport=null;renderImportReport(null);save();render();});
+$('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
 
 render();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,get S(){return S;}};
 })();
 </script>
 </body>
