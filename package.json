@@ -2,6 +2,19 @@
   "name": "dava-ajandasi",
   "private": true,
   "type": "module",
-  "scripts": { "test": "node tests/kabul-testi.mjs" },
-  "devDependencies": { "playwright": "^1.48.0" }
+  "scripts": {
+    "test": "node tests/kabul-testi.mjs",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "cap:sync": "node scripts/prepare-web.mjs && npx cap sync android",
+    "build:android": "node scripts/build-android.mjs"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.4",
+    "playwright": "^1.48.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/core": "^6.2.4",
+    "@capacitor/local-notifications": "^6.1.3"
+  }
 }
