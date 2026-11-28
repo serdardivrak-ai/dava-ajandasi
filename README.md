@@ -7,5 +7,25 @@ Veri yalnızca cihazda tutulur; hiçbir sunucuya gönderilmez.
 - Geliştirme kuralları: [AGENTS.md](AGENTS.md)
 - Yol haritası: [docs/PLAN.md](docs/PLAN.md)
 - Test: `npm install && npm test`
+- İmzalı Android APK derleme: `npm run build:android`
 
-**Uyarı:** Bu depoya gerçek takvim dökümü, yedek veya müvekkil bilgisi eklenmez.
+## İmzalı Sürüm APK'sı ve Hata Ayıklama (Debug) Sürümünden Geçiş
+
+`npm run build:android` komutu `android/app/build/outputs/apk/release/app-release.apk` imzalı sürüm APK'sını üretir.
+İlk çalıştırmada imza anahtar deposu depo dışında (`~/.dava-ajandasi/release.keystore`), parolalar ise depo dışındaki `android/keystore.properties` dosyasında oluşturulur (ikisi de Git'e girmez).
+
+> **Uyarı:** Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin.
+
+Telefondaki eski **debug** APK'sından yeni sabit anahtarlı imzalı sürüme geçiş **tek seferlik** kaldır-kur gerektirir (sonraki tüm güncellemeler veri kaybetmeden doğrudan üzerine kurulur):
+
+1. Mevcut uygulamada **Veri ve senkron > Yedek ve dışa aktarma > Yedek indir (JSON)** (veya bağlı klasörde otomatik `dava-ajandasi-yedek.json` yedeği) ile yedeği alın.
+2. Telefondan eski hata ayıklama (debug) uygulamasını kaldırın.
+3. Yeni imzalı `android/app/build/outputs/apk/release/app-release.apk` dosyasını kurun.
+4. Uygulamayı açıp **Veri ve senkron > Yedekten geri yükle** ile aldığınız yedeği yükleyin.
+5. **Veri ve senkron > Drive klasörünü bağla** ile "Ajanda verisi" klasörünüzü seçin (taraf rehberi ve tek dosyalı yedek buradan kendiliğinden işler).
+
+## Eski Uygulama Hakkında
+
+Eski Duruşma Takvimi uygulaması kaldırılabilir; kaldırmak De Jure'u ve telefon takvimini etkilemez.
+
+**Uyarı:** Bu depoya gerçek takvim dökümü, yedek, müvekkil bilgisi veya imza anahtarı eklenmez.

@@ -106,7 +106,7 @@ yaklaşık 630 satır). Bu dosya **depoya girmez**; kullanıcı telefonda bir ke
 dosya listesi CSV'si mevcut kartlarla eşleşir ve dolu bilginin üzerine yazmaz; eşleşmeyen satır rehbere alınır ve sonradan gelen takvim kaydı kartını otomatik doldurur; eski `client`/`opponent` verisi geçişte
 korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. APK yeniden derlenir.
 
-## Adım 3 — Süre motoru güvenliği  `[ ]`  (dal: `adim-3-sure-motoru`)
+## Adım 3 — Süre motoru güvenliği  `[x]`  (dal: `adim-3-sure-motoru`)
 
 - Resmî tatil tablosu 2027 sonunda bitiyor. Hesaplanan son gün tablo dışına düşerse **kırmızı uyarı** ver
   ("Bu yıl için tatil listesi yok, son günü elle kontrol edin"). Tabloyu ayrı, kolay güncellenir bir nesneye taşı.

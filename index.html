@@ -202,6 +202,28 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
           <button class="btn ghost sm" id="notifRefreshBtn">Bildirimleri yenile</button>
         </div>
       </div>
+      <hr style="border:0;border-top:1px solid var(--line);margin:12px 0">
+      <div class="row" style="justify-content:space-between">
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--ink)"><input type="checkbox" id="morningEnabled" checked> Sabah özeti bildirimi</label>
+        <label style="flex-direction:row;align-items:center;gap:6px">Saat <input type="time" id="morningTime" value="08:00"></label>
+      </div>
+      <div id="morningStatus" class="note mt"></div>
+    </div>
+    <div class="card">
+      <h2>Drive klasörü ve otomatik yedek</h2>
+      <p class="note">Taraf rehberi (<code>dava-taraflari*.csv</code>) bu klasörden yenilenir ve tek dosyalı yedek (<code>dava-ajandasi-yedek.json</code>) aynı klasörde güncellenir.</p>
+      <div id="folderBrowserInfo" class="note">Klasör bağlantısı Android uygulamasında çalışır. Tarayıcıda aşağıdaki CSV ve JSON araçlarını kullanabilirsiniz.</div>
+      <div id="folderNativeBox" style="display:none">
+        <div class="row">
+          <button class="btn" id="bindFolderBtn">Drive klasörünü bağla</button>
+          <button class="btn ghost sm" id="scanFolderBtn" style="display:none">Klasörü şimdi tara</button>
+          <button class="btn ghost sm" id="backupNowBtn" style="display:none">Şimdi yedekle</button>
+          <button class="btn danger sm" id="forceBackupBtn" style="display:none">Yine de yedekle</button>
+        </div>
+        <div id="folderStatus" class="note mt">Bağlı klasör yok.</div>
+        <div id="folderWarn" class="warn mt" style="display:none"></div>
+        <div id="backupWarn" class="warn mt" style="display:none"></div>
+      </div>
     </div>
     <div class="card">
       <h2>Takvim CSV'sini içe aktar</h2>
@@ -261,8 +283,40 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 /* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
 const SCHEMA_VERSION=4;
-let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}}
+const defaultSettings=()=>({
+  calendarIds:[],
+  folderUri:'',
+  folderName:'',
+  dirHash:'',
+  dirFileName:'',
+  lastCalReadAt:0,
+  lastAutoBackupDate:'',
+  lastAutoBackupAt:'',
+  lastBackupCount:0,
+  folderError:'',
+  backupWarning:'',
+  morningSummary:{enabled:true,time:'08:00'}
+});
+function ensureSettingsDefaults(s){
+  if(!s.settings||typeof s.settings!=='object')s.settings=defaultSettings();
+  const def=defaultSettings();
+  for(const k of Object.keys(def)){
+    if(k==='morningSummary')continue;
+    if(!(k in s.settings)||s.settings[k]===undefined)s.settings[k]=def[k];
+  }
+  if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
+  if(!s.settings.morningSummary||typeof s.settings.morningSummary!=='object'){
+    s.settings.morningSummary={...def.morningSummary};
+  }else{
+    if(typeof s.settings.morningSummary.enabled!=='boolean')s.settings.morningSummary.enabled=true;
+    if(!/^\d{1,2}:\d{2}$/.test(String(s.settings.morningSummary.time||'')))s.settings.morningSummary.time='08:00';
+  }
+}
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};
+function save(){
+  try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}
+  try{syncWidgetSummary();}catch(e){}
+}
 try{const t=localStorage.getItem(KEY+'.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}
 
 /* ---------- Yardımcılar ---------- */
@@ -668,8 +722,7 @@ function migrateState(s,force=false){
   if(!Array.isArray(s.log))s.log=[];
   if(!('lastSync' in s))s.lastSync=null;
   if(!('backup' in s))s.backup=null;
-  if(!s.settings||typeof s.settings!=='object')s.settings={calendarIds:[]};
-  if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
+  ensureSettingsDefaults(s);
   if(!force&&(s.schemaVersion||1)>=SCHEMA_VERSION)return false;
   s.cases=migrateCases(s.cases);
   for(const it of s.items){
@@ -714,7 +767,7 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};
+  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};
 }
 S=load();
 
@@ -739,7 +792,7 @@ function parsePartyEntry(seg,defaultRol){
   return {ad:s,rol:normalizeRole(defaultRol)};
 }
 
-function importDirectoryRows(rows){
+function importDirectoryRows(rows,opts={}){
   if(!rows||!rows.length)return {err:'Dosya boş.'};
   const normHead=s=>norm(s).replace(/â/g,'a').replace(/î/g,'i').replace(/û/g,'u');
   const h=rows[0].map(normHead);
@@ -821,7 +874,8 @@ function importDirectoryRows(rows){
   }
   S.directory.items=[...dirMap.values()];
   S.directory.lastImport=new Date().toISOString();
-  let msg=`Taraf rehberi: ${rep.filled} kart dolduruldu, ${rep.directoryOnly} dosya rehbere alındı`;
+  const prefix=opts.logPrefix||'Taraf rehberi';
+  let msg=`${prefix}: ${rep.filled} kart dolduruldu, ${rep.directoryOnly} dosya rehbere alındı`;
   if(rep.conflicts.length)msg+=`, ${rep.conflicts.length} farklı bilgi`;
   if(rep.ambiguous.length)msg+=`, ${rep.ambiguous.length} belirsiz eşleşme`;
   if(rep.skipped)msg+=`, ${rep.skipped} satır atlandı`;
@@ -1373,8 +1427,135 @@ function demo(){
 /* ---------- Android takvim ve yerel bildirimler (Capacitor) ---------- */
 const getCalPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.CalendarReader||null;
 const getNotifPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.LocalNotifications||null;
+const getAppPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.App||null;
+const getFolderPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.DocumentFolder||null;
+const getWidgetPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.WidgetBridge||null;
 let cachedCalendars=[];
+let boundAppPlugin=null;
 const NOTIF_CHANNEL_ID='dava-ajandasi-hatirlatma';
+const RESUME_MIN_INTERVAL_MS=15*60*1000;
+const DIR_FILE_PATTERN='dava-taraflari*.csv';
+const BACKUP_FILE_NAME='dava-ajandasi-yedek.json';
+
+function sha256Fallback(bytes){
+  const K=new Uint32Array([
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ]);
+  const H=new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+  const bitLen=bytes.length*8;
+  const padLen=((bytes.length+9+63)&~63);
+  const buf=new Uint8Array(padLen);
+  buf.set(bytes);
+  buf[bytes.length]=0x80;
+  const dv=new DataView(buf.buffer);
+  dv.setUint32(padLen-8,Math.floor(bitLen/0x100000000),false);
+  dv.setUint32(padLen-4,bitLen>>>0,false);
+  const W=new Uint32Array(64);
+  const rotr=(x,n)=>(x>>>n)|(x<<(32-n));
+  for(let off=0;off<padLen;off+=64){
+    for(let i=0;i<16;i++)W[i]=dv.getUint32(off+i*4,false);
+    for(let i=16;i<64;i++){
+      const s0=rotr(W[i-15],7)^rotr(W[i-15],18)^(W[i-15]>>>3);
+      const s1=rotr(W[i-2],17)^rotr(W[i-2],19)^(W[i-2]>>>10);
+      W[i]=(W[i-16]+s0+W[i-7]+s1)>>>0;
+    }
+    let [a,b,c,d,e,f,g,h]=H;
+    for(let i=0;i<64;i++){
+      const S1=rotr(e,6)^rotr(e,11)^rotr(e,25);
+      const ch=(e&f)^(~e&g);
+      const t1=(h+S1+ch+K[i]+W[i])>>>0;
+      const S0=rotr(a,2)^rotr(a,13)^rotr(a,22);
+      const maj=(a&b)^(a&c)^(b&c);
+      const t2=(S0+maj)>>>0;
+      h=g;g=f;f=e;e=(d+t1)>>>0;d=c;c=b;b=a;a=(t1+t2)>>>0;
+    }
+    H[0]=(H[0]+a)>>>0;H[1]=(H[1]+b)>>>0;H[2]=(H[2]+c)>>>0;H[3]=(H[3]+d)>>>0;
+    H[4]=(H[4]+e)>>>0;H[5]=(H[5]+f)>>>0;H[6]=(H[6]+g)>>>0;H[7]=(H[7]+h)>>>0;
+  }
+  return Array.from(H,x=>x.toString(16).padStart(8,'0')).join('');
+}
+
+async function sha256Hex(text){
+  const bytes=new TextEncoder().encode(String(text||''));
+  if(window.crypto&&window.crypto.subtle&&window.crypto.subtle.digest){
+    try{
+      const dig=await window.crypto.subtle.digest('SHA-256',bytes);
+      return Array.from(new Uint8Array(dig),b=>b.toString(16).padStart(2,'0')).join('');
+    }catch(e){}
+  }
+  return sha256Fallback(bytes);
+}
+
+function pushLog(msg){
+  if(!Array.isArray(S.log))S.log=[];
+  S.log.unshift({at:new Date().toISOString(),msg});
+  S.log=S.log.slice(0,30);
+}
+
+function buildWidgetSummary(items,now=new Date()){
+  const today=ymd(now),limit=ymd(addDays(now,7));
+  const picked=(items||[]).filter(it=>{
+    if(!it||it.done||!/^\d{4}-\d{2}-\d{2}$/.test(it.date||''))return false;
+    if(it.type==='sure')return it.date<=limit;
+    return it.date>=today&&it.date<=limit;
+  }).sort(sortDT).slice(0,8);
+  // Gizlilik: widget özetinde müvekkil/taraf adı asla yer almaz, yalnızca tarih + mahkeme + esas no.
+  const rows=picked.map(it=>{
+    const dateLabel=shortDate(it.date);
+    const kindLbl=it.type==='sure'?'Süre':(TYPES[it.type]||it.type||'');
+    const when=it.time?`${dateLabel} ${it.time}`:`${dateLabel} (${kindLbl})`;
+    const court=(it.court||'').trim()||(it.type==='sure'?(it.title||'Süre').trim():'');
+    const no=(it.no||'').trim();
+    const line=[when,court,no?'E. '+no:''].filter(Boolean).join(' · ');
+    return {date:it.date,dateLabel,time:it.time||'',type:it.type,court:it.court||'',no,line};
+  });
+  return {updatedAt:now.toISOString(),count:rows.length,items:rows};
+}
+
+function syncWidgetSummary(){
+  const wb=getWidgetPlugin();
+  if(!wb||!wb.updateSummary)return Promise.resolve({skipped:true});
+  const summary=buildWidgetSummary(S.items);
+  return wb.updateSummary({summaryJson:JSON.stringify(summary)}).catch(()=>({error:true}));
+}
+
+function buildMorningSummaryNotifications(items,settings,now=new Date()){
+  const cfg=(settings&&settings.morningSummary)||{enabled:true,time:'08:00'};
+  if(!cfg.enabled)return [];
+  const m=String(cfg.time||'08:00').match(/^(\d{1,2}):(\d{2})$/);
+  const hh=m?Math.min(23,Math.max(0,Number(m[1]))):8;
+  const mm=m?Math.min(59,Math.max(0,Number(m[2]))):0;
+  const out=[];
+  const nowMs=now.getTime();
+  for(let offset=0;offset<=30;offset++){
+    const dStr=ymd(addDays(now,offset));
+    const at=parseD(dStr);
+    at.setHours(hh,mm,0,0);
+    if(at.getTime()<=nowMs)continue;
+    let hearings=0,deadlines=0;
+    for(const it of (items||[])){
+      if(!it||it.done||it.date!==dStr)continue;
+      if(it.type==='sure')deadlines++;
+      else if(HEARING_TYPES.has(it.type))hearings++;
+    }
+    if(hearings===0&&deadlines===0)continue;
+    out.push({
+      id:notifIdFor('morning|'+dStr),
+      title:'Sabah özeti',
+      body:`Bugün ${hearings} duruşma, ${deadlines} süre bitiyor`,
+      channelId:NOTIF_CHANNEL_ID,
+      schedule:{at}
+    });
+  }
+  return out;
+}
 
 function notifIdFor(seed){
   let h=2166136261;
@@ -1451,7 +1632,16 @@ async function syncNotifications({askPermission=false}={}){
       const list=(pend&&pend.notifications)||[];
       if(list.length)await ln.cancel({notifications:list.map(n=>({id:n.id}))});
     }
-    const notifications=buildNotifications(S.items);
+    const base=buildNotifications(S.items);
+    const morning=buildMorningSummaryNotifications(S.items,S.settings);
+    const combined=[...base,...morning];
+    const usedIds=new Set();
+    for(const n of combined){
+      while(usedIds.has(n.id))n.id=(n.id%0x7ffffffe)+1;
+      usedIds.add(n.id);
+    }
+    combined.sort((a,b)=>a.schedule.at.getTime()-b.schedule.at.getTime());
+    const notifications=combined.slice(0,60);
     if(notifications.length&&ln.schedule){
       await ln.schedule({notifications});
     }
@@ -1460,7 +1650,13 @@ async function syncNotifications({askPermission=false}={}){
         ?`${notifications.length} hatırlatma bildirimi planlandı.`
         :'Planlanacak yaklaşan duruşma/süre bildirimi yok.';
     }
-    return {scheduled:notifications.length};
+    if($('#morningStatus')){
+      const cfg=(S.settings&&S.settings.morningSummary)||{enabled:true,time:'08:00'};
+      $('#morningStatus').textContent=cfg.enabled
+        ?`Sabah özeti ${cfg.time} için aktif (${morning.length} dolu gün planlandı).`
+        :'Sabah özeti kapalı.';
+    }
+    return {scheduled:notifications.length,morningCount:morning.length};
   }catch(err){
     if($('#notifStatus'))$('#notifStatus').textContent='Bildirim planlama hatası.';
     return {scheduled:0,error:String(err&&err.message||err)};
@@ -1523,14 +1719,13 @@ async function loadCalendars({interactive=true}={}){
   return cachedCalendars;
 }
 
-async function syncFromCalendar({reason='elle',interactive=true}={}){
+async function syncFromCalendar({reason='elle',interactive=true,nowMs=Date.now()}={}){
   const cal=getCalPlugin();
   if(!cal)return {err:'Telefon takvimi yalnızca Android uygulamasında okunabilir.'};
   const ok=await ensureCalendarPermission(interactive);
   if(!ok){
     const msg='Telefon takvimi: Takvim okuma izni verilmedi.';
-    S.log.unshift({at:new Date().toISOString(),msg});
-    S.log=S.log.slice(0,30);save();
+    pushLog(msg);save();
     if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi.';
     render();
     return {err:'Takvim okuma izni verilmedi.'};
@@ -1541,41 +1736,243 @@ async function syncFromCalendar({reason='elle',interactive=true}={}){
   const calendarIds=(S.settings&&S.settings.calendarIds)||[];
   if(!calendarIds.length){
     const msg='Telefon takvimi: Yerel takvim otomatik seçilemedi, lütfen listeden takvim seçin.';
-    S.log.unshift({at:new Date().toISOString(),msg});
-    S.log=S.log.slice(0,30);save();
+    pushLog(msg);save();
     if($('#calStatus'))$('#calStatus').textContent='Lütfen yukarıdan okunacak takvimi seçin.';
     render();
     return {err:'Takvim seçilmedi.'};
   }
-  const now=Date.now();
-  const res=await cal.listEvents({calendarIds,startMs:now-30*864e5,endMs:now+365*864e5});
+  await backupToFolder({reason:'takvim içe aktarma öncesi'});
+  const res=await cal.listEvents({calendarIds,startMs:nowMs-30*864e5,endMs:nowMs+365*864e5});
   const events=Array.isArray(res&&res.events)?res.events:[];
   const rows=[['Tarih','Saat','Başlık','Yer','Açıklama','TakvimID']];
   for(const ev of events){
     rows.push([ev.date||'',ev.time||'',ev.title||'',ev.location||'',ev.description||'',String(ev.calendarId||'')]);
   }
   const rep=importRows(rows,{src:'takvim',sourceLabel:`Telefon takvimi (${reason})`});
+  ensureSettingsDefaults(S);
+  S.settings.lastCalReadAt=nowMs;
+  save();
   renderImportReport(rep);
   if($('#calStatus'))$('#calStatus').textContent=`Son okuma (${reason}): ${events.length} etkinlik tarandı.`;
   render();
   return rep;
 }
 
+const exportBackupObj=()=>({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings});
+const backupRecordCount=stateObj=>Object.keys((stateObj&&stateObj.cases)||{}).length+((stateObj&&Array.isArray(stateObj.items))?stateObj.items.filter(i=>i&&i.type==='sure').length:0);
+
+async function bindDocumentFolder(){
+  const folder=getFolderPlugin();
+  if(!folder||!folder.pickFolder)return {err:'Klasör seçimi yalnızca Android uygulamasında çalışır.'};
+  try{
+    const res=await folder.pickFolder();
+    if(!res||!res.uri)return {err:'Klasör seçilmedi.'};
+    ensureSettingsDefaults(S);
+    S.settings.folderUri=String(res.uri);
+    S.settings.folderName=String(res.name||'Ajanda verisi');
+    S.settings.folderError='';
+    S.settings.backupWarning='';
+    pushLog(`Drive klasörü bağlandı: ${S.settings.folderName}`);
+    save();
+    render();
+    const dir=await syncDirectoryFromFolder({reason:'klasör bağlama'});
+    const backup=await backupToFolder({reason:'klasör bağlama'});
+    return {ok:true,uri:S.settings.folderUri,name:S.settings.folderName,dir,backup};
+  }catch(err){
+    const msg='Drive klasörü bağlanamadı: '+(err&&err.message?err.message:String(err));
+    ensureSettingsDefaults(S);
+    S.settings.folderError=msg;
+    pushLog('Uyarı: '+msg);
+    save();
+    render();
+    return {err:msg};
+  }
+}
+
+async function syncDirectoryFromFolder({reason='otomatik'}={}){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!uri)return {skipped:true,reason:'unbound'};
+  try{
+    const res=await folder.readNewestMatchingFile({uri,pattern:DIR_FILE_PATTERN});
+    if(!res||!res.found){
+      const msg=`Klasörde ${DIR_FILE_PATTERN} dosyası bulunamadı.`;
+      S.settings.folderError=msg;
+      pushLog('Uyarı: '+msg);
+      save();
+      render();
+      return {found:false};
+    }
+    const content=String(res.content||'');
+    const hash=await sha256Hex(content);
+    S.settings.folderError='';
+    if(hash===S.settings.dirHash){
+      save();
+      render();
+      return {skipped:true,reason:'unchanged',hash,fileName:res.name||''};
+    }
+    await backupToFolder({reason:'taraf rehberi içe aktarma öncesi'});
+    const rep=importDirectoryRows(parseCSV(content),{logPrefix:'Taraf rehberi güncellendi'});
+    if(rep&&rep.err){
+      S.settings.folderError='Taraf dosyası okunamadı: '+rep.err;
+      pushLog('Uyarı: '+S.settings.folderError);
+      save();
+      render();
+      return {err:rep.err,fileName:res.name||''};
+    }
+    S.settings.dirHash=hash;
+    S.settings.dirFileName=res.name||'';
+    save();
+    renderDirectoryReport(rep);
+    render();
+    return {updated:true,hash,fileName:res.name||'',rep};
+  }catch(err){
+    const msg='Drive klasörüne erişilemedi: '+(err&&err.message?err.message:String(err));
+    S.settings.folderError=msg;
+    pushLog('Uyarı: '+msg);
+    save();
+    render();
+    return {err:msg};
+  }
+}
+
+async function backupToFolder({force=false,reason='otomatik',today=todayS()}={}){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!uri)return {skipped:true,reason:'unbound'};
+  const newCount=backupRecordCount(S);
+  try{
+    let prevCount=Number(S.settings.lastBackupCount)||0;
+    if(folder.readFile){
+      const existing=await folder.readFile({uri,fileName:BACKUP_FILE_NAME});
+      if(existing&&existing.found&&existing.content){
+        try{
+          const parsed=JSON.parse(existing.content);
+          prevCount=backupRecordCount(parsed);
+        }catch(e){}
+      }
+    }
+    if(!force&&prevCount>0&&(prevCount-newCount)*10>prevCount){
+      const warnMsg=`Veri beklenmedik şekilde azaldı, yedek korunuyor (yedek: ${prevCount}, güncel: ${newCount}).`;
+      S.settings.backupWarning=warnMsg;
+      pushLog('Uyarı: '+warnMsg);
+      save();
+      render();
+      return {blocked:true,prevCount,newCount};
+    }
+    const content=JSON.stringify(exportBackupObj(),null,1);
+    await folder.writeFile({uri,fileName:BACKUP_FILE_NAME,mimeType:'application/json',content});
+    S.settings.lastAutoBackupDate=today;
+    S.settings.lastAutoBackupAt=new Date().toISOString();
+    S.settings.lastBackupCount=newCount;
+    S.settings.backupWarning='';
+    S.settings.folderError='';
+    pushLog(`Otomatik yedek güncellendi (${reason}): ${BACKUP_FILE_NAME} (${newCount} dava/süre)`);
+    save();
+    render();
+    return {ok:true,count:newCount,prevCount};
+  }catch(err){
+    const msg='Otomatik yedek yazılamadı: '+(err&&err.message?err.message:String(err));
+    S.settings.folderError=msg;
+    pushLog('Uyarı: '+msg);
+    save();
+    render();
+    return {err:msg};
+  }
+}
+
+async function ensureDailyBackup({today=todayS()}={}){
+  ensureSettingsDefaults(S);
+  if(!getFolderPlugin()||!S.settings.folderUri)return {skipped:true,reason:'unbound'};
+  if(S.settings.lastAutoBackupDate===today)return {skipped:true,reason:'already_today'};
+  return backupToFolder({reason:'günlük ilk açılış',today});
+}
+
+async function handleAppResume({nowMs=Date.now(),force=false}={}){
+  ensureSettingsDefaults(S);
+  const last=Number(S.settings.lastCalReadAt)||0;
+  const elapsed=nowMs-last;
+  if(!force&&last>0&&elapsed<=RESUME_MIN_INTERVAL_MS){
+    return {skipped:true,reason:'interval',elapsed};
+  }
+  const today=ymd(new Date(nowMs));
+  const backup=await ensureDailyBackup({today});
+  let cal=null;
+  if(getCalPlugin()){
+    cal=await syncFromCalendar({reason:'öne gelme',interactive:false,nowMs});
+  }
+  const dir=await syncDirectoryFromFolder({reason:'öne gelme'});
+  await syncNotifications({askPermission:false});
+  return {skipped:false,cal,dir,backup};
+}
+
 function refreshNativeUI(){
+  ensureSettingsDefaults(S);
   const hasCal=Boolean(getCalPlugin());
+  const hasFolder=Boolean(getFolderPlugin());
+  const hasBound=Boolean(S.settings.folderUri);
   if($('#syncNowBtn'))$('#syncNowBtn').style.display=hasCal?'':'none';
   if($('#calBrowserInfo'))$('#calBrowserInfo').style.display=hasCal?'none':'';
   if($('#calNativeBox'))$('#calNativeBox').style.display=hasCal?'':'none';
   if(hasCal)renderCalendarPicker();
+  if($('#folderBrowserInfo'))$('#folderBrowserInfo').style.display=hasFolder?'none':'';
+  if($('#folderNativeBox'))$('#folderNativeBox').style.display=hasFolder?'':'none';
+  if($('#scanFolderBtn'))$('#scanFolderBtn').style.display=(hasFolder&&hasBound)?'':'none';
+  if($('#backupNowBtn'))$('#backupNowBtn').style.display=(hasFolder&&hasBound)?'':'none';
+  if($('#forceBackupBtn'))$('#forceBackupBtn').style.display=(hasFolder&&hasBound&&S.settings.backupWarning)?'':'none';
+  if($('#folderStatus')){
+    if(!hasBound){
+      $('#folderStatus').textContent='Bağlı klasör yok.';
+    }else{
+      const parts=[`Bağlı klasör: ${S.settings.folderName||'Ajanda verisi'}`];
+      if(S.settings.dirFileName)parts.push(`Son taraf dosyası: ${S.settings.dirFileName}`);
+      if(S.settings.lastAutoBackupAt){
+        parts.push('Son yedek: '+new Date(S.settings.lastAutoBackupAt).toLocaleString('tr-TR',{dateStyle:'short',timeStyle:'short'}));
+      }
+      $('#folderStatus').textContent=parts.join(' · ');
+    }
+  }
+  if($('#folderWarn')){
+    const w=S.settings.folderError||'';
+    $('#folderWarn').textContent=w;
+    $('#folderWarn').style.display=w?'':'none';
+  }
+  if($('#backupWarn')){
+    const bw=S.settings.backupWarning||'';
+    $('#backupWarn').textContent=bw;
+    $('#backupWarn').style.display=bw?'':'none';
+  }
+  if($('#morningEnabled'))$('#morningEnabled').checked=Boolean(S.settings.morningSummary.enabled);
+  if($('#morningTime'))$('#morningTime').value=S.settings.morningSummary.time||'08:00';
+  if($('#morningStatus')&&!getNotifPlugin()){
+    const cnt=buildMorningSummaryNotifications(S.items,S.settings).length;
+    $('#morningStatus').textContent=S.settings.morningSummary.enabled
+      ?`Sabah özeti ${S.settings.morningSummary.time} için açık (${cnt} dolu gün).`
+      :'Sabah özeti kapalı.';
+  }
 }
 
 async function initNative(){
   refreshNativeUI();
-  if(!getCalPlugin()&&!getNotifPlugin())return;
+  const appPlugin=getAppPlugin();
+  if(appPlugin&&appPlugin.addListener&&appPlugin!==boundAppPlugin){
+    boundAppPlugin=appPlugin;
+    appPlugin.addListener('appStateChange',st=>{
+      if(st&&st.isActive)handleAppResume().catch(()=>{});
+    });
+  }
+  if(!getCalPlugin()&&!getNotifPlugin()&&!getFolderPlugin())return;
+  await ensureDailyBackup();
   await syncNotifications({askPermission:true});
   if(getCalPlugin()){
     await syncFromCalendar({reason:'açılış',interactive:true});
   }
+  if(getFolderPlugin()&&S.settings&&S.settings.folderUri){
+    await syncDirectoryFromFolder({reason:'açılış'});
+  }
+  await syncWidgetSummary();
 }
 
 /* ---------- İçe aktarma raporu ---------- */
@@ -1710,25 +2107,39 @@ $('#calPicker').onchange=e=>{
   save();
   if($('#calStatus'))$('#calStatus').textContent=`${S.settings.calendarIds.length} takvim seçili.`;
 };
-$('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();const rep=importRows(parseCSV(txt));e.target.value='';
+$('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'csv içe aktarma öncesi'});const rep=importRows(parseCSV(txt));e.target.value='';
   lastReport=rep;renderImportReport(rep);render();};
-$('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
+$('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'taraf csv içe aktarma öncesi'});const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
   renderDirectoryReport(rep);render();};
+if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=()=>syncDirectoryFromFolder({reason:'elle'});
+if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
+if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
+const saveMorningPrefs=()=>{
+  ensureSettingsDefaults(S);
+  S.settings.morningSummary={
+    enabled:Boolean($('#morningEnabled')&&$('#morningEnabled').checked),
+    time:($('#morningTime')&&$('#morningTime').value)||'08:00'
+  };
+  save();refreshNativeUI();syncNotifications({askPermission:false}).catch(()=>{});
+};
+if($('#morningEnabled'))$('#morningEnabled').onchange=saveMorningPrefs;
+if($('#morningTime'))$('#morningTime').onchange=saveMorningPrefs;
 $('#clearDir').onclick=()=>confirmBox('Taraf rehberi silinsin mi? (Dava kartlarındaki mevcut bilgiler korunur.)',()=>{clearDirectory();renderDirectoryReport(null);render();});
-$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings},null,1),'application/json');
+$('#expJson').onclick=()=>download('dava-ajandasi-yedek-'+todayS()+'.json',JSON.stringify(exportBackupObj(),null,1),'application/json');
 $('#expIcs').onclick=()=>download('dava-ajandasi-'+todayS()+'.ics',toICS(),'text/calendar');
 $('#expCsv').onclick=()=>download('dava-ajandasi-'+todayS()+'.csv','\uFEFF'+toCSV(),'text/csv');
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
-  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.directory=d.directory||{items:[],lastImport:null};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.settings=d.settings||S.settings||{calendarIds:[]};S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
+  confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>{S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};S.items=d.items;S.cases=d.cases||{};S.directory=d.directory||{items:[],lastImport:null};S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);S.lastSync=d.lastSync||null;S.settings=d.settings||S.settings||defaultSettings();S.schemaVersion=d.schemaVersion||1;migrateState(S);lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
 $('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:{calendarIds:[]}};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
 
 render();
 initNative();
-window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,get S(){return S;}};
+window.__ajanda={importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,backupToFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,get S(){return S;}};
 })();
 </script>
 </body>

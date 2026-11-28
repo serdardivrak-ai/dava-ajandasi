@@ -765,6 +765,281 @@ kontrol('Uzamalı süre rawEnd saklar, kartta "Uzamasız son gün" gösterir, ih
   sureMotoru.eskiSureState.items[2].rejim === 'YOK' && sureMotoru.eskiSureState.items[2].date === '2026-08-03',
   JSON.stringify({ added: sureMotoru.addedSure, notifs: sureMotoru.notifTitles, mig: sureMotoru.eskiSureState.items }));
 
+// 9) Adım 4: Resume 15 dk kuralı (4a), Drive klasörü taraf yenileme (4b), tek dosyalı yedek & %10 koruma (4c), widget & sabah özeti (4e)
+const adim4 = await sayfa.evaluate(async ([dosyaListesiCsv, d5, d10, d15]) => {
+  localStorage.clear();
+  const A = window.__ajanda;
+  A.S.items.length = 0;
+  for (const k in A.S.cases) delete A.S.cases[k];
+  A.S.directory = { items: [], lastImport: null };
+  A.S.log.length = 0;
+  A.S.backup = null;
+  A.S.settings = {
+    calendarIds: ['1'],
+    folderUri: '',
+    folderName: '',
+    dirHash: '',
+    dirFileName: '',
+    lastCalReadAt: 0,
+    lastAutoBackupDate: '',
+    lastAutoBackupAt: '',
+    lastBackupCount: 0,
+    folderError: '',
+    backupWarning: '',
+    morningSummary: { enabled: true, time: '08:00' }
+  };
+
+  // Sahte yerel klasör ve eklenti durumları
+  const store = {
+    'dava-taraflari-eski.csv': {
+      name: 'dava-taraflari-eski.csv',
+      lastModified: 1000,
+      content: 'Mahkeme,Esas No,Müvekkil\nÖrnek 1. Asliye Hukuk Mahkemesi,2026/5,Eski Taraf\n'
+    },
+    'dava-taraflari.csv': {
+      name: 'dava-taraflari.csv',
+      lastModified: 2000,
+      content: dosyaListesiCsv
+    }
+  };
+  let folderFail = false;
+  let calReadCalls = 0;
+  const widgetUpdates = [];
+  let scheduledBatches = [];
+  let appStateCb = null;
+
+  const globMatch = (name, pat) => {
+    const rx = new RegExp('^' + pat.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i');
+    return rx.test(name);
+  };
+
+  window.Capacitor = {
+    Plugins: {
+      App: {
+        addListener(ev, fn) {
+          if (ev === 'appStateChange') appStateCb = fn;
+          return Promise.resolve({ remove() {} });
+        }
+      },
+      CalendarReader: {
+        checkPermissions: async () => ({ calendar: 'granted' }),
+        requestPermissions: async () => ({ calendar: 'granted' }),
+        listCalendars: async () => ({ calendars: [{ id: '1', displayName: 'My calendar', accountType: 'com.android.local', isLocal: true }] }),
+        listEvents: async () => {
+          calReadCalls++;
+          return {
+            events: [
+              { eventId: '1', calendarId: '1', date: d10, time: '10:00', title: 'Duruşma — Örnek 1. Asliye Hukuk Mahkemesi — 2026/5', location: '', description: '' }
+            ]
+          };
+        }
+      },
+      LocalNotifications: {
+        checkPermissions: async () => ({ display: 'granted' }),
+        requestPermissions: async () => ({ display: 'granted' }),
+        createChannel: async () => {},
+        getPending: async () => ({ notifications: [] }),
+        cancel: async () => {},
+        schedule: async (p) => { scheduledBatches.push(p.notifications || []); }
+      },
+      DocumentFolder: {
+        pickFolder: async () => ({ uri: 'content://mock/tree/ajanda-verisi', name: 'Ajanda verisi' }),
+        readNewestMatchingFile: async ({ pattern }) => {
+          if (folderFail) throw new Error('Çevrimdışı veya izin düştü');
+          const matches = Object.values(store).filter(f => globMatch(f.name, pattern));
+          if (!matches.length) return { found: false };
+          matches.sort((a, b) => b.lastModified - a.lastModified);
+          const best = matches[0];
+          return { found: true, name: best.name, lastModified: best.lastModified, content: best.content };
+        },
+        readFile: async ({ fileName }) => {
+          if (folderFail) throw new Error('Çevrimdışı veya izin düştü');
+          const key = Object.keys(store).find(k => k.toLowerCase() === String(fileName).toLowerCase());
+          if (!key) return { found: false };
+          return { found: true, name: store[key].name, lastModified: store[key].lastModified, content: store[key].content };
+        },
+        writeFile: async ({ fileName, content }) => {
+          if (folderFail) throw new Error('Çevrimdışı veya izin düştü');
+          const key = Object.keys(store).find(k => k.toLowerCase() === String(fileName).toLowerCase());
+          const existed = Boolean(key);
+          const tgt = key || fileName;
+          store[tgt] = { name: tgt, lastModified: Date.now(), content };
+          return { ok: true, name: tgt, created: !existed };
+        }
+      },
+      WidgetBridge: {
+        updateSummary: async ({ summaryJson }) => {
+          widgetUpdates.push(JSON.parse(summaryJson));
+          return { ok: true };
+        }
+      }
+    }
+  };
+
+  await A.initNative();
+  const baseCalCalls = calReadCalls;
+
+  // 4a: 10 dk sonra öne gelme → atlanmalı; 16 dk sonra → okunmalı
+  const t0 = A.S.settings.lastCalReadAt;
+  const res10 = await A.handleAppResume({ nowMs: t0 + 10 * 60 * 1000 });
+  const callsAfter10 = calReadCalls;
+  const res16 = await A.handleAppResume({ nowMs: t0 + 16 * 60 * 1000 });
+  const callsAfter16 = calReadCalls;
+  const resumeLogOk = A.S.log.some(l => l.msg.includes('öne gelme'));
+
+  // 4b: Klasörü bağla, en yeni taraf dosyasını oku, değişmeyince atla, değişince yenile
+  document.querySelector('[data-v="veri"]').click();
+  const bindRes = await A.bindDocumentFolder();
+  const c5AfterBind = A.S.cases['örnek 1. asliye hukuk mahkemesi|2026/5'];
+  const filledFromNewest = Boolean(c5AfterBind && c5AfterBind.parties.some(p => p.ad.includes('Örnek Müvekkil')));
+  const updateLogOk = A.S.log.some(l => l.msg.startsWith('Taraf rehberi güncellendi:') && l.msg.includes('kart dolduruldu'));
+
+  // Değişmeyince atlanmalı
+  const unchangedRes = await A.syncDirectoryFromFolder({ reason: 'tekrar' });
+
+  // Mevcut karta özel bir bilgi yazalım ve CSV değişsin → dolu kart ezilmemeli, yeni kart dolmalı
+  c5AfterBind.code = 'KORUNAN-KOD';
+  store['dava-taraflari.csv'].lastModified = 3000;
+  store['dava-taraflari.csv'].content = dosyaListesiCsv + '\nM0999,Örnek 8. Asliye Hukuk Mahkemesi,2026/888,Yeni Taraf,Davacı,Davacı vekili,Karşı Yeni,,,,\n';
+  A.importRows([
+    ['Tarih', 'Saat', 'Başlık', 'Yer', 'Açıklama'],
+    [d5, '11:00', 'Duruşma — Örnek 8. Asliye Hukuk Mahkemesi — 2026/888', '', '']
+  ]);
+  const changedRes = await A.syncDirectoryFromFolder({ reason: 'değişti' });
+  const preservedCodeOnChange = c5AfterBind.code === 'KORUNAN-KOD';
+  const newCaseFilled = A.S.cases['örnek 8. asliye hukuk mahkemesi|2026/888']?.parties?.some(p => p.ad === 'Yeni Taraf');
+
+  // Klasöre erişilemezse uygulama çalışmaya devam etmeli ve sarı uyarı yazmalı
+  folderFail = true;
+  const errRes = await A.syncDirectoryFromFolder({ reason: 'hata' });
+  const folderWarnVisible = document.querySelector('#folderWarn').style.display !== 'none' &&
+    document.querySelector('#folderWarn').textContent.includes('erişilemedi');
+  folderFail = false;
+
+  // 4c: Tek dosyalı yedek + ikinci dosya oluşmaması + %10 azalma koruması
+  const backupFilesBefore = Object.keys(store).filter(k => k.includes('yedek'));
+  await A.backupToFolder({ reason: 'ikinci-yazim' });
+  const backupFilesAfter = Object.keys(store).filter(k => k.includes('yedek'));
+
+  // 10 dava/süre olacak şekilde doldur ve yedekle
+  for (let idx = 1; idx <= 8; idx++) {
+    const k = `örnek ${idx}. sulh hukuk mahkemesi|2026/${idx}`;
+    A.S.cases[k] = { court: `Örnek ${idx}. Sulh Hukuk Mahkemesi`, no: `2026/${idx}`, client: `Gizli Müvekkil ${idx}`, opponent: `Gizli Karşı ${idx}`, parties: [{ ad: `Gizli Müvekkil ${idx}`, rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], code: '', vekalet: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+  }
+  const fullBackupRes = await A.backupToFolder({ reason: 'dolu-yedek' });
+  const fullCount = fullBackupRes.count;
+
+  // Davaların yarısını sil (>%10 azalma) ve tekrar yedeklemeye çalış
+  let removed = 0;
+  for (const k of Object.keys(A.S.cases)) {
+    if (removed < 4) { delete A.S.cases[k]; removed++; }
+  }
+  const blockedRes = await A.backupToFolder({ reason: 'azalma-testi' });
+  const storedJson = JSON.parse(store['dava-ajandasi-yedek.json'].content);
+  const storedCountStillFull = A.backupRecordCount(storedJson) === fullCount;
+  const shrinkWarnText = document.querySelector('#backupWarn').textContent;
+  const forceBtnVisible = document.querySelector('#forceBackupBtn').style.display !== 'none';
+
+  // "Yine de yedekle" ile üzerine yazabilmeli
+  document.querySelector('#forceBackupBtn').click();
+  await new Promise(r => setTimeout(r, 20));
+  const forcedBackupCount = A.backupRecordCount(JSON.parse(store['dava-ajandasi-yedek.json'].content));
+
+  // 4e: Widget özeti (bugün + 7 gün içinde en fazla 8 satır, müvekkil adı yok)
+  const wNow = new Date(2026, 3, 10, 9, 0, 0); // 2026-04-10
+  const widgetTestItems = [];
+  for (let i = 0; i < 10; i++) {
+    const dayStr = `2026-04-${String(10 + (i % 7)).padStart(2, '0')}`;
+    widgetTestItems.push({
+      id: 'w' + i, type: i % 3 === 0 ? 'sure' : 'durusma', date: dayStr, time: i % 3 === 0 ? '' : '10:0' + (i % 9),
+      title: i % 3 === 0 ? 'İstinaf süresi' : 'Duruşma',
+      court: `Örnek ${i + 1}. Asliye Hukuk Mahkemesi`, no: `2026/${100 + i}`, done: false
+    });
+  }
+  // 7 günden uzak bir duruşma eklenmemeli
+  widgetTestItems.push({
+    id: 'wFar', type: 'durusma', date: '2026-04-25', time: '14:00',
+    title: 'Duruşma', court: 'Uzak 99. Mahkeme', no: '2026/999', done: false
+  });
+  const wSummary = A.buildWidgetSummary(widgetTestItems, wNow);
+  const wJsonText = JSON.stringify(wSummary);
+  const wHasSecretParty = /Gizli Müvekkil|Gizli Karşı|Örnek Müvekkil|Yeni Taraf/.test(wJsonText);
+  const wHasFar = wJsonText.includes('Uzak 99. Mahkeme');
+
+  // 4e: Sabah özeti bildirimi (08:00, "Bugün N duruşma, M süre bitiyor", boş günde bildirim yok, müvekkil adı yok)
+  const mNow = new Date(2026, 3, 10, 7, 0, 0); // 2026-04-10 07:00
+  const morningItems = [
+    { id: 'm1', type: 'durusma', date: '2026-04-10', time: '09:30', title: 'Duruşma', court: 'Örnek 1. Asliye Hukuk', no: '2026/1', done: false },
+    { id: 'm2', type: 'on_inceleme', date: '2026-04-10', time: '11:00', title: 'Ön inceleme', court: 'Örnek 2. Asliye Hukuk', no: '2026/2', done: false },
+    { id: 'm3', type: 'sure', date: '2026-04-10', time: '', title: 'Cevap dilekçesi', court: 'Örnek 3. Asliye Hukuk', no: '2026/3', done: false },
+    // 2026-04-11 boş gün (tamamlanmış kayıt sayılmaz)
+    { id: 'm4', type: 'sure', date: '2026-04-11', time: '', title: 'Tamamlanmış', court: 'Örnek', no: '2026/4', done: true },
+    // 2026-04-12 yalnızca 1 süre
+    { id: 'm5', type: 'sure', date: '2026-04-12', time: '', title: 'Temyiz', court: 'Örnek 4. Ceza', no: '2026/5', done: false }
+  ];
+  const mList = A.buildMorningSummaryNotifications(morningItems, { morningSummary: { enabled: true, time: '08:00' } }, mNow);
+  const mCustomTime = A.buildMorningSummaryNotifications(morningItems, { morningSummary: { enabled: true, time: '07:30' } }, mNow);
+  const mDisabled = A.buildMorningSummaryNotifications(morningItems, { morningSummary: { enabled: false, time: '08:00' } }, mNow);
+
+  // Arayüzde saat değiştir ve widget bridge çağrısını doğrula
+  document.querySelector('#morningTime').value = '07:45';
+  document.querySelector('#morningTime').dispatchEvent(new Event('change'));
+  const savedMorningTime = A.S.settings.morningSummary.time;
+
+  return {
+    baseCalCalls, res10, callsAfter10, res16, callsAfter16, resumeLogOk,
+    bindOk: Boolean(bindRes && bindRes.ok), filledFromNewest, updateLogOk,
+    unchangedRes, changedRes, preservedCodeOnChange, newCaseFilled,
+    errRes, folderWarnVisible,
+    backupFilesBefore, backupFilesAfter,
+    fullCount, blockedRes, storedCountStillFull, shrinkWarnText, forceBtnVisible, forcedBackupCount,
+    wSummary, wHasSecretParty, wHasFar, widgetBridgeCalled: widgetUpdates.length > 0,
+    mList: mList.map(x => ({ body: x.body, hh: x.schedule.at.getHours(), mm: x.schedule.at.getMinutes(), d: x.schedule.at.getDate() })),
+    mCustomFirstTime: mCustomTime[0] ? `${mCustomTime[0].schedule.at.getHours()}:${mCustomTime[0].schedule.at.getMinutes()}` : '',
+    mDisabledLen: mDisabled.length,
+    savedMorningTime,
+    hasAppListener: typeof appStateCb === 'function'
+  };
+}, [oku('ornek-dosya-listesi.csv'), gunEkle(5), d10, d15]);
+
+kontrol('4a: Öne gelmede 15 dk geçmeden takvim okunmaz, 15 dk geçince okunur ve günlüğe yazılır',
+  adim4.hasAppListener &&
+  adim4.res10.skipped === true && adim4.callsAfter10 === adim4.baseCalCalls &&
+  adim4.res16.skipped === false && adim4.callsAfter16 === adim4.baseCalCalls + 1 &&
+  adim4.resumeLogOk,
+  JSON.stringify({ r10: adim4.res10, c10: adim4.callsAfter10, r16: adim4.res16.skipped, c16: adim4.callsAfter16 }));
+
+kontrol('4b: Klasörde en yeni taraf CSV okunur, değişmeyince atlanır, değişince dolu kart ezilmeden yenilenir, hatada uyarı verir',
+  adim4.bindOk && adim4.filledFromNewest && adim4.updateLogOk &&
+  adim4.unchangedRes.skipped === true && adim4.unchangedRes.reason === 'unchanged' &&
+  adim4.changedRes.updated === true && adim4.preservedCodeOnChange && adim4.newCaseFilled &&
+  Boolean(adim4.errRes.err) && adim4.folderWarnVisible,
+  JSON.stringify({ bind: adim4.bindOk, unch: adim4.unchangedRes, ch: adim4.changedRes, err: adim4.errRes }));
+
+kontrol('4c: Yedek tek dosyaya (dava-ajandasi-yedek.json) yazılır ve >%10 azalmada üzerine yazılmaz',
+  adim4.backupFilesBefore.length === 1 && adim4.backupFilesBefore[0] === 'dava-ajandasi-yedek.json' &&
+  adim4.backupFilesAfter.length === 1 && adim4.backupFilesAfter[0] === 'dava-ajandasi-yedek.json' &&
+  adim4.blockedRes.blocked === true && adim4.storedCountStillFull &&
+  adim4.shrinkWarnText.includes('Veri beklenmedik şekilde azaldı, yedek korunuyor') &&
+  adim4.forceBtnVisible && adim4.forcedBackupCount < adim4.fullCount,
+  JSON.stringify({ files: adim4.backupFilesAfter, blocked: adim4.blockedRes, forced: adim4.forcedBackupCount }));
+
+kontrol('4e (Widget): En çok 8 satır, yalnızca bugün+7 gün ve müvekkil adı yok; save() widget köprüsünü tetikler',
+  adim4.wSummary.items.length === 8 && adim4.widgetBridgeCalled &&
+  !adim4.wHasSecretParty && !adim4.wHasFar &&
+  adim4.wSummary.items.every(r => r.line.includes('E. 2026/') && r.line.includes('Mahkemesi')),
+  JSON.stringify({ len: adim4.wSummary.items.length, secret: adim4.wHasSecretParty, far: adim4.wHasFar, sample: adim4.wSummary.items[0] }));
+
+kontrol('4e (Sabah özeti): Dolu günde "Bugün N duruşma, M süre bitiyor", boş günde yok, saat ayarı ve kapatma çalışır',
+  adim4.mList.length === 2 &&
+  adim4.mList[0].body === 'Bugün 2 duruşma, 1 süre bitiyor' &&
+  adim4.mList[0].hh === 8 && adim4.mList[0].mm === 0 &&
+  adim4.mList[1].body === 'Bugün 0 duruşma, 1 süre bitiyor' &&
+  adim4.mCustomFirstTime === '7:30' &&
+  adim4.mDisabledLen === 0 &&
+  adim4.savedMorningTime === '07:45',
+  JSON.stringify({ mList: adim4.mList, custom: adim4.mCustomFirstTime, dis: adim4.mDisabledLen }));
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);

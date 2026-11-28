@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,6 +47,46 @@ if (!sdkDir) {
   process.exit(1);
 }
 
+// Sabit imza anahtarı deposu (depo dışında: ~/.dava-ajandasi/release.keystore)
+const keystoreDir = join(homedir(), '.dava-ajandasi');
+const keystorePath = join(keystoreDir, 'release.keystore');
+const keystorePropsPath = join(androidDir, 'keystore.properties');
+const keyAlias = 'dava-ajandasi';
+
+if (!existsSync(keystorePropsPath)) {
+  if (existsSync(keystorePath)) {
+    console.error(
+      `Hata: ${keystorePath} zaten var ama ${keystorePropsPath} bulunamadı.\n` +
+      'Mevcut anahtar deposunun üzerine yazılmadı. keystore.properties dosyasını eski parolalarla yeniden oluşturun.'
+    );
+    process.exit(1);
+  }
+  mkdirSync(keystoreDir, { recursive: true, mode: 0o700 });
+  const pass = randomBytes(24).toString('base64url');
+  const keytoolCmd = join(env.JAVA_HOME, 'bin', process.platform === 'win32' ? 'keytool.exe' : 'keytool');
+  execFileSync(keytoolCmd, [
+    '-genkeypair',
+    '-v',
+    '-keystore', keystorePath,
+    '-alias', keyAlias,
+    '-keyalg', 'RSA',
+    '-keysize', '2048',
+    '-validity', '10000',
+    '-storepass', pass,
+    '-keypass', pass,
+    '-dname', 'CN=Dava Ajandasi, O=Kisisel, C=TR'
+  ], { cwd: kok, env, stdio: 'inherit' });
+
+  const normalizedPath = keystorePath.replace(/\\/g, '/');
+  writeFileSync(
+    keystorePropsPath,
+    `storeFile=${normalizedPath}\nstorePassword=${pass}\nkeyAlias=${keyAlias}\nkeyPassword=${pass}\n`,
+    { encoding: 'utf8', mode: 0o600 }
+  );
+  console.log(`\n[UYARI] İmza anahtarı oluşturuldu: ${keystorePath}`);
+  console.log('Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin.\n');
+}
+
 execFileSync(process.execPath, [join(kok, 'scripts/prepare-web.mjs')], { cwd: kok, env, stdio: 'inherit' });
 
 const localProps = join(androidDir, 'local.properties');
@@ -58,12 +99,12 @@ const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
 execFileSync(npxCmd, ['cap', 'sync', 'android'], { cwd: kok, env, stdio: 'inherit' });
 
 const gradlew = join(androidDir, process.platform === 'win32' ? 'gradlew.bat' : 'gradlew');
-execFileSync(gradlew, ['assembleDebug'], { cwd: androidDir, env, stdio: 'inherit' });
+execFileSync(gradlew, ['assembleRelease'], { cwd: androidDir, env, stdio: 'inherit' });
 
-const apkPath = join(androidDir, 'app/build/outputs/apk/debug/app-debug.apk');
+const apkPath = join(androidDir, 'app/build/outputs/apk/release/app-release.apk');
 if (!existsSync(apkPath)) {
-  console.error('Hata: APK dosyası üretilemedi:', apkPath);
+  console.error('Hata: İmzalı APK dosyası üretilemedi:', apkPath);
   process.exit(1);
 }
 const kb = Math.round(statSync(apkPath).size / 1024);
-console.log(`APK hazır: ${apkPath} (${kb} KB)`);
+console.log(`İmzalı sürüm APK hazır: ${apkPath} (${kb} KB)`);
