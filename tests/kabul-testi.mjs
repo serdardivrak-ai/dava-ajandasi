@@ -1744,11 +1744,11 @@ kontrol('4g: Düğmeler (dava/süre/duruşma), "Ekibin tamamı", "Kişilerden se
   adim4g.pickedHakanDraft.body.includes('Duruşma:') &&
   adim4g.teamAllMailto.startsWith('mailto:deniz@ornekburo.test,ece@ornekburo.test?') &&
   adim4g.teamAllDraft.subject === '[2026/10] Örnek 1. Asliye Hukuk Mahkemesi – Tahliye davası' &&
-  adim4g.teamAllDraft.body.includes('Karşı Taraf: Örnek Karşı A.Ş.') &&
-  adim4g.teamAllDraft.body.includes('Gizli iç not') &&
+  adim4g.teamAllDraft.body.includes('Karşı taraf: Örnek Karşı A.Ş.') &&
+  !adim4g.teamAllDraft.body.includes('Gizli iç not') &&
   adim4g.teamAllDraft.body.endsWith("Dava Ajandası'ndan gönderildi") &&
-  adim4g.sureTeamDraft.body.includes('Kaynak: UETS e-posta') &&
-  adim4g.sureTeamDraft.body.includes('Uzamasız Son Gün:') &&
+  !adim4g.sureTeamDraft.body.includes('Kaynak:') &&
+  adim4g.sureTeamDraft.body.includes('Uzamasız son gün:') &&
   !adim4g.clientDraft.body.includes('Örnek Karşı A.Ş.') &&
   !adim4g.clientDraft.body.includes('Gizli iç not') &&
   !adim4g.clientDraft.body.includes('UETS e-posta') &&
@@ -2072,6 +2072,18 @@ kontrol('PR17h: ShareReceiverPlugin.java load() ACTION_SEND ve setAction(ACTION_
   readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('Intent.ACTION_SEND') &&
   readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('setAction(Intent.ACTION_MAIN)'),
   '');
+
+const epExtra = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const c = { court: 'Örnek 1. Asliye Hukuk Mahkemesi', no: '2026/10', parties: [{ ad: 'ÖRNEK İLAÇ VE KOZMETİK SANAYİ TİCARET LİMİTED ŞİRKETİ', rol: 'davacı', muvekkil: true }], client: '', opponent: '', vekalet: '', subject: 'Tahliye davası', notes: '' };
+  const d1 = A.buildEmailDraft({ item: { type: 'sure', title: 'Tahliye davası', court: c.court, no: c.no, date: '2026-12-01', rawEnd: null }, c, mode: 'team' });
+  const longTitle = 'A'.repeat(60) + ' ' + 'B'.repeat(60);
+  const d2 = A.buildEmailDraft({ item: { type: 'sure', title: longTitle, court: c.court, no: c.no, date: '2026-12-01' }, c, mode: 'team' });
+  return { body1: d1.body, subject2: d2.subject };
+});
+kontrol('PR19: bağlaç küçük (İlaç ve Kozmetik)', epExtra.body1.includes('Örnek İlaç ve Kozmetik Ltd. Şti.'), JSON.stringify(epExtra));
+kontrol('PR19: konu 90+ → ≤91 ve … ile biter', epExtra.subject2.length <= 91 && epExtra.subject2.endsWith('…'), JSON.stringify(epExtra));
+
 
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
