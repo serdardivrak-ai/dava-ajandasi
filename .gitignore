@@ -1,0 +1,12 @@
+# Gerçek müvekkil verisi ASLA depoya girmez
+*.csv
+!tests/fixtures/*.csv
+*.json
+!package.json
+!package-lock.json
+*.ics
+*.vcs
+yedek/
+veri/
+node_modules/
+.DS_Store
