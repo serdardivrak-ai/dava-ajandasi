@@ -126,7 +126,7 @@ korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. AP
     eski `law` değerinden türetilir (HMK→HMK, CMK→CMK, YOK→YOK); var olan tarihler değiştirilmez.
   - Belgede "BELİRSİZ / avukat teyidi gerekir" diye işaretli noktalar PR açıklamasında ayrıca listelenir.
 
-## Adım 4 — Kendiliğinden güncelleme ve güvenli sürüm yükseltme  `[ ]`  (dal: `adim-4-otomatik-guncelleme`)
+## Adım 4 — Kendiliğinden güncelleme ve güvenli sürüm yükseltme  `[x]`  (dal: `adim-4-otomatik-guncelleme`)
 
 Kullanıcı kararı (28.11.2026): PIN/şifreleme **yapılmayacak**; telefonu yalnız kullanıcı kullanıyor. Hedef, güncellemelerin
 kullanıcıyı uğraştırmaması ve sürüm yükseltmede verinin asla kaybolmaması.
@@ -193,7 +193,7 @@ doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş g
 5. Gönderim: `ACTION_SENDTO` `mailto:` ile Gmail açılır; uygulama kendisi göndermez. Konu: `"[Esas no] Mahkeme – İş"`. Gövde: mahkeme, esas no, müvekkil ve sıfatı, karşı taraf, iş, son gün (varsa uzamasız son gün), duruşma tarih ve saati, otomatik kayıtsa kaynak etiketi; sonda `"Dava Ajandası'ndan gönderildi"`. Müvekkile gidenlerde karşı taraf, iç notlar ve otomatik kaynak bilgisi gövdeye konmaz. Kartın geçmişine `"X'e e-posta taslağı açıldı (tarih)"` yazılır.
 6. Testler (yalnız uydurma veri): ad eşleşmesi (`İ/ı`, nokta, boşluk, unvan), tek / çok / yok eşleşme, elle girilen adresin korunması, ilk açılış ekip seçimi ve ayarda saklanması, "Ekibin tamamı"nın iki adresi birlikte yazması, `mailto:` kodlaması (Türkçe karakter, satır sonu), müvekkil e-postasında karşı taraf ve iç notun olmaması, izin reddinde hata vermeden çalışma.
 
-## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[ ]`
+## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[x]` (Syncthing ile karşılandı)
 
 Belirli Wi-Fi ağına (ofis/ev) bağlanınca otomatik güncelleme; Drive'daki dava dosyaları ve müvekkil kartları;
 telefon ile bilgisayar arasında uçtan uca şifreli senkron. Ayrıntıları Adım 4 bittikten sonra kullanıcıyla kararlaştırılacak. (PIN/şifreleme kullanıcı kararıyla yapılmıyor; şifreli senkron gerekirse o zaman yeniden değerlendirilir.)
@@ -203,7 +203,7 @@ Bu adıma kullanıcı onayı olmadan başlanmaz.
 > Adım 5 ve sonrası (uygulama köprüleri, paylaş menüsü, duruşma günü kartı, masraf defteri vb.) için sıra ve kapsam
 > `docs/YOL-HARITASI.md` içindedir. Ayrıntılı şartname, sırası gelen adım için buraya eklenir.
 
-## Adım 6 — Dava kartından uygulamalara köprü  `[ ]`  (dal: `adim-6-uygulama-kopruleri`)
+## Adım 6 — Dava kartından uygulamalara köprü  `[x]`  (dal: `adim-6-uygulama-kopruleri`)
 
 Kaynak: `docs/YOL-HARITASI.md` Adım 6.
 - Dava kartında ve süre/duruşma kartında "Uygulamada aç" satırı: UYAP (`com.adalet`), UYAP Editör (`tr.gov.uyap.editor`),
@@ -220,3 +220,41 @@ Kaynak: `docs/YOL-HARITASI.md` Adım 6.
 
 **Kabul ölçütü:** `npm test` geçer; eklenti taklit edilerek: kurulu olmayan uygulamanın düğmesi görünmez, düğmeye basınca pano metni
 `"<Mahkeme> <Esas No>"` olur ve `launch` doğru paketle çağrılır, `openUrl` `https://` dışını reddeder, pano metninde taraf adı yoktur. APK imzalı derlenir.
+
+## Adım 7 — Paylaş menüsünden ajandaya  `[ ]`  (dal: `adim-7-paylas-hedefi`)
+
+Kaynak: `docs/YOL-HARITASI.md` Adım 7. Amaç: e-Tebligat, Gmail, UYAP, UDF okuyucu, Drive taraması gibi uygulamalardan
+"Paylaş → Dava Ajandası" ile gelen evrakı iki dokunuşta süreye veya işlem notuna çevirmek.
+
+**7a. Android tarafı.** `MainActivity` için `ACTION_SEND` intent-filter: `text/plain`, `application/pdf`, `image/*`,
+`application/octet-stream` (UDF çoğu uygulamada bu türle gelir). Yeni yerel eklenti `ShareReceiverPlugin` (yeni bağımlılık yok):
+- `getPending()` → `{text, subject, fileName, mimeType, sourcePkg, sourceLabel, receivedAt}` ya da boş; okununca temizlenir.
+- Uygulama açıkken gelen paylaşım için `onNewIntent` → `shareReceived` olayı.
+- Dosya **kopyalanmaz ve okunmaz**; yalnız görünen adı (`OpenableColumns.DISPLAY_NAME`) ve türü alınır. Kaynak uygulama
+  `Activity.getReferrer()`'dan, etiketi `PackageManager`'dan okunur; bulunamazsa "bilinmeyen uygulama".
+
+**7b. Metinden çıkarım** (`parseSharedText(text, fileName)`, saf fonksiyon, test edilir):
+- Esas no: `(19|20)\d{2}\s*/\s*\d{1,6}`; "Esas", "E." veya "Esas No" önekli olan öncelikli. Karar no ("K.") esas sayılmaz.
+- Mahkeme: mevcut dava kartları ve taraf rehberindeki mahkeme adlarıyla `courtsMatch` kullanılarak eşleştirilir; serbest metinden mahkeme uydurulmaz.
+- Tarih: `GG.AA.YYYY` biçimindeki tarihler; "Yeni Elektronik Tebligat" / UETS metninde ulaşma tarihi bulunursa önerilen tebliğ tarihi
+  = ulaşma tarihini izleyen 5. gün ve yanında not: "7201 s. TK m.7/a: ulaştığı tarihi izleyen 5. günün sonunda tebliğ sayılır" (botla aynı kural).
+  Başka hâlde önerilen tebliğ tarihi bugündür ve "Tebliğ tarihini kontrol edin" uyarısı gösterilir.
+- Dava önerisi: esas no + mahkeme eşleşen kartlar; tek aday varsa seçili gelir, birden fazlaysa liste, hiç yoksa "Dava seçin" araması.
+
+**7c. Ekran.** Paylaşım gelince pencere açılır: kaynak ("Gmail'den: dosya.pdf"), önerilen dava, tebliğ tarihi, **"Ne tebliğ edildi?"**
+listesi (SURE-KURALLARI'ndaki süre türleri; boş bırakılamaz) ve iki düğme:
+- **Süre oluştur:** mevcut süre ekleme formu bu bilgilerle doldurulmuş açılır; kayıt `kaynak:"paylasim"`, `kaynakRef` = dosya adı / kaynak uygulama.
+- **Yalnız not ekle:** dava kartının "Yapılan işlemler" geçmişine serbest işlem olarak düşer ("Paylaşılan evrak: dosya.pdf (Gmail)").
+- Esas no bulunamazsa ve dava seçilmezse kayıt yapılmaz; paylaşım sessizce kaybolmaz, "Bekleyen paylaşım" olarak Bugün sekmesinin üstünde kalır.
+
+**7d. Bot kaydıyla birleştirme.** Seçilen davada aynı tebliğ tarihli (±1 gün) `durum:"tur_belirsiz"` otomatik kayıt varsa yeni süre
+açılmaz: o kayıt seçilen türle tamamlanır, son gün uygulamada hesaplanır, "Teyit bekliyor" kalkar, `id` değişmez. Bot dosyası sonra
+yeniden gelse bile bu kullanıcı düzenlemesi ezilmez (4f kuralı).
+
+**7e. Gizlilik.** Paylaşılan metin yalnız çıkarım için bellekte kullanılır; kayda tam metin yazılmaz, yalnız dosya adı ve kaynak uygulama.
+Bildirimlerde taraf adı yok kuralı aynen geçerli.
+
+**Kabul ölçütü:** `npm test` geçer; uydurma metinlerle: esas no/karar no ayrımı, UETS metninden 5. gün önerisi, bilinen mahkemeyle eşleşme
+ve uydurmama, tek/çok/sıfır aday, "Süre oluştur" formu doldurur, "Yalnız not ekle" geçmişe yazar, `tur_belirsiz` kaydı tamamlanır ve
+sonraki bot içe almasında korunur, dava seçilmeden kayıt yapılmaz ve bekleyen paylaşım görünür, kayıtta tam metin saklanmaz.
+Eklenti taklit edilir. APK imzalı derlenir.
