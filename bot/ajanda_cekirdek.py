@@ -312,11 +312,15 @@ def tekillestir(kayitlar: list[dict]) -> list[dict]:
 
     Sıra korunur; kalan kayıt, birleştirilen kopya sayısını notlarına yazar.
     """
-    # Aynı barkodun De Jure'de hem işli hem işsiz kopyası varsa, işsiz ("tür belirsiz"/"süre yok") kopya düşer.
+    # Aynı barkodun De Jure'de türü belli bir işi varsa, türü belirsiz kopyası ("İş belirlenemedi" ya da
+    # işsiz "tür belirsiz"/"süre yok") düşer. Türü belli ama son günü hesaplanamayan işler KALIR:
+    # ayrı bir yükümlülük olabilir (ör. tefhimden işleyen süre), gizlemek riskli.
+    def _issiz(k):
+        return not k.get("is") or "belirlenemedi" in _sade(k.get("is") or "")
     isli_barkodlar = {k["barkod"] for k in kayitlar
-                      if k.get("kaynak") == "dejure_tebligat" and k.get("barkod") and k.get("is")}
+                      if k.get("kaynak") == "dejure_tebligat" and k.get("barkod") and not _issiz(k)}
     kayitlar = [k for k in kayitlar
-                if not (k.get("kaynak") == "dejure_tebligat" and not k.get("is")
+                if not (k.get("kaynak") == "dejure_tebligat" and _issiz(k)
                         and k.get("barkod") in isli_barkodlar)]
     gruplar: dict[str, list[dict]] = {}
     sira: list[str] = []
@@ -353,6 +357,10 @@ def disa_aktar(k: dict) -> dict:
         islem = k.get("evrak_turu") or "İcra süresi"
     elif hesaplandi and k.get("is"):
         islem = k["is"]
+    elif k.get("is") and "belirlenemedi" not in _sade(k["is"]):
+        # İş belli ama son gün hesaplanamadı (ör. başlangıç olayı tebliğ değil): aynı barkodun
+        # diğer kayıtlarından ayırt edilebilsin diye iş adı gösterilir. id değişmez.
+        islem = f"{k['is']} – son gün belirsiz, kontrol et"
     else:
         islem = TUR_BELIRSIZ
     sure = kural.get("miktar") if hesaplandi else None
