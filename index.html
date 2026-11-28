@@ -778,8 +778,14 @@ function parseSharedText(text,fileName,opts={}){
     tebligTarihi=acikTebligTarihi;
     notlar.push('Metindeki tebliğ tarihi kullanıldı');
   }else if(ulasmaTarihi){
-    tebligTarihi=ymd(addDays(parseD(ulasmaTarihi),5));
-    if(uets)notlar.push(TK_7A_NOTU);
+    if(uets){
+      tebligTarihi=ymd(addDays(parseD(ulasmaTarihi),5));
+      notlar.push(TK_7A_NOTU);
+    }else{
+      tebligTarihi=ulasmaTarihi;
+      notlar.push('Fiziki tebligat: teslim tarihi tebliğ tarihi sayıldı');
+      uyarilar.push('Tebliğ tarihini kontrol edin');
+    }
   }else{
     tebligTarihi=bugun;
     uyarilar.push('Tebliğ tarihini kontrol edin');

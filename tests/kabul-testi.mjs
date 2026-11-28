@@ -1948,6 +1948,60 @@ kontrol('7d/7e: Sonraki bot içe alması kullanıcı düzenlemesini ezmez; tam m
   adim7.olusturulan.tamMetinYok && adim7.not.tamMetinYok && adim7.birlesme.tamMetinYok && adim7.botSonrasi.tamMetinYok,
   JSON.stringify(adim7.botSonrasi));
 
+const extra = await sayfa.evaluate(() => {
+  const A = window.__ajanda;
+  const o = { cases: A.S.cases, courts: A.knownShareCourts(), today: '2026-11-29' };
+  const pA = A.parseSharedText('PTT ... Teslim tarihi: 01.12.2026', 'x.pdf', o);
+  const pC = A.parseSharedText('Tebliğ tarihi: 05.12.2026', 'x.pdf', o);
+  const pBoth = A.parseSharedText('Ulaşma tarihi: 01.12.2026\nTebliğ tarihi: 05.12.2026', 'x.pdf', o);
+
+  // completeTurBelirsiz sure/birim verilmezse null ve kayıt değişmez
+  const it0 = { id: 'ct0', otomatik: true, durum: 'tur_belirsiz', tebligTarihi: '2027-04-10', caseKey: null, court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', sure: null, birim: '', rejim: '', userEditedFields: {} };
+  const before0 = JSON.stringify(it0);
+  const ret0 = A.completeTurBelirsiz(it0, { evrakTuru: 'arakarar', tebligTarihi: '2027-04-10' });
+  const unchanged0 = JSON.stringify(it0) === before0;
+
+  // Ceza dosyasında tur_belirsiz + 7 gün → son gün 7 güne göre, id aynı
+  const it7 = { id: 'ct7', otomatik: true, durum: 'tur_belirsiz', tebligTarihi: '2027-04-10', caseKey: null, court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', sure: null, birim: '', rejim: '', userEditedFields: {} };
+  const id7 = it7.id;
+  A.completeTurBelirsiz(it7, { evrakTuru: 'arakarar', tebligTarihi: '2027-04-10', sure: 7, birim: 'gun' });
+  const court7 = 'Örnekköy 3. Asliye Ceza Mahkemesi';
+  const rejim7 = A.suggestRegime(court7).rejim;
+  const beklenen7 = A.calcDeadline('2027-04-10', 7, 'gun', rejim7, { court: court7 }).end;
+
+  // paylasimdan kayıtta bot erken/geç uyarı
+  A.S.items.length = 0;
+  const pit = { id: 'pit', type: 'sure', date: '2027-04-17', court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/88', otomatik: true, autoId: 'OTO-P', paylasimdan: true, durum: 'hesaplandi', userEditedFields: {}, botSonGun: null, botAppDiffWarn: '', tebligTarihi: '2027-04-10', sure: 7, birim: 'gun', rejim: rejim7 };
+  A.S.items.push(pit);
+  const inputEarly = { surum: 1, kayitlar: [{ id: 'OTO-P', mahkeme: pit.court, esasNo: pit.no, durum: 'hesaplandi', sonGun: '2027-04-10', kaynak: 'dejure-tebligat' }] };
+  A.importAutoDeadlines(inputEarly);
+  const afterEarly = A.S.items.find(i => i.id === 'pit');
+  const warnEarly = afterEarly ? afterEarly.botAppDiffWarn : '';
+
+  const inputLate = { surum: 1, kayitlar: [{ id: 'OTO-P', mahkeme: pit.court, esasNo: pit.no, durum: 'hesaplandi', sonGun: '2027-04-20', kaynak: 'dejure-tebligat' }] };
+  A.importAutoDeadlines(inputLate);
+  const afterLate = A.S.items.find(i => i.id === 'pit');
+  const warnLate = afterLate ? afterLate.botAppDiffWarn : '';
+
+  return { pA: pA.tebligTarihi, pC: pC.tebligTarihi, pBothT: pBoth.tebligTarihi, pBothWarn: pBoth.uyarilar.join(' '), ret0, unchanged0, id7, idAfter7: it7.id, date7: it7.date, beklenen7, warnEarly, warnLate };
+});
+
+kontrol('PR17a: Fiziki tebligat teslim tarihi aynen teblig tarihi', extra.pA === '2026-12-01', JSON.stringify(extra));
+kontrol('PR17c1: Açık tebliğ tarihi kullanılır', extra.pC === '2026-12-05', JSON.stringify(extra));
+kontrol('PR17c2: Hem ulaşma hem tebliğ varsa tebliğ tarihi + uyarı', extra.pBothT === '2026-12-05' && extra.pBothWarn.includes('hem ulaşma hem tebliğ'), JSON.stringify(extra));
+kontrol('PR17d: completeTurBelirsiz sure/birim verilmezse null ve kayıt değişmez', extra.ret0 === null && extra.unchanged0, JSON.stringify(extra));
+kontrol('PR17f: Ceza tur_belirsiz + 7 gün → son gün 7 güne göre, id aynı', extra.idAfter7 === extra.id7 && extra.date7 === extra.beklenen7, JSON.stringify(extra));
+kontrol('PR17g: paylasimdan bot erken → uyarı dolu, bot geç → boş', Boolean(extra.warnEarly) && extra.warnLate === '', JSON.stringify(extra));
+
+const fsText = (typeof readFileSync === 'function') ? '' : '';
+
+
+kontrol('PR17h: ShareReceiverPlugin.java load() ACTION_SEND ve setAction(ACTION_MAIN) içerir',
+  readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('Intent.ACTION_SEND') &&
+  readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('setAction(Intent.ACTION_MAIN)'),
+  '');
+
+
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
