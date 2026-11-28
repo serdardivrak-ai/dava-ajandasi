@@ -113,6 +113,18 @@ korunur; arama taraf adıyla dava bulur; bildirim metninde taraf adı yoktur. AP
 - Süre hesabında "Adli tatilde görülen iş (tutuklu, ivedi vb.)" seçeneği ekle; seçilirse adli tatil uzatması uygulanmaz.
 - `calcDeadline` için birim testleri: gün/hafta/ay, ay sonu taşması, hafta sonu, resmî tatil, adli tatil (HMK ve CMK), arife.
 - Hukuki kural değişikliği gerekiyorsa uygulama, PR'da "Avukat teyidi gerekir" diye belirt.
+- **Ek (28.11.2026, kullanıcı talimatı): adli tatilden etkilenen bütün süreler `docs/SURE-KURALLARI.md` şartnamesine göre uygulanır.**
+  - "Usul" seçimi o belgedeki rejimlerle değişir (HMK, HMK_103, ICRA_MAH, ICRA_DAIRE, IS_ISCI, CMK, IYUK, MADDI, YOK);
+    varsayılan rejim dava türünden önerilir.
+  - "Adli tatilde görülen iş" onay kutusu kaldırılır; yerini `HMK_103` (alt sebep listesiyle) alır. **CMK'da uzamayı kaldıran seçenek
+    olmaz** (Yargıtay CGK 2021/275 K.: tutuklu işler dahil).
+  - İYUK için "tek mahkemeli yer" ve "ivedi yargılama / nöbetçi işi" onay kutuları.
+  - Uzamalı her süre kaydında `rawEnd` saklanır, kartta "Uzamasız son gün" gösterilir, ona da ihtiyat bildirimi kurulur.
+  - Sıralama kuralı (2.8) ve arife kuralı (2.9) uygulanır; HMK 104'te ajanda 7 Eylül gösterir, HGK'nın 8 Eylül görüşü nota yazılır.
+  - Kodda her kuralın yanına belgedeki kanun maddesi ve karar künyesi yorum olarak yazılır. Belgede olmayan kural eklenmez.
+  - Belgenin 3. bölümündeki tablo birebir test olarak eklenir. Mevcut süre kayıtları için geçiş: `rejim` alanı yoksa
+    eski `law` değerinden türetilir (HMK→HMK, CMK→CMK, YOK→YOK); var olan tarihler değiştirilmez.
+  - Belgede "BELİRSİZ / avukat teyidi gerekir" diye işaretli noktalar PR açıklamasında ayrıca listelenir.
 
 ## Adım 4 — Gizlilik  `[ ]`  (dal: `adim-4-pin-sifreleme`)
 
