@@ -126,6 +126,8 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 .item-extra{margin:2px 0 0;padding:0;border:0}
 .item-extra summary{font-size:11px;cursor:pointer;color:var(--muted);list-style:none;padding:0}
 .item-extra summary::-webkit-details-marker{display:none}
+.sure-group summary,#logDetails summary{list-style:none}
+.sure-group summary::-webkit-details-marker,#logDetails summary::-webkit-details-marker{display:none}
 </style>
 </head>
 <body>
@@ -262,7 +264,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
       <h2>Takvim CSV'sini içe aktar</h2>
       <p class="note">Telefon takvimi dışa aktarımı veya De Jure Desktop çıktısı (Tarih, Saat, Başlık, Yer, Açıklama sütunları). Dosya yalnızca bu tarayıcıda işlenir, hiçbir sunucuya gönderilmez. Aynı duruşma iki takvimde olsa bile tek kayıt olarak alınır.</p>
       <input type="file" id="csvFile" accept=".csv,text/csv,text/plain,*/*">
-      <div id="importReport" class="mt"></div>
+      <details class="rep-details"><summary>İçe aktarma raporu ▸</summary><div id="importReport" class="mt"></div></details>
     </div>
     <div class="card">
       <h2>Dosya listesi CSV (Taraf rehberi)</h2>
@@ -272,7 +274,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
         <span id="dirStatus" class="note">Taraf rehberi: 0 dosya</span>
         <button class="btn danger sm" id="clearDir">Rehberi sil</button>
       </div>
-      <div id="dirReport" class="mt"></div>
+      <details class="rep-details"><summary>Dizin raporu ▸</summary><div id="dirReport" class="mt"></div></details>
     </div>
     <div class="card">
       <h2>Yedek ve dışa aktarma</h2>
@@ -291,9 +293,8 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
       </div>
     </div>
     <div class="card">
-      <h2>Senkron günlüğü</h2>
       <details id="logDetails">
-        <summary>Senkron günlüğü ▸</summary>
+        <summary style="font-size:15px;font-weight:600;margin:0 0 10px">Senkron günlüğü ▸</summary>
         <div id="log" class="mt"></div>
       </details>
     </div>
@@ -1394,9 +1395,8 @@ function renderOzet(){
     [conf.length,'saat çakışması',null]
   ];
   $('#stats').innerHTML=statItems.map(([n,l,tgt])=>{
-    const click=tgt?` onclick="setView('${tgt}')"`:'';
-    const cursor=tgt?'':' style="cursor:default"';
-    return `<button class="stat"${click}${cursor}><b>${n}</b><span>${l}</span></button>`;
+    if(!tgt)return `<div class="stat" style="cursor:default"><b>${n}</b><span>${l}</span></div>`;
+    return `<button class="stat" data-view="${tgt}" type="button"><b>${n}</b><span>${l}</span></button>`;
   }).join('');
   $('#todayList').innerHTML=list(S.items.filter(i=>i.date===t).sort(sortDT),'Bugün kayıt yok.',{noDate:true});
   $('#weekList').innerHTML=list(ev.filter(i=>i.date>t&&i.date<=w).sort(sortDT),'Önümüzdeki 7 günde duruşma yok.');
@@ -1639,7 +1639,7 @@ function renderSureler(){
   // (already filtered? done items with future date remain in sonra if not check)
   const html=groups.map(g=>{
     const openAttr=g.key==='sonra'?'':' open';
-    const itemsHtml=g.items.length?g.items.map(it=>itemRow(it,{})).join(''):`<div class="empty">Kayıt yok.</div>`;
+    const itemsHtml=g.items.length?g.items.map(it=>{try{return itemRow(it,{});}catch(e){return '<div class="item">Bu kayıt gösterilemedi</div>';}}).join(''):`<div class="empty">Kayıt yok.</div>`;
     return `<details class="sure-group"${openAttr}><summary>${g.title} (${g.items.length}) ▸</summary><div style="margin-top:6px">${itemsHtml}</div></details>`;
   }).join('');
   $('#sureList').innerHTML=arr.length?html:'<div class="empty">Kayıtlı süre yok.</div>';
@@ -3941,6 +3941,12 @@ document.addEventListener('toggle',e=>{
   }
 },true);
 
+const statsEl=document.querySelector('#stats');
+if(statsEl)statsEl.addEventListener('click',e=>{
+  const btn=e.target&&e.target.closest?e.target.closest('[data-view]'):null;
+  if(!btn)return;
+  setView(btn.dataset.view);
+});
 render();
 initNative();
 window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};

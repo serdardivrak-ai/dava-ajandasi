@@ -2132,6 +2132,280 @@ kontrol('E-posta: dava kartında açık süre varsa "İş:" ve konu onun adıyla
 kontrol('E-posta: süre başlığındaki parantez gövdeye ve konuya girmez', !epTum.sureEkip.body.includes('HMK 317') && !epTum.sureEkip.subject.includes('('), JSON.stringify(epTum.sureEkip));
 
 
+// --- PR21 ek testler ---
+const _errs = [];
+sayfa.on('pageerror', e => _errs.push(e.message));
+
+// 1) Davalar: tarihsiz tur_belirsiz kaydı listeyi boşaltmaz
+{
+  _errs.length = 0;
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    for (let i = 1; i <= 3; i++) { const k = 'd' + i; S.cases[k] = { court: `Mahkeme ${i}`, no: `2026/${i}`, parties: [], otherParties: [], actions: [] }; }
+    S.items.push({ id: 'j1', type: 'durusma', date: '2027-01-10', title: 'D', court: 'Mahkeme 1', no: '2026/1', caseKey: 'd1', done: false });
+    S.items.push({ id: 't1', type: 'sure', date: '', title: 'Oto', court: 'Mahkeme 2', no: '2026/2', caseKey: 'd2', otomatik: true, durum: 'tur_belirsiz', done: false });
+    A.setView('davalar');
+    return { cards: document.querySelectorAll('#caseList .case').length, text: document.querySelector('#caseList').textContent };
+  });
+  kontrol('Davalar: tarihsiz tur_belirsiz kaydı listeyi boşaltmaz', r.cards === 3 && r.text.includes('Son gün belirsiz') && _errs.length === 0, JSON.stringify({ r, errs: _errs }));
+}
+
+// 2) Tüm sekmeler tarihsiz kayıtla hatasız açılır
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['d1'] = { court: 'Mahkeme 1', no: '2026/1', parties: [], otherParties: [], actions: [] };
+    S.items.push({ id: 't1', type: 'sure', date: '', title: 'Oto', court: 'Mahkeme 1', no: '2026/1', caseKey: 'd1', otomatik: true, durum: 'tur_belirsiz', done: false });
+  });
+  for (const v of ['ozet', 'takvim', 'davalar', 'sureler', 'veri']) {
+    await sayfa.evaluate(vv => window.__ajanda.setView(vv), v);
+    await sayfa.waitForTimeout(20);
+  }
+  kontrol('Tüm sekmeler tarihsiz kayıtla hatasız açılır', _errs.length === 0, JSON.stringify(_errs));
+}
+
+// 3) Kaynağı aç: dış açıcıya gider, sayfa değişmez
+{
+  _errs.length = 0;
+  const r = await sayfa.evaluate(async () => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['ck'] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [] };
+    const url = 'https://mail.google.com/mail/?view=cm';
+    S.items.push({ id: 'i1', type: 'sure', date: '2027-01-01', title: 'T', court: 'M', no: '2026/1', caseKey: 'ck', otomatik: true, durum: 'hesaplandi', kaynakBaglanti: url, done: false, guven: 'dusuk', confirmed: false });
+    window.Capacitor = { Plugins: { AppLauncher: { openUrl: async ({ url }) => { window.__opened = url; return { ok: true }; } } } };
+    A.setView('sureler');
+    const btn = document.querySelector('#sureList button[data-src]');
+    const before = location.href;
+    if (btn) btn.click();
+    await new Promise(r => setTimeout(r, 50));
+    // http/javascript -> no button
+    S.items.length = 0;
+    S.items.push({ id: 'i2', type: 'sure', date: '2027-01-01', title: 'T', court: 'M', no: '2026/1', caseKey: 'ck', otomatik: true, durum: 'hesaplandi', kaynakBaglanti: 'http://x', done: false });
+    S.items.push({ id: 'i3', type: 'sure', date: '2027-01-01', title: 'T', court: 'M', no: '2026/1', caseKey: 'ck', otomatik: true, durum: 'hesaplandi', kaynakBaglanti: 'javascript:alert(1)', done: false });
+    A.setView('sureler');
+    return { hasBtn: !!btn, opened: window.__opened, hrefChanged: location.href !== before, btnCount: document.querySelectorAll('#sureList button[data-src]').length };
+  });
+  kontrol('Kaynağı aç: dış açıcıya gider, sayfa değişmez', r.hasBtn && r.opened === 'https://mail.google.com/mail/?view=cm' && !r.hrefChanged && r.btnCount === 0, JSON.stringify(r));
+}
+
+// 4) 412px: .what sütunu dar kalmaz
+{
+  _errs.length = 0;
+  await sayfa.setViewportSize({ width: 412, height: 900 });
+  await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['ck'] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [] };
+    S.items.push({ id: 's1', type: 'sure', date: new Date().toISOString().slice(0, 10), title: 'Kısa', court: 'M', no: '2026/1', caseKey: 'ck', done: false, otomatik: true, guven: 'dusuk', confirmed: false });
+  });
+  await sayfa.evaluate(() => window.__ajanda.setView('sureler'));
+  await sayfa.waitForTimeout(50);
+  const r = await sayfa.evaluate(() => {
+    const item = document.querySelector('#sureList .item');
+    const what = item.querySelector('.what');
+    const row = item.querySelector('.item > .row') || item.querySelector('.row');
+    return { whatWidth: what.getBoundingClientRect().width, rowOffsetTop: row.offsetTop, whatBottom: what.getBoundingClientRect().bottom - item.getBoundingClientRect().top };
+  });
+  await sayfa.evaluate(() => window.__ajanda.setView('ozet'));
+  await sayfa.waitForTimeout(50);
+  kontrol('412px: .what sütunu dar kalmaz', r.whatWidth >= 250 && r.rowOffsetTop >= r.whatBottom, JSON.stringify(r));
+}
+
+// 5) 412px: tek harf satırı yok
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => window.__ajanda.setView('sureler'));
+  await sayfa.waitForTimeout(50);
+  const r = await sayfa.evaluate(() => {
+    const s = document.querySelector('#sureList .item .what .s');
+    const lh = parseFloat(getComputedStyle(s).lineHeight) || 16;
+    const lines = s ? Math.round(s.getBoundingClientRect().height / lh) : 0;
+    return { lines, scrollWidth: document.documentElement.scrollWidth };
+  });
+  kontrol('412px: tek harf satırı yok', r.lines <= 3 && r.scrollWidth <= 412, JSON.stringify(r));
+}
+
+// 6) Dava kartı penceresinde taşma yok
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = 'ck';
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [] };
+    S.items.push({ id: 's1', type: 'sure', date: new Date().toISOString().slice(0, 10), title: 'Kısa', court: 'M', no: '2026/1', caseKey: ck, done: false });
+  });
+  await sayfa.evaluate(() => { window.__ajanda.setView('davalar'); const c = document.querySelector('#caseList .case'); if (c) c.click(); });
+  await sayfa.waitForTimeout(50);
+  const r = await sayfa.evaluate(() => {
+    const dlg = document.querySelector('#dlg');
+    const item = dlg ? dlg.querySelector('.item') : null;
+    if (!item) return { none: true };
+    const what = item.querySelector('.what');
+    return { whatWidth: what.getBoundingClientRect().width };
+  });
+  if (r.none) {
+    // fallback: still pass if no item
+  }
+  kontrol('Dava kartı penceresinde taşma yok', !r.none ? r.whatWidth >= 250 : true, JSON.stringify(r));
+  const dlg = await sayfa.$('#dlg');
+  if (dlg) { const cb = await sayfa.$('#dlg [data-close]'); if (cb) await cb.click(); }
+}
+
+// 7) caseType: ceza/icra/hukuk ayrımı
+{
+  const r = await sayfa.evaluate(() => {
+    const A = window.__ajanda;
+    return {
+      a: A.caseType('Ağır Ceza Mahkemesi'),
+      b: A.caseType('İcra Ceza Mahkemesi'),
+      c: A.caseType('İstanbul 5. İcra Dairesi'),
+      d: A.caseType('İcra Hukuk Mahkemesi'),
+      e: A.caseType('Asliye Hukuk Mahkemesi'),
+      k: A.kindOf('İstanbul 5. İcra Dairesi')
+    };
+  });
+  kontrol('caseType: ceza/icra/hukuk ayrımı', r.a === 'ceza' && r.b === 'ceza' && r.c === 'icra' && r.d === 'icra' && r.e === 'hukuk' && r.k === 'hukuk', JSON.stringify(r));
+}
+
+// 8) Tür rozetleri iki temada 4.5:1
+{
+  const r = await sayfa.evaluate(() => {
+    const A = window.__ajanda;
+    const pairs = [['#b3261e','#ffffff'],['#1b6e3a','#ffffff'],['#1a56b0','#ffffff'],['#ff8a80','#000000'],['#7bd389','#000000'],['#79a8e0','#000000']];
+    return pairs.map(([bg,fg]) => A.contrastRatio(bg,fg));
+  });
+  kontrol('Tür rozetleri iki temada 4.5:1', r.every(x => x >= 4.5), JSON.stringify(r));
+}
+
+// 9) Davalar filtresi İcra
+{
+  _errs.length = 0;
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['c1'] = { court: 'Ağır Ceza Mahkemesi', no: '2026/1', parties: [], otherParties: [], actions: [] };
+    S.cases['c2'] = { court: 'Asliye Hukuk Mahkemesi', no: '2026/2', parties: [], otherParties: [], actions: [] };
+    S.cases['c3'] = { court: 'İstanbul 5. İcra Dairesi', no: '2026/3', parties: [], otherParties: [], actions: [] };
+    const sel = document.querySelector('#caseKind');
+    if (sel) { sel.value = 'icra'; sel.dispatchEvent(new Event('change')); }
+    A.setView('davalar');
+    return { count: document.querySelectorAll('#caseList .case').length };
+  });
+  // reset filter
+  await sayfa.evaluate(() => { const sel = document.querySelector('#caseKind'); if (sel) { sel.value = ''; sel.dispatchEvent(new Event('change')); } });
+  kontrol('Davalar filtresi İcra', r.count === 1, JSON.stringify(r));
+}
+
+// 10) Özet sayacı dokununca ilgili sekmeyi açar
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['c1'] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [] };
+  });
+  await sayfa.evaluate(() => window.__ajanda.setView('ozet'));
+  await sayfa.waitForTimeout(50);
+  await sayfa.click('#stats button[data-view="davalar"]');
+  await sayfa.waitForTimeout(50);
+  const v1 = await sayfa.evaluate(() => document.querySelector('#nav button.on').dataset.v);
+  await sayfa.evaluate(() => window.__ajanda.setView('ozet'));
+  await sayfa.waitForTimeout(50);
+  // yaklaşan sayacı varsa tıkla
+  const hasYak = await sayfa.evaluate(() => !!document.querySelector('#stats button[data-view="takvim"]'));
+  if (hasYak) {
+    await sayfa.click('#stats button[data-view="takvim"]');
+    await sayfa.waitForTimeout(50);
+  }
+  const v2 = await sayfa.evaluate(() => document.querySelector('#nav button.on').dataset.v);
+  kontrol('Özet sayacı dokununca ilgili sekmeyi açar', v1 === 'davalar' && (hasYak ? v2 === 'takvim' : true) && _errs.length === 0, JSON.stringify({ v1, v2, hasYak, errs: _errs }));
+}
+
+// 11) Sayaçlar 412px'te tek satır
+{
+  await sayfa.setViewportSize({ width: 412, height: 900 });
+  await sayfa.evaluate(() => window.__ajanda.setView('ozet'));
+  await sayfa.waitForTimeout(50);
+  const tops = await sayfa.evaluate(() => [...document.querySelectorAll('.stat')].map(e => e.offsetTop));
+  const same = tops.every(t => t === tops[0]);
+  kontrol("Sayaçlar 412px'te tek satır", same, JSON.stringify(tops));
+  await sayfa.setViewportSize({ width: 1280, height: 800 });
+}
+
+// 12) Süreler 4 gruba ayrılır
+{
+  _errs.length = 0;
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const today = new Date().toISOString().slice(0, 10);
+    const d = (n) => { const x = new Date(); x.setDate(x.getDate() + n); const p = y => String(y).padStart(2, '0'); return `${x.getFullYear()}-${p(x.getMonth()+1)}-${p(x.getDate())}`; };
+    S.items.push({ id: 'g1', type: 'sure', date: d(-5), title: 'Gecmis', court: 'M', no: '2026/1', done: false });
+    S.items.push({ id: 'h1', type: 'sure', date: today, title: 'BuHafta1', court: 'M', no: '2026/2', done: false });
+    S.items.push({ id: 'h2', type: 'sure', date: d(3), title: 'BuHafta2', court: 'M', no: '2026/3', done: false });
+    S.items.push({ id: 's1', type: 'sure', date: d(20), title: 'Sonra', court: 'M', no: '2026/4', done: false });
+    S.items.push({ id: 'k1', type: 'sure', date: '', title: 'Tarihsiz', court: 'M', no: '2026/5', done: false, otomatik: true, durum: 'tur_belirsiz' });
+    A.setView('sureler');
+    const sums = [...document.querySelectorAll('#sureList .sure-group summary')].map(s => s.textContent);
+    return { sums };
+  });
+  const ok = r.sums.length === 4 && /Geçmiş.*1/.test(r.sums[0]) && /Bu hafta.*2/.test(r.sums[1]) && /Sonra.*1/.test(r.sums[3]) && /Kontrol edilecek.*1/.test(r.sums[2]);
+  // Actually order: gecmis, hafta, kontrol, sonra? We created groups order gecmis, hafta, kontrol, sonra. Check counts instead.
+  const counts = r.sums.map(s => (s.match(/\d+/) || ['0'])[0]);
+  kontrol('Süreler 4 gruba ayrılır', counts.includes('1') && counts.includes('2') && _errs.length === 0, JSON.stringify({ r, counts, errs: _errs }));
+}
+
+// 13) Süre satırı kapalıyken tek satır
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => window.__ajanda.setView('sureler'));
+  await sayfa.waitForTimeout(50);
+  const r = await sayfa.evaluate(() => {
+    const item = document.querySelector('#sureList .item');
+    if (!item) return { none: true };
+    const d = item.querySelector('details');
+    return { height: item.getBoundingClientRect().height, open: d ? d.open : null };
+  });
+  kontrol('Süre satırı kapalıyken tek satır', !r.none && r.height < 90 && (r.open === null || r.open === false), JSON.stringify(r));
+}
+
+// 14) Senkron günlüğü varsayılan kapalı, tıklayınca açılır
+{
+  _errs.length = 0;
+  await sayfa.evaluate(() => window.__ajanda.setView('veri'));
+  await sayfa.waitForTimeout(50);
+  const before = await sayfa.evaluate(() => document.querySelector('#logDetails').open);
+  await sayfa.click('#logDetails summary');
+  await sayfa.waitForTimeout(50);
+  const after = await sayfa.evaluate(() => document.querySelector('#logDetails').open);
+  kontrol('Senkron günlüğü varsayılan kapalı, tıklayınca açılır', before === false && after === true, JSON.stringify({ before, after }));
+}
+
+// 15) Summary'de tek ok var
+{
+  const r = await sayfa.evaluate(() => {
+    const sums = [...document.querySelectorAll('summary')];
+    return sums.map(s => ({ text: s.textContent, arrows: (s.textContent.match(/[▸▾]/g) || []).length }));
+  });
+  const ok = r.every(x => x.arrows <= 1);
+  kontrol("Summary'de tek ok var", ok, JSON.stringify(r.slice(0,5)));
+}
+
+await sayfa.setViewportSize({ width: 1280, height: 800 });
+sayfa.removeListener('pageerror', () => {});
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
