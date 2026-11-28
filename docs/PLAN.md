@@ -134,25 +134,31 @@ kullanıcıyı uğraştırmaması ve sürüm yükseltmede verinin asla kaybolmam
 **4a. Takvim kendiliğinden okunur.** Açılışa ek olarak uygulama her öne geldiğinde (Capacitor `App` eklentisi, `appStateChange`
 / `resume`) son okumadan 15 dakikadan fazla geçtiyse telefon takvimi okunur. Sonuç senkron günlüğüne yazılır; "Şimdi güncelle" kalır.
 
-**4b. Taraf rehberi Drive'daki dosyadan kendiliğinden yenilenir.** Uygulama ağ isteği yapmaz (AGENTS.md kural 2); dosyaya Android'in
+**4b. Taraf rehberi Drive'dan kendiliğinden yenilenir.** Uygulama ağ isteği yapmaz (AGENTS.md kural 2); Drive'a Android'in
 belge seçicisi (Storage Access Framework) üzerinden Google Drive uygulamasının sağlayıcısıyla erişilir.
-- Veri ve senkron sekmesinde "Taraf dosyasını bağla" düğmesi: `ACTION_OPEN_DOCUMENT` ile kullanıcı bir kez `dava-taraflari.csv`
-  dosyasını seçer; `takePersistableUriPermission` ile izin kalıcı alınır; URI ayarlarda saklanır.
-- Açılışta ve 4a'daki her okumada dosya yeniden okunur; içerik özeti (SHA-256) öncekinden farklıysa `importDirectoryRows` çalışır.
-  Dolu kart bilgisinin üzerine yazmama kuralı aynen geçerlidir. Sonuç günlüğe "Taraf rehberi güncellendi: N kart dolduruldu" diye yazılır.
-- Dosyaya erişilemezse (izin düştü, dosya silindi, çevrimdışı) uygulama çalışmaya devam eder, günlüğe ve Veri sekmesine sarı uyarı yazar.
-- Bunun için `CalendarReaderPlugin` gibi küçük bir yerel eklenti (`DocumentReaderPlugin`) yazılır; yeni üçüncü taraf bağımlılık yok.
+- Taraf dosyası Drive'da Büro > **Ajanda verisi** klasöründe tek dosyadır (`dava-taraflari.csv`) ve her sabah bulutta kendiliğinden
+  yenilenir (eski sürüm çöpe gider, klasörde hep tek dosya kalır). Dosya kimliği değişebileceği için uygulama **dosyaya değil klasöre** bağlanır.
+- Veri ve senkron sekmesinde "Drive klasörünü bağla" düğmesi: `ACTION_OPEN_DOCUMENT_TREE` ile kullanıcı bir kez "Ajanda verisi"
+  klasörünü seçer; `takePersistableUriPermission` (okuma + yazma) ile izin kalıcı alınır; ağaç URI'si ayarlarda saklanır.
+- Açılışta ve 4a'daki her öne gelişte klasördeki `dava-taraflari*.csv` dosyalarından en yeni değiştirilmiş olanı okunur; içerik özeti
+  (SHA-256) öncekinden farklıysa `importDirectoryRows` çalışır. Dolu kart bilgisinin üzerine yazmama kuralı aynen geçerlidir. Sonuç
+  günlüğe "Taraf rehberi güncellendi: N kart dolduruldu" diye yazılır.
+- Klasöre erişilemezse (izin düştü, çevrimdışı) uygulama çalışmaya devam eder, günlüğe ve Veri sekmesine sarı uyarı yazar.
+- Bunun için `CalendarReaderPlugin` gibi küçük bir yerel eklenti (`DocumentFolderPlugin`) yazılır; yeni üçüncü taraf bağımlılık yok.
 
-**4c. Otomatik yedek.** Aynı yolla kullanıcı bir kez bir yedek klasörü seçer (`ACTION_OPEN_DOCUMENT_TREE`, ör. Drive'da bir klasör).
-Her gün ilk açılışta ve her içe aktarmadan önce `dava-ajandasi-yedek-YYYY-AA-GG.json` oraya yazılır; son 10 yedek tutulur, eskiler silinir.
-JSON yedekten geri yükleme mevcut yolla çalışır. (`allowBackup=false` kalır; yedek yalnız kullanıcının seçtiği yere gider.)
+**4c. Otomatik yedek: tek dosya, üzerine yazılır.** Kullanıcı kararı (28.11.2026): Drive'da dosya birikmeyecek. Yedek, 4b'de bağlanan
+aynı "Ajanda verisi" klasörüne **tek** dosya olarak yazılır: `dava-ajandasi-yedek.json`. Her gün ilk açılışta ve her içe aktarmadan önce
+aynı belge `openOutputStream(uri, "wt")` ile **üzerine yazılır**; tarihli kopya veya ikinci dosya oluşturulmaz.
+- Koruma: yeni yedekteki dava + süre sayısı mevcut yedektekinden %10'dan fazla azsa üzerine yazılmaz, sarı uyarı gösterilir
+  ("Veri beklenmedik şekilde azaldı, yedek korunuyor"). Kullanıcı Veri sekmesinden "Yine de yedekle" diyebilir.
+- JSON yedekten geri yükleme mevcut yolla çalışır. (`allowBackup=false` kalır; yedek yalnız kullanıcının seçtiği klasöre gider.)
 
 **4d. Sabit imza anahtarı.** Sürüm yükseltmede veri kalsın diye APK her zaman aynı anahtarla imzalanır.
 - `npm run build:android` imzalı sürüm APK'sı üretir. Anahtar deposu ilk çalıştırmada kullanıcının bilgisayarında **depo dışında**
   oluşturulur (ör. `%USERPROFILE%/.dava-ajandasi/release.keystore`); yol ve parolalar depo dışındaki `android/keystore.properties`
   dosyasından okunur ve bu dosya `.gitignore`'a eklenir. Anahtar ve parola depoya **asla** girmez.
 - Şu an telefonda kurulu olan hata ayıklama (debug) APK'sından yeni anahtara geçiş bir kereliğine kaldır-kur gerektirir. Bu yüzden:
-  önce 4c yedeği alınır, sonra kaldır-kur yapılır, sonra yedek geri yüklenir. Bu sıra README'ye ve PR açıklamasına adım adım yazılır.
+  önce 4c yedeği alınır (ya da mevcut "JSON yedek al" ile), sonra kaldır-kur yapılır, sonra yedek geri yüklenir. Bu sıra README'ye ve PR açıklamasına adım adım yazılır.
 - README: "Anahtar deposunu kaybederseniz bir sonraki sürüm eski sürümün üzerine kurulamaz; dosyayı yedekleyin."
 
 **4e. Eski "Duruşma Takvimi" uygulamasından alınanlar.** Kullanıcı kararı (28.11.2026): iki uygulama birleşir, eski
@@ -166,7 +172,7 @@ için bilgisayar kapalıyken çalışmıyordu; bu bağımlılık **taşınmaz** 
 - README'ye: "Eski Duruşma Takvimi uygulaması kaldırılabilir; kaldırmak De Jure'u ve telefon takvimini etkilemez."
 
 **Kabul ölçütü:** `npm test` geçer; testler (yerel eklentiler taklit edilerek): resume'da 15 dk kuralı, taraf dosyası değişince yeniden
-içe aktarma / değişmeyince atlama / erişilemeyince uyarı, günlük yedeğin yazılması ve 10 yedek sınırı, widget özetinin
+içe aktarma / değişmeyince atlama / erişilemeyince uyarı, yedeğin tek dosyanın üzerine yazılması (ikinci dosya oluşmaması) ve %10 azalma korumasında yazılmaması, widget özetinin
 doğru 8 satırı müvekkil adı olmadan üretmesi, sabah özeti metni ve boş günde bildirim gönderilmemesi. APK imzalı derlenir.
 
 ## Adım 5 — (Sonraki faz) Wi-Fi tetikleyici ve cihazlar arası senkron  `[ ]`
