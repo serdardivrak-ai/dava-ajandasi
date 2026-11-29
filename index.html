@@ -2202,10 +2202,27 @@ function renderOzet(){
     [sure.filter(i=>i.date<t).length,'süresi geçmiş kontrol','sureler'],
     [conf.length,'saat çakışması',null]
   ];
-  $('#stats').innerHTML=statItems.map(([n,l,tgt])=>{
-    if(!tgt)return `<div class="stat" style="cursor:default"><b>${n}</b><span>${l}</span></div>`;
-    return `<button class="stat" data-view="${tgt}" type="button"><b>${n}</b><span>${l}</span></button>`;
-  }).join('');
+  $('#stats').innerHTML=statItems.map(([n,l,tgt])=>tgt
+    ? `<button class="stat" data-view="${tgt}" type="button"><b>${n}</b><span>${l}</span></button>`
+    : `<button class="stat" data-conflicts type="button"><b>${n}</b><span>${l}</span></button>`).join('');
+  // PAKET C (ek görev): çakışma kutusu artık düğme; mevcut #dlg penceresinde
+  // çakışan çiftleri ve her kaydın düzenleme girişini gösterir.
+  const confBtn=$('#stats button[data-conflicts]');
+  if(confBtn)confBtn.onclick=()=>{
+    const satirlar=conf.map(c=>{
+      const bilgi=it=>`${esc(it.court||'mahkeme yok')} (${esc(it.no||'esas no yok')}) · ${esc(TYPES[it.type]||it.type||'işlem')}`;
+      return `<div class="card mt" style="padding:10px">
+        <div><b>${esc(shortDate(c.a.date))}</b> ${esc(c.a.time||'—')} / ${esc(c.b.time||'—')}${c.diff===0?' · aynı saat':` · ${c.diff} dk arayla`}</div>
+        <button type="button" class="btn ghost sm mt" data-conf-item="${esc(c.a.id)}">${bilgi(c.a)}</button>
+        <button type="button" class="btn ghost sm mt" data-conf-item="${esc(c.b.id)}">${bilgi(c.b)}</button>
+      </div>`;
+    }).join('');
+    $('#dlgBody').innerHTML='<h2 style="margin-top:0;font-size:16px">Saat çakışması</h2>'+
+      (satirlar||'<div class="note">Saat çakışması yok.</div>')+
+      '<div class="row mt"><button class="btn ghost" data-close>Kapat</button></div>';
+    $('#dlgBody').querySelectorAll('[data-conf-item]').forEach(b=>{b.onclick=()=>editItem(b.dataset.confItem);});
+    if(!dlg.open)dlg.showModal();
+  };
   $('#todayList').innerHTML=list(S.items.filter(i=>i.date===t).sort(sortDT),'Bugün kayıt yok.',{noDate:true});
   $('#weekList').innerHTML=list(ev.filter(i=>i.date>t&&i.date<=w).sort(sortDT),'Önümüzdeki 7 günde duruşma yok.');
   $('#critList').innerHTML=list(crit,'7 gün içinde dolan veya geçmiş süre yok.');
@@ -4989,10 +5006,10 @@ async function saveVoiceNoteAudio(opts){
 function openVoiceNoteDialog(preset){
   const pr=preset||{};
   const dlg=$('#dlg');
-  $('#dlgTitle').textContent='🎙️ Sesli Not';
   $('#dlgBody').innerHTML=`
+    <h2 style="margin-top:0;font-size:16px">🎙️ Sesli Not</h2>
     <div class="note">Ses kaydı seçebilir veya mikrofonla doğrudan metin dikte edebilirsiniz. Ses dosyaları Drive klasörüne <code>ses-*.m4a</code> olarak kaydedilir ve PC botu transkriptini otomatik üretir.</div>
-    <label class="mt">Başlık<input id="vnTitle" value="${esc(pr.baslik||'Sesli Not '+today())}"></label>
+    <label class="mt">Başlık<input id="vnTitle" value="${esc(pr.baslik||'Sesli Not '+todayS())}"></label>
     <div class="row mt">
       <label style="flex:1">Esas No<input id="vnEsas" value="${esc(pr.esasNo||'')}" placeholder="2025/142"></label>
       <label style="flex:1">Müvekkil<input id="vnMuv" value="${esc(pr.muvekkil||'')}" placeholder="Müvekkil adı"></label>
