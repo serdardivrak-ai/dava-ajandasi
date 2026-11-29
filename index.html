@@ -158,6 +158,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
   <button data-v="notlar">Notlar</button>
   <button data-v="sureler">Süreler</button>
   <button data-v="veri">Veri ve senkron</button>
+  <button data-v="botlar">🤖 Botlar &amp; YZ</button>
 </nav>
 <main>
 <!-- ÖZET -->
@@ -359,6 +360,23 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
         <label>Tema<select id="theme"><option value="">Sistem</option><option value="light">Açık</option><option value="dark">Koyu</option></select></label>
       </div>
     </div>
+  </div>
+</section>
+
+<!-- BOTLAR & YZ -->
+<section id="botlar">
+  <div class="card">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><b>🤖 PC Botları &amp; Canlı Durum</b><div class="note" id="botStatusMeta">Durum henüz okunmadı (Drive klasörü bağlıysa yenileyin)</div></div>
+      <button class="btn ghost sm" id="botRefreshBtn">Durumu Yenile</button>
+    </div>
+    <div class="grid mt" id="botStatusList"></div>
+  </div>
+  <div class="card mt">
+    <div class="row" style="justify-content:space-between;align-items:center">
+      <div><b>🧠 Son YZ Komutları (Geri Alınabilir)</b><div class="note">Sesli asistan, MCP ve botlardan gelen işlemlerin tam günlüğü</div></div>
+    </div>
+    <div class="mt" id="yzCommandList"></div>
   </div>
 </section>
 </main>
@@ -2683,7 +2701,7 @@ function openNoteDialog(noteId=null,preset={}){
 }
 
 let view='ozet';
-function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,muvekkiller:renderMuvekkiller,notlar:renderNotlar,sureler:renderSureler,veri:renderVeri})[view]();renderOzet();}
+function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,muvekkiller:renderMuvekkiller,notlar:renderNotlar,sureler:renderSureler,veri:renderVeri,botlar:renderBotlar})[view]();renderOzet();}
 function setView(v){
   view=v;
   document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
@@ -5239,9 +5257,90 @@ if(statsEl)statsEl.addEventListener('click',e=>{
   setView(btn.dataset.view);
 });
 try{backfillPartiesFromDirectory();}catch(e){}
+// ---------- Adım Y5: Botlar & YZ Kontrol Paneli ----------
+const BOT_WHITELIST={
+  ajanda_botu:{ad:'UETS / Süre Botu',eylemler:['simdi_calistir','duraklat','devam_et']},
+  taraf_gorevi:{ad:'De Jure Taraf Görevi',eylemler:['simdi_calistir','duraklat','devam_et','tam_tarama']},
+  ses_notu_botu:{ad:'Ses Notu Transkripsiyon Botu',eylemler:['simdi_calistir','duraklat','devam_et']}
+};
+const BOT_EYLEM_LABELS={simdi_calistir:'Şimdi Çalıştır',duraklat:'Duraklat',devam_et:'Devam Et',tam_tarama:'Tam Tarama'};
+let botStatusCache=null;
+async function syncBotStatusFromFolder(){
+  const p=getFolderPlugin();
+  if(!p||!S.settings||!S.settings.folderUri||!p.readFile)return {ok:false,reason:'no-folder'};
+  try{
+    const r=await p.readFile({uri:S.settings.folderUri,fileName:'bot-durum.json'});
+    if(!r||!r.found||!r.content)return {ok:false,reason:'not-found'};
+    const parsed=JSON.parse(r.content);
+    botStatusCache=parsed;
+    return {ok:true,data:parsed};
+  }catch(e){return {ok:false,err:String(e.message||e)};}
+}
+async function sendBotControl(bot,eylem){
+  const spec=BOT_WHITELIST[bot];
+  if(!spec)return {ok:false,err:'Bilinmeyen bot: '+bot};
+  if(!spec.eylemler.includes(eylem))return {ok:false,err:'İzin verilmeyen eylem: '+eylem};
+  const ts=new Date().toISOString().replace(/[-:T]/g,'').slice(0,15);
+  const id='istek_'+uid();
+  const fileName=`bot-istek-${ts}-${id}.json`;
+  const payload={surum:1,id,bot,eylem,kaynak:'mobil-uygulama',olusturma:new Date().toISOString()};
+  const p=getFolderPlugin();
+  if(!p||!S.settings||!S.settings.folderUri||!p.writeFile)return {ok:false,reason:'no-folder',payload};
+  await p.writeFile({uri:S.settings.folderUri,fileName,content:JSON.stringify(payload,null,2)});
+  return {ok:true,fileName,payload};
+}
+function renderBotlar(){
+  const listEl=$('#botStatusList');
+  const metaEl=$('#botStatusMeta');
+  const cmdEl=$('#yzCommandList');
+  if(!listEl||!cmdEl)return;
+  const botsData=(botStatusCache&&botStatusCache.botlar)||{};
+  if(metaEl){
+    metaEl.textContent=botStatusCache&&botStatusCache.guncelleme
+      ?('Son gözetmen güncellemesi: '+botStatusCache.guncelleme)
+      :'Durum dosyası (bot-durum.json) henüz okunmadı.';
+  }
+  listEl.innerHTML=Object.entries(BOT_WHITELIST).map(([key,spec])=>{
+    const st=botsData[key]||{};
+    const durum=st.durum||'bilinmiyor';
+    const badge=durum==='calisiyor'?'🟢 Çalışıyor':durum==='duraklatildi'?'⏸️ Duraklatıldı':durum==='hata'?'🔴 Hata':'⚪ Beklemede';
+    const btns=spec.eylemler.map(ey=>`<button type="button" class="btn ghost sm" data-bot="${key}" data-eylem="${ey}">${BOT_EYLEM_LABELS[ey]||ey}</button>`).join(' ');
+    return `<div class="card" style="padding:10px">
+      <div class="row" style="justify-content:space-between"><b>${esc(spec.ad)}</b><span>${badge}</span></div>
+      <div class="note mt">Son çalışma: ${esc(st.sonCalisma||'—')}${st.sonOzet?' · '+esc(st.sonOzet):''}</div>
+      ${st.sonHata?`<div class="note" style="color:var(--danger)">Hata: ${esc(st.sonHata)}</div>`:''}
+      <div class="row mt" style="flex-wrap:wrap;gap:6px">${btns}</div>
+    </div>`;
+  }).join('');
+  listEl.querySelectorAll('[data-bot]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const r=await sendBotControl(btn.dataset.bot,btn.dataset.eylem);
+      if(r.ok)showToast('İstek gönderildi: '+btn.dataset.bot+' → '+(BOT_EYLEM_LABELS[btn.dataset.eylem]||btn.dataset.eylem));
+      else alertBox('İstek gönderilemedi: '+(r.err||r.reason||'Drive klasörü bağlı değil'));
+    };
+  });
+  const log=Array.isArray(S.commandLog)?S.commandLog.slice(0,50):[];
+  if(!log.length){
+    cmdEl.innerHTML='<div class="note">Henüz işlenmiş YZ komutu yok.</div>';
+  }else{
+    cmdEl.innerHTML=log.map(entry=>`<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">
+      <div><b>${esc(entry.islem||'komut')}</b> <span class="note">(${esc(entry.kaynak||'—')} · ${esc((entry.appliedAt||'').slice(0,16).replace('T',' '))})</span>${entry.undone?' <span class="note">[Geri alındı]</span>':''}</div>
+      ${entry.undone?'':`<button type="button" class="btn ghost sm" data-undo-cmd="${esc(entry.id)}">Geri Al</button>`}
+    </div>`).join('');
+    cmdEl.querySelectorAll('[data-undo-cmd]').forEach(b=>{
+      b.onclick=()=>{const u=undoCommand(b.dataset.undoCmd);if(u.ok){render();showToast('Komut geri alındı');}};
+    });
+  }
+}
+if($('#botRefreshBtn'))$('#botRefreshBtn').onclick=async()=>{
+  const r=await syncBotStatusFromFolder();
+  renderBotlar();
+  showToast(r.ok?'Bot durumları güncellendi':'bot-durum.json okunamadı');
+};
+
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
