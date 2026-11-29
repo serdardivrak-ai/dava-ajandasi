@@ -179,6 +179,109 @@ try {
   kontrol('Yedek JSON\'a girer (tam kimlik yedekte, cihazda/Drive)', backupHasKimlik === true);
 
   // kişi kartı + arşiv kuralı notu (Paket D): bu testte müvekkil kartı odaklı
+
+  // ---- E1b madde 7–10: rehber blok içeriği, önizleme, yazım, geri al, izin reddi ----
+  const rehber = await page.evaluate(async ([FAKE_TCKN, FAKE_VKN]) => {
+    const A = window.__ajanda; const S = A.S;
+    const cl = A.upsertClient({
+      ad: 'Örnek Müvekkil A', tckn: FAKE_TCKN, vkn: FAKE_VKN, mkod: 'M001', tur: 'Kişi',
+      vergiDairesi: 'Örnek Vergi Dairesi',
+      vekaletname: { noter: 'Örnek Noterlik', tarih: '2026-01-01', yevmiye: '12345' },
+      kimlikKaynak: 'elle'
+    }).client;
+    const block = A.rehberBlokOlustur(cl, '2026-11-29');
+
+    // Eklenti taklidi: findContacts / upsertAjandaBlock / restoreNote / createContact
+    const kayitlar = {
+      '100': { ad: 'Örnek Müvekkil A', accountType: 'com.google', not: 'KULLANICI NOTU — korunmalı', email: 'ornek@example.test' },
+      '200': { ad: 'Örnek Müvekkil A', accountType: 'com.android', not: '', email: '' }
+    };
+    let izinVer = true;
+    const etiketBAS = A.REHBER_BLOK_BAS, etiketSON = A.REHBER_BLOK_SON;
+    window.Capacitor = { Plugins: { ContactsReader: {
+      checkPermissions: async () => izinVer ? { contacts: 'granted', contactsYazma: 'granted' } : { contacts: 'denied', contactsYazma: 'denied' },
+      requestPermissions: async () => ({ contacts: 'denied', contactsYazma: 'denied' }),
+      findContacts: async ({ name }) => ({
+        contacts: Object.entries(kayitlar).filter(([, v]) => v.ad.includes(name)).map(([id, v]) => ({
+          rawContactId: id, ad: v.ad, accountType: v.accountType, not: v.not, email: v.email
+        }))
+      }),
+      upsertAjandaBlock: async ({ rawContactId, block: icerik }) => {
+        const oncekiNot = String(kayitlar[rawContactId]?.not || '');
+        const yeniNot = oncekiNot + '\n\n' + etiketBAS + '\n' + icerik + '\n' + etiketSON;
+        kayitlar[rawContactId].not = yeniNot;
+        return { oncekiNot, yeniNot };
+      },
+      restoreNote: async ({ rawContactId, note }) => { kayitlar[rawContactId].not = String(note || ''); return { geriYazilan: note }; },
+      createContact: async (o) => ({ created: true, ad: o.name })
+    } } };
+
+    const on = await A.rehberOnizleme();
+    const satir = on.rows.find(r => r.clientId === cl.id) || {};
+    const yaz = await A.rehberIsele(on.rows.map(r => ({ ...r, secili: r.clientId === cl.id })));
+    const notSonrasi = String(kayitlar['100'].not || '');
+    const gunluk = (S.settings.rehberGunlugu || [])[0] || {};
+    const yedekGunluk = JSON.stringify(A.exportBackupObj()).includes('rehberGunlugu');
+    const geri = await A.rehberGeriAl();
+    const notGeri = String(kayitlar['100'].not || '');
+
+    // Çok eşleşme: eşleşme 'cok', rawContactId boş → yazım reddedilir
+    const cokEslesme = A.rehberEslesme({ ad: 'Örnek Müvekkil A' }, [
+      { rawContactId: '100', ad: 'Örnek Müvekkil A', accountType: 'com.google', email: 'a@example.test' },
+      { rawContactId: '200', ad: 'Örnek Müvekkil A', accountType: 'com.google', email: 'b@example.test' }
+    ]);
+    const cokYazim = await A.rehberIsele([{ ad: 'Örnek Müvekkil A', secili: true, eslesme: 'cok', rawContactId: '', block: 'x' }]);
+
+    // İzin reddi: önizleme ve yazım hiçbir kişiye yazmaz
+    izinVer = false;
+    const redOn = await A.rehberOnizleme();
+    const redYaz = await A.rehberIsele([{ ad: 'Örnek Müvekkil A', secili: true, eslesme: 'tek', rawContactId: '100', block: 'YAZILMAMALI' }]);
+
+    return {
+      block,
+      eslesme: satir.eslesme,
+      rawContactId: satir.rawContactId,
+      yeniKisiVarsayilan: satir.yeniKisi,
+      onOk: on.ok,
+      yazOk: yaz.ok,
+      kullaniciNotKorundu: notSonrasi.includes('KULLANICI NOTU — korunmalı'),
+      blokIcinde: notSonrasi.includes(etiketBAS) && notSonrasi.includes(etiketSON),
+      blokCikar: A.rehberBlokCikar(notSonrasi),
+      gunlukAd: gunluk.ad,
+      gunlukOncekiNot: gunluk.oncekiNot,
+      yedekGunluk,
+      geriOk: geri.ok,
+      notGeri,
+      cokEslesme: cokEslesme.eslesme,
+      cokRaw: cokEslesme.secilen ? 'var' : '',
+      cokYazOk: cokYazim.ok,
+      redOn: { ok: redOn.ok, denied: redOn.denied },
+      redYaz: { ok: redYaz.ok, denied: redYaz.denied },
+      redNot: kayitlar['100'].not
+    };
+  }, [FAKE_TCKN, FAKE_VKN]);
+
+  kontrol('E1b-7 blok: Müvekkil kodu / TCKN / Vergi dairesi / Vekâletname / Güncelleme var',
+    /Müvekkil kodu: M001/.test(rehber.block) && rehber.block.includes('TCKN: ' + FAKE_TCKN) &&
+    rehber.block.includes('Vergi dairesi: Örnek Vergi Dairesi') && rehber.block.includes('Vekâletname:') &&
+    /Güncelleme: \d{4}-\d{2}-\d{2}/.test(rehber.block));
+  kontrol('E1b-7 blok: dava/karşı taraf bilgisi YOK',
+    !/Dava:|Karşı|Esas No|2026\/100/.test(rehber.block));
+  kontrol('E1b-8 önizleme: tek eşleşme, com.google tercih, yeni kişi varsayılan kapalı',
+    rehber.onOk && rehber.eslesme === 'tek' && rehber.rawContactId === '100' && rehber.yeniKisiVarsayilan === false);
+  kontrol('E1b-8 yazım: seçilen kişiye blok yazıldı, kullanıcı notu korundu',
+    rehber.yazOk && rehber.kullaniciNotKorundu && rehber.blokIcinde);
+  kontrol('E1b-7/8 blok yalnız etiketler arasında değişir (blok geri okunur)',
+    rehber.blokCikar.includes('TCKN: ' + FAKE_TCKN));
+  kontrol('E1b-9 geri alma günlüğü tutulur ve yedeğe dahil edilir',
+    rehber.gunlukAd === 'Örnek Müvekkil A' && typeof rehber.gunlukOncekiNot === 'string' && rehber.yedekGunluk);
+  kontrol('E1b-9 son işlemi geri al: eski not birebir geri yazılır',
+    rehber.geriOk && rehber.notGeri === 'KULLANICI NOTU — korunmalı');
+  kontrol('E1b-8 çok eşleşmede kullanıcı seçimi gerekir (yazılmaz)',
+    rehber.cokEslesme === 'cok' && rehber.cokRaw === '' && rehber.cokYazOk === false);
+  kontrol('E1b-10 izin reddinde uygulama çalışmaya devam eder, hiçbir kişi değişmez',
+    rehber.redOn.ok === false && rehber.redOn.denied === true &&
+    rehber.redYaz.ok === false && rehber.redYaz.denied === true && !rehber.redNot.includes('YAZILMAMALI'));
 } finally { await browser.close(); }
 
 console.log(hata ? `\nKALDI: ${hata}` : `\nTüm E1b kontrolleri geçti. (sahte TCKN=10000000146, sahte VKN=1234567890)`);
