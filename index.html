@@ -177,6 +177,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     <input id="caseQ" placeholder="Mahkeme, esas no, kod, taraf ara" style="flex:1;min-width:200px">
     <select id="caseKind"><option value="">Tümü</option><option value="ceza">Ceza</option><option value="hukuk">Hukuk</option><option value="icra">İcra</option></select>
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="caseMissingParties"> Taraf bilgisi eksik dosyalar</label>
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="caseKapsamDisi"> Kapsam dışı dosyalar</label>
   </div>
   <div class="grid" id="caseList"></div>
 </section>
@@ -1377,6 +1378,7 @@ function itemRow(it,opts={}){
   if(chk&&!it.done)tag+='<span class="tag red">Kontrol et</span>';
   if(noDead)tag+='<span class="tag">Süre yok</span>';
   if(it.missingFromSource)tag+='<span class="tag">Kaynakta artık yok</span>';
+  if(it.kapsamDisi)tag+='<span class="tag" style="opacity:.7">kapsam dışı</span>';
   if(isRealDeadline(it)&&!it.done&&left!==null){
     tag+=left<0?'<span class="tag red">süresi geçti</span>':left<=3?`<span class="tag red">${left===0?'bugün':left+' gün'}</span>`:left<=7?`<span class="tag amber">${left} gün</span>`:'';
   }
@@ -1621,10 +1623,13 @@ function renderTakvim(){
 }
 
 function renderDavalar(){
-  const q=norm($('#caseQ').value),kd=$('#caseKind').value,missingOnly=Boolean($('#caseMissingParties')&&$('#caseMissingParties').checked),t=todayS();
-  const missingCount=Object.values(S.cases).filter(c=>{normalizeCaseObj(c);return !((c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim()));}).length;
+  const q=norm($('#caseQ').value),kd=$('#caseKind').value,missingOnly=Boolean($('#caseMissingParties')&&$('#caseMissingParties').checked),showKapsamDisi=Boolean($('#caseKapsamDisi')&&$('#caseKapsamDisi').checked),t=todayS();
+  const missingCount=Object.values(S.cases).filter(c=>{normalizeCaseObj(c);if(c.kapsamDisi)return false;return !((c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim()));}).length;
   const cbLabel=document.querySelector('#caseMissingParties')&&document.querySelector('#caseMissingParties').closest('label');
   if(cbLabel){cbLabel.lastChild.textContent=' Taraf bilgisi eksik ('+missingCount+')';}
+  const kdLabel=document.querySelector('#caseKapsamDisi')&&document.querySelector('#caseKapsamDisi').closest('label');
+  const kdCount=Object.values(S.cases).filter(c=>c&&c.kapsamDisi).length;
+  if(kdLabel){kdLabel.lastChild.textContent=' Kapsam dışı ('+kdCount+')';}
   const arr=Object.entries(S.cases).map(([k,c])=>{
     normalizeCaseObj(c);
     const its=S.items.filter(i=>i.caseKey===k);
@@ -1634,13 +1639,15 @@ function renderDavalar(){
     const searchHay=[c.court,c.no,c.code,c.client,c.opponent,caseVekalet(c),c.subject,...c.parties.map(p=>p.ad),...c.otherParties.map(p=>p.ad)].join(' ');
     return {k,c,its,next,open,hasParties,kind:caseType(c.court),searchHay};
   })
-   .filter(x=>(!kd||x.kind===kd)&&(!missingOnly||!x.hasParties)&&(!q||norm(x.searchHay).includes(q)))
+   .filter(x=>(!kd||x.kind===kd)&&(!missingOnly||!x.hasParties)&&(!q||norm(x.searchHay).includes(q))&&(!x.c.kapsamDisi||showKapsamDisi))
    .sort((a,b)=>((a.next||a.open[0]||{date:'9999'}).date||'9999').localeCompare((b.next||b.open[0]||{date:'9999'}).date||'9999'));
   $('#caseList').innerHTML=arr.length?arr.map(x=>{
     try{
       const partySum=casePartySummary(x.c);
       const ct=x.kind;
       let mismatchNote='';
+      const dejureFark=Array.isArray(x.c.dejureFark)?x.c.dejureFark.join(', '):'';
+      const dejureTarafYok=Boolean(x.c.dejureTarafYok);
       if(!x.hasParties && S.directory && Array.isArray(S.directory.items)){
         const sameNo=S.directory.items.filter(e=>String(e.no||'').trim()===String(x.c.no||'').trim() && !courtsMatch(e.court,x.c.court));
         if(sameNo.length)mismatchNote='Rehberde aynı esas no farklı mahkemeyle var: '+sameNo[0].court;
@@ -1655,6 +1662,8 @@ function renderDavalar(){
       <div class="note">E. ${esc(x.c.no||'—')} · <span class="tag type-${ct}">${badgeLabel}</span></div>
       ${partySum?`<div style="font-size:13px;margin-top:4px">${esc(partySum)}</div>`:''}
       ${mismatchNote?`<div class="note" style="margin-top:4px">${esc(mismatchNote)}</div>`:''}
+      ${dejureFark?`<div class="note" style="margin-top:4px"><span class="tag amber">De Jure ile farklı: ${esc(dejureFark)}</span></div>`:''}
+      ${dejureTarafYok?`<div class="note" style="margin-top:4px">De Jure'de taraf kaydı yok (UYAP senkronu eski)</div>`:''}
       <div class="mt" style="font-size:13px">${nextHtml}${openHtml? (x.next?'<br>':'')+openHtml:''}</div></div>`;
     }catch(e){
       return `<div class="card case">Bu kayıt gösterilemedi</div>`;
@@ -1745,7 +1754,7 @@ function setView(v){
 /* ---------- Diyaloglar ---------- */
 const dlg=$('#dlg');
 function alertBox(msg){$('#dlgBody').innerHTML=`<p>${esc(msg)}</p><div class="row"><button class="btn" data-close>Tamam</button></div>`;dlg.showModal();}
-function confirmBox(msg,yes){$('#dlgBody').innerHTML=`<p>${esc(msg)}</p><div class="row"><button class="btn danger" id="cfYes">Evet</button><button class="btn ghost" data-close>Vazgeç</button></div>`;dlg.showModal();$('#cfYes').onclick=()=>{dlg.close();yes();};}
+function confirmBox(msg,yes){$('#dlgBody').innerHTML=`<p>${esc(msg)}</p><div class="row"><button class="btn danger" id="cfYes">Evet</button><button class="btn ghost" data-close>Vazgeç</button></div>`;if(!dlg.open)dlg.showModal();$('#cfYes').onclick=()=>{dlg.close();yes();};}
 function editItem(id){
   const it=id?S.items.find(i=>i.id===id):{type:'durusma',date:selDay||todayS(),time:'10:00',title:'',court:'',no:'',notes:''};
   if(!it)return;
@@ -1853,6 +1862,15 @@ function openCase(k,editIdx=-1){
   $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(c.court)}${c.code?` <span class="code-badge">${esc(c.code)}</span>`:''}</h2>
   <div class="note">Esas no ${esc(c.no||'—')} · ${kindOf(c.court)}${vek?' · <b>'+esc(vek)+'</b>':''}</div>
   ${bridgeRowHtml(c.court,c.no)}
+  ${c.dejure?`<div class="note mt">De Jure: ${esc(c.dejure.uyapDurumu||'')} · son senkron ${esc(shortDate(String(c.dejure.sonSenkron||'').slice(0,10)))}${Array.isArray(c.dejure.vekiller)&&c.dejure.vekiller.length?' · '+c.dejure.vekiller.map(v=>'<b>'+esc(v.ad||'')+'</b>').join(', '):''}</div>`:''}
+  ${c.dejureTarafYok?`<div class="note">De Jure'de taraf kaydı yok (UYAP senkronu eski)</div>`:''}
+  ${Array.isArray(c.dejureFark)&&c.dejureFark.length?`<div class="note"><span class="tag amber">De Jure ile farklı: ${esc(c.dejureFark.join(', '))}</span></div>`:''}
+  ${c.dejure?`<details class="mt rep-details"><summary>De Jure'deki hali ▸</summary>
+    <div class="note">Müvekkil: ${(c.dejure.parties.muvekkiller||[]).map(m=>esc(m.ad)+' ('+esc(m.sifat)+')').join(', ')||'—'}</div>
+    <div class="note">Karşı: ${(c.dejure.parties.karsiTaraf||[]).map(m=>esc(m.ad)+' ('+esc(m.sifat)+')').join(', ')||'—'}</div>
+    <div class="note">Diğer: ${(c.dejure.parties.digerTaraflar||[]).map(m=>esc(m.ad)+' ('+esc(m.sifat)+')').join(', ')||'—'}</div>
+    <div class="row mt"><button class="btn ghost sm" id="cDejureUse">De Jure'dekini kullan</button></div>
+  </details>`:''}
 
   <div class="mt">
     <b style="font-size:13px">Taraflar</b>
@@ -2010,6 +2028,19 @@ function openCase(k,editIdx=-1){
   $('#cSave').onclick=()=>{readMeta();save();dlg.close();render();};
   $('#cAdd').onclick=()=>{readMeta();save();editItem(null);$('#eCourt').value=c.court;$('#eNo').value=c.no;};
   $('#cDel').onclick=()=>confirmBox('Dosya ve içindeki '+its.length+' kayıt silinsin mi?',()=>{delete S.cases[k];S.items=S.items.filter(i=>i.caseKey!==k);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+  if($('#cDejureUse'))$('#cDejureUse').onclick=()=>confirmBox('De Jure taraf listesi uygulansın mı?',()=>{try{readMeta();}catch(e){}
+    const dj=c.dejure&&c.dejure.parties?c.dejure.parties:{};
+    const parties=[];
+    for(const m of (dj.muvekkiller||[]))if(m&&m.ad)parties.push({ad:String(m.ad).normalize('NFC').trim(),rol:normalizeRole(m.sifat||''),muvekkil:true});
+    for(const k2 of (dj.karsiTaraf||[]))if(k2&&k2.ad)parties.push({ad:String(k2.ad).normalize('NFC').trim(),rol:normalizeRole(k2.sifat||''),muvekkil:false});
+    const otherParties=(dj.digerTaraflar||[]).map(d=>({ad:String(d.ad||'').normalize('NFC').trim(),rol:normalizeRole(d.sifat||''),muvekkil:false})).filter(d=>d.ad);
+    c.parties=parties;
+    c.otherParties=otherParties;
+    if(c.dejure.kullaniciUnvan)c.vekalet=c.dejure.kullaniciUnvan;
+    syncCaseLegacyFields(c);
+    delete c.dejureFark;
+    save();render();openCase(k);
+  });
 }
 
 /* ---------- Dışa aktarma ---------- */
@@ -3481,6 +3512,92 @@ function importAutoDeadlines(input,opts={}){
     }
   }
 
+  // De Jure tarafları (yeni üst anahtar)
+  let tarafSayi=0;
+  if(Array.isArray(data.taraflar)){
+    for(const tr of data.taraflar){
+      if(!tr||typeof tr!=='object')continue;
+      const court=String(tr.mahkeme||'').normalize('NFC').trim();
+      const no=String(tr.esasNo||'').trim();
+      if(!court||!no)continue;
+      const candidates=Object.entries(S.cases).map(([k,c])=>({...c,_key:k}));
+      const found=findMatchingRecord(court,no,candidates);
+      if(found.status!=='exact'&&found.status!=='fuzzy')continue;
+      const c=S.cases[found.match._key];
+      if(!c)continue;
+      if(tr.tarafDurumu==='bos'){
+        c.dejureTarafYok=true;
+        delete c.dejureFark;
+      }else{
+        delete c.dejureTarafYok;
+        const parties=[];
+        for(const m of (Array.isArray(tr.muvekkiller)?tr.muvekkiller:[])){
+          if(m&&m.ad)parties.push({ad:String(m.ad).normalize('NFC').trim(),rol:normalizeRole(m.sifat||''),muvekkil:true});
+        }
+        for(const k of (Array.isArray(tr.karsiTaraf)?tr.karsiTaraf:[])){
+          if(k&&k.ad)parties.push({ad:String(k.ad).normalize('NFC').trim(),rol:normalizeRole(k.sifat||''),muvekkil:false});
+        }
+        const otherParties=(Array.isArray(tr.digerTaraflar)?tr.digerTaraflar:[]).map(d=>({ad:String(d.ad||'').normalize('NFC').trim(),rol:normalizeRole(d.sifat||''),muvekkil:false})).filter(d=>d.ad);
+        const entry={code:'',court:c.court,no:c.no,vekalet:String(tr.kullaniciUnvan||'').trim(),parties,otherParties,takip:'',uyapStatus:'',source:''};
+        const res=applyDirectoryEntryToCase(c,entry);
+        if(res&&Array.isArray(res.diffs)&&res.diffs.length){c.dejureFark=res.diffs.slice();}else{delete c.dejureFark;}
+        c.dejure={
+          uyapDurumu:tr.uyapDurumu,
+          sonSenkron:tr.sonSenkron,
+          vekiller:Array.isArray(tr.vekiller)?tr.vekiller.slice():[],
+          parties:{muvekkiller:tr.muvekkiller||[],karsiTaraf:tr.karsiTaraf||[],digerTaraflar:tr.digerTaraflar||[]},
+          kullaniciUnvan:tr.kullaniciUnvan||''
+        };
+      }
+      tarafSayi++;
+    }
+    S.dejureTaraflar={guncellendi:data.uretim,sayi:tarafSayi};
+  }
+
+  // Kapsam dışı temizlik
+  if(Array.isArray(data.kapsamDisi)){
+    const inList=new Set(data.kapsamDisi.map(x=>String(x&&x.mahkeme||'').trim()+'|'+String(x&&x.esasNo||'').trim()));
+    // clear previous marks not in new list
+    for(const c of Object.values(S.cases)){
+      if(c.kapsamDisi && !inList.has(String(c.court||'').trim()+'|'+String(c.no||'').trim())){
+        delete c.kapsamDisi;
+      }
+    }
+    for(const it of S.items){
+      if(it.kapsamDisi){
+        const c=it.caseKey&&S.cases[it.caseKey];
+        if(!c||!c.kapsamDisi)delete it.kapsamDisi;
+      }
+    }
+    let removed=0,kept=0,hidden=0;
+    for(const kd of data.kapsamDisi){
+      if(!kd||typeof kd!=='object')continue;
+      const court=String(kd.mahkeme||'').normalize('NFC').trim();
+      const no=String(kd.esasNo||'').trim();
+      if(!court||!no)continue;
+      const candidates=Object.entries(S.cases).map(([k,c])=>({...c,_key:k}));
+      const found=findMatchingRecord(court,no,candidates);
+      if(found.status!=='exact'&&found.status!=='fuzzy')continue;
+      const c=S.cases[found.match._key];
+      if(!c)continue;
+      c.kapsamDisi=true;
+      hidden++;
+      const toRemove=[];
+      for(const it of S.items){
+        if(it.caseKey===found.match._key && it.otomatik){
+          const touched = Boolean(it.done) || Boolean(it.confirmed) || (Array.isArray(it.actions)&&it.actions.length>0) || (it.userEditedFields&&Object.keys(it.userEditedFields).length>0) || it.src!=='otomatik';
+          if(touched){ it.kapsamDisi=true; kept++; }
+          else { toRemove.push(it.id); }
+        }
+      }
+      for(const id of toRemove){
+        S.items=S.items.filter(x=>x.id!==id);
+        removed++;
+      }
+    }
+    pushLog(`Kapsam dışı: ${removed} kayıt kaldırıldı, ${kept} kayıt korundu (işlem var), ${hidden} dava gizlendi`);
+  }
+
   const label=opts.sourceLabel||'Otomatik süreler';
   pushLog(`${label}: ${rep.added} eklendi, ${rep.updated} güncellendi, ${rep.mergedHearings} duruşma eşleşti, ${rep.missing} kaynakta artık yok`);
   save();
@@ -3786,7 +3903,7 @@ document.addEventListener('click',e=>{
 $('#prevM').onclick=()=>{calM.setMonth(calM.getMonth()-1);renderTakvim();};
 $('#nextM').onclick=()=>{calM.setMonth(calM.getMonth()+1);renderTakvim();};
 $('#todayM').onclick=()=>{calM=new Date();calM.setDate(1);selDay=todayS();renderTakvim();};
-$('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
+$('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#caseKapsamDisi').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
 initRegimeSelectors();
 ['sStart','sN','sUnit','sLaw','sHmk103Reason'].forEach(id=>{const el=$('#'+id);if(el)el.addEventListener('input',calcPreview);});
 ['sIyukTekMahkeme','sIyukIvedi'].forEach(id=>{const el=$('#'+id);if(el)el.addEventListener('change',calcPreview);});

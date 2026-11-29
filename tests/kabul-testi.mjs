@@ -2487,6 +2487,211 @@ sayfa.removeListener('pageerror', () => {});
   });
   kontrol('Davalar: eksik taraf sayacı', label.includes('Taraf bilgisi eksik (1)'), JSON.stringify({ label }));
 }
+// --- dejure taraflar testleri ---
+// 1) De Jure taraflar: boş davayı doldurur
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hazir', kullaniciUnvan: 'Davacı Vekili', muvekkiller: [{ ad: 'Müvekkil Ad', sifat: 'Davacı' }], karsiTaraf: [{ ad: 'Karşı Ad', sifat: 'Davalı' }], digerTaraflar: [{ ad: 'Diğer Ad', sifat: 'Asli Müdahil' }], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importAutoDeadlines(data);
+    const c = S.cases[ck];
+    return { muv: c.parties.find(p => p.muvekkil), karsi: c.parties.find(p => !p.muvekkil), other: c.otherParties[0], vek: c.vekalet };
+  });
+  kontrol('De Jure taraflar: boş davayı doldurur', r.muv && r.muv.muvekkil === true && r.karsi && r.karsi.muvekkil === false && r.other && r.vek === 'Davacı Vekili', JSON.stringify(r));
+}
+
+// 2) De Jure taraflar: dolu taraflar ezilmez, fark işaretlenir
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [{ ad: 'Eski Müvekkil', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], client: '', opponent: '', vekalet: 'Eski Vekil', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hazir', kullaniciUnvan: 'Yeni Vekil', muvekkiller: [{ ad: 'Yeni Müvekkil', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importAutoDeadlines(data);
+    const c = S.cases[ck];
+    return { parties: c.parties, fark: c.dejureFark };
+  });
+  kontrol('De Jure taraflar: dolu taraflar ezilmez, fark işaretlenir', r.parties.length === 1 && r.parties[0].ad === 'Eski Müvekkil' && Array.isArray(r.fark) && r.fark.includes('taraflar'), JSON.stringify(r));
+}
+
+// 3) De Jure taraflar: davası olmayan kayıt yeni dava açmaz
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const before = Object.keys(S.cases).length;
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'Yok Mahkeme', esasNo: '2026/999', tarafDurumu: 'hazir', kullaniciUnvan: 'Vekil', muvekkiller: [{ ad: 'X', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importAutoDeadlines(data);
+    return { before, after: Object.keys(S.cases).length };
+  });
+  kontrol('De Jure taraflar: davası olmayan kayıt yeni dava açmaz', r.after === r.before, JSON.stringify(r));
+}
+
+// 4) De Jure taraflar: belirsiz eşleşmede dokunulmaz
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck1 = A.caseKey('İstanbul 1. Asliye Hukuk Mahkemesi', '2026/9');
+    const ck2 = A.caseKey('İstanbul 2. Asliye Hukuk Mahkemesi', '2026/9');
+    S.cases[ck1] = { court: 'İstanbul 1. Asliye Hukuk Mahkemesi', no: '2026/9', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    S.cases[ck2] = { court: 'İstanbul 2. Asliye Hukuk Mahkemesi', no: '2026/9', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'Asliye Hukuk Mahkemesi', esasNo: '2026/9', tarafDurumu: 'hazir', kullaniciUnvan: 'Vekil', muvekkiller: [{ ad: 'X', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importAutoDeadlines(data);
+    return { p1: S.cases[ck1].parties.length, p2: S.cases[ck2].parties.length };
+  });
+  kontrol('De Jure taraflar: belirsiz eşleşmede dokunulmaz', r.p1 === 0 && r.p2 === 0, JSON.stringify(r));
+}
+
+// 5) De Jure taraflar: tarafDurumu bos ise not gösterilir
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'bos', kullaniciUnvan: '', muvekkiller: [], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importAutoDeadlines(data);
+    const c = S.cases[ck];
+    return { tarafsiz: !!c.dejureTarafYok };
+  });
+  kontrol('De Jure taraflar: tarafDurumu bos ise not gösterilir', r.tarafsiz, JSON.stringify(r));
+}
+
+// 6) De Jure'dekini kullan: taraflar De Jure'den kurulur
+{
+  const r = await sayfa.evaluate(async () => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [{ ad: 'Eski', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], client: '', opponent: '', vekalet: 'Eski', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '', dejureFark: ['taraflar'], dejure: { uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z', vekiller: [], parties: { muvekkiller: [{ ad: 'Yeni', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [] }, kullaniciUnvan: 'Yeni Vekil' } };
+    A.setView('davalar');
+    const card = document.querySelector(`[data-case="${ck}"]`);
+    if (card) card.click();
+    await new Promise(res => setTimeout(res, 50));
+    const btn = document.querySelector('#cDejureUse');
+    if (btn) btn.click();
+    await new Promise(res => setTimeout(res, 50));
+    const cf = document.querySelector('#cfYes');
+    if (cf) cf.click();
+    await new Promise(res => setTimeout(res, 50));
+    const c = S.cases[ck];
+    return { parties: c.parties, fark: c.dejureFark };
+  });
+  kontrol("De Jure'dekini kullan: taraflar De Jure'den kurulur", r.parties.length === 1 && r.parties[0].ad === 'Yeni' && r.fark === undefined, JSON.stringify(r));
+}
+
+// 7) Kapsam dışı: dokunulmamış otomatik kayıt kaldırılır
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    S.items.push({ id: 'a1', autoId: 'A1', type: 'sure', date: '2027-01-01', title: 'T', court: 'M', no: '2026/1', caseKey: ck, done: false, otomatik: true, src: 'otomatik', confirmed: false, userEditedFields: {} });
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], kapsamDisi: [{ mahkeme: 'M', esasNo: '2026/1' }] };
+    A.importAutoDeadlines(data);
+    return { remaining: S.items.filter(i => i.id === 'a1').length };
+  });
+  kontrol('Kapsam dışı: dokunulmamış otomatik kayıt kaldırılır', r.remaining === 0, JSON.stringify(r));
+}
+
+// 8) Kapsam dışı: işlem/teyit/düzenleme olan kayıt kalır ve işaretlenir
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    S.items.push({ id: 'a2', autoId: 'A2', type: 'sure', date: '2027-01-01', title: 'T', court: 'M', no: '2026/1', caseKey: ck, done: true, otomatik: true, src: 'otomatik', confirmed: false, userEditedFields: {} });
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], kapsamDisi: [{ mahkeme: 'M', esasNo: '2026/1' }] };
+    A.importAutoDeadlines(data);
+    const it = S.items.find(i => i.id === 'a2');
+    return { kept: !!it, marked: !!(it && it.kapsamDisi) };
+  });
+  kontrol('Kapsam dışı: işlem/teyit/düzenleme olan kayıt kalır ve işaretlenir', r.kept && r.marked, JSON.stringify(r));
+}
+
+// 9) Kapsam dışı: elle kayıt etkilenmez
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    S.items.push({ id: 'm1', type: 'sure', date: '2027-01-01', title: 'Manuel', court: 'M', no: '2026/1', caseKey: ck, done: false, otomatik: false, src: 'elle' });
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], kapsamDisi: [{ mahkeme: 'M', esasNo: '2026/1' }] };
+    A.importAutoDeadlines(data);
+    return { kept: S.items.some(i => i.id === 'm1') };
+  });
+  kontrol('Kapsam dışı: elle kayıt etkilenmez', r.kept, JSON.stringify(r));
+}
+
+// 10) Kapsam dışı: dava gizlenir, filtreyle görünür, eksik taraf sayacına girmez
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], kapsamDisi: [{ mahkeme: 'M', esasNo: '2026/1' }] };
+    A.importAutoDeadlines(data);
+    A.setView('davalar');
+    const defaultCount = document.querySelectorAll('#caseList .case').length;
+    const cb = document.querySelector('#caseKapsamDisi');
+    if (cb) { cb.checked = true; cb.dispatchEvent(new Event('change')); }
+    const filteredCount = document.querySelectorAll('#caseList .case').length;
+    const missingLabel = (document.querySelector('#caseMissingParties') && document.querySelector('#caseMissingParties').closest('label')) ? document.querySelector('#caseMissingParties').closest('label').textContent : '';
+    return { defaultCount, filteredCount, missingLabel };
+  });
+  kontrol('Kapsam dışı: dava gizlenir, filtreyle görünür, eksik taraf sayacına girmez', r.defaultCount === 0 && r.filteredCount === 1 && !r.missingLabel.includes('(1)'), JSON.stringify(r));
+}
+
+// 11) Kapsam dışı: listeden çıkınca işaret kalkar
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const d1 = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], kapsamDisi: [{ mahkeme: 'M', esasNo: '2026/1' }] };
+    A.importAutoDeadlines(d1);
+    const d2 = { surum: 1, uretim: '2026-11-28T11:00:00.000Z', kayitlar: [], kapsamDisi: [] };
+    A.importAutoDeadlines(d2);
+    const c = S.cases[ck];
+    return { caseMarked: !!c.kapsamDisi };
+  });
+  kontrol('Kapsam dışı: listeden çıkınca işaret kalkar', r.caseMarked === false, JSON.stringify(r));
+}
+
+// 12) Eski bot dosyası (taraflar/kapsamDisi yok) eskisi gibi içe alınır
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [{ id: 'K1', mahkeme: 'M', esasNo: '2026/1', durum: 'hesaplandi', sonGun: '2027-01-01', tebligTarihi: '2026-12-01', sure: 1, birim: 'hafta', rejim: 'HMK', islem: 'İş' }] };
+    const rep = A.importAutoDeadlines(data);
+    return { added: rep.added, noErr: !rep.err };
+  });
+  kontrol('Eski bot dosyası (taraflar/kapsamDisi yok) eskisi gibi içe alınır', r.noErr && r.added === 1, JSON.stringify(r));
+}
+EOF
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
