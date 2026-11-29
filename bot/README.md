@@ -80,6 +80,30 @@ Dosya aynı klasörde geçici dosyaya yazılıp atomik olarak değiştirilir; ta
 Varsayılan hedef `bot/cikti/otomatik-sureler.json` (depoya girmez). Canlı hedef:
 `G:\Drive'ım\Büro\Ajanda verisi\otomatik-sureler.json`.
 
+## Taraf rehberi (Paket F)
+
+`dava-taraflari.csv` artık bulut zamanlanmış göreviyle Drive kartlarından değil, ajanda botunun
+De Jure'den getirdiği `otomatik-sureler.json` → `taraflar` alanından üretilir. Drive Büro kartları
+yalnız `Mkod`, `Kart`, `Klasör` için ek bilgidir; kaynak tek ve güncel olmalıdır.
+
+```powershell
+C:\Python314\python.exe -I bot\taraf_rehberi.py --sureler "G:\Drive'ım\Büro\Ajanda verisi\otomatik-sureler.json" --arsiv-listesi "G:\Drive'ım\Büro\Ajanda verisi\Dava_Arsiv_Listesi.tsv" --cikti "G:\Drive'ım\Büro\Ajanda verisi\dava-taraflari.csv"
+```
+
+`run_ajanda_botu.ps1` turun sonunda aynı çağrıyı otomatik yapar (klasör, `--cikti` yolundan türetilir).
+İlk 11 sütun uygulamanın okuduğu ad ve sırayla korunur; sona `Aktif, Mkod, Kart, Klasör,
+Müvekkil Tür, Müvekkil TCKN, Müvekkil VKN, Vergi Dairesi, Vekâletname, Kimlik Durumu` eklenir.
+Bir satır bir dosyadır (mahkeme + esas tekil); birden çok müvekkil ` ; ` ile yazılır.
+Kimlik sütunları yalnız aktif dosyalarda ve `--kimlik` (E2 çıktısı) verilmişse dolar.
+Aktif kuralı: UYAP durumu `Karara Çıkmış`/`Kapalı`/`Arşivde` ile başlıyorsa arşiv; ancak o dosyada
+son günü geçmemiş süre veya ileri tarihli duruşma varsa yine aktiftir (Türkçe harf duyarsız).
+
+Yazım geçici dosyaya yapılıp atomik olarak değiştirilir; klasörde tek kopya kalır. Önceki çıktıya
+göre satır sayısı %10'dan fazla düşerse dosya yazılmaz ve çıkış kodu `3` döner. `--kuru` hiçbir
+dosyaya yazmaz, yalnız özet basar (satır/aktif/arşiv; ad yok). `Dava_Arsiv_Listesi.tsv` bulunamazsa
+betik hata verir ve çıktıyı değiştirmez; dosya adları eşleşmezse ilgili alanlar boş kalır (uydurma yok).
+06:47 bulut görevinin kapatılması bu paketin işi değildir; canlıya alınırken kullanıcıya sorulur.
+
 ## Çalıştırma
 
 ```powershell

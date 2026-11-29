@@ -1,0 +1,175 @@
+"""bot/taraf_rehberi.py için uçtan uca testler (uydurma fixture'lar)."""
+
+from __future__ import annotations
+
+import csv
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import taraf_rehberi as tr  # noqa: E402
+
+
+BUGUN = "2026-11-29"
+
+
+def _sureler_fixture() -> dict:
+    """Dört uydurma dosya: açık, arşiv+açık süre, arşiv+geçmiş süre, çok müvekkilli."""
+    return {
+        "surum": 1,
+        "uretim": "2026-11-28T20:00:00+03:00",
+        "kayitlar": [
+            {"mahkeme": "Örnek 1. Asliye Hukuk Mahkemesi", "esasNo": "2026/5", "sonGun": "2026-12-15", "durum": "hesaplandi"},
+            {"mahkeme": "Örnek 2. İş Mahkemesi", "esasNo": "2026/77", "sonGun": "2026-10-01", "durum": "hesaplandi"},
+            {"mahkeme": "Örnek 3. Asliye Ceza Mahkemesi", "esasNo": "2026.88", "durum": "durusma", "tarih": "2027-01-10"},
+        ],
+        "taraflar": [
+            {
+                "mahkeme": "Örnek 1. Asliye Hukuk Mahkemesi", "esasNo": "2026/5",
+                "uyapDurumu": "Açık", "takip": "Aktif", "dosyaTuru": "Hukuk Dava Dosyası",
+                "muvekkiller": [{"ad": "Örnek Müvekkil A.Ş.", "sifat": "Davacı"}],
+                "karsiTaraf": [{"ad": "Örnek Karşı Ltd.", "sifat": "Davalı"}],
+                "digerTaraflar": [{"ad": "Örnek Üçüncü", "sifat": "Fer'i Müdahil"}],
+                "vekiller": [{"ad": "Av. Örnek Vekil", "buro": True, "temsil": []}],
+            },
+            {
+                "mahkeme": "ÖRNEK 2 İŞ MAH.", "esasNo": "2026/77",
+                "uyapDurumu": "KARARA ÇIKMIŞ", "takip": "Arşiv",
+                "muvekkiller": [{"ad": "Ali Örnek", "sifat": "Davacı"}],
+                "karsiTaraf": [], "digerTaraflar": [], "vekiller": [],
+            },
+            {
+                "mahkeme": "Örnek 3. Asliye Ceza Mahkemesi", "esasNo": "2026/88",
+                "uyapDurumu": "Kapalı", "takip": "Arşiv",
+                "muvekkiller": [{"ad": "Veli Örnek", "sifat": "Sanık"}],
+                "karsiTaraf": [], "digerTaraflar": [], "vekiller": [],
+            },
+            {
+                "mahkeme": "Örnek 5. Aile Mahkemesi", "esasNo": "2026/301",
+                "uyapDurumu": "Arşivde", "takip": "Arşiv",
+                "muvekkiller": [
+                    {"ad": "Ayşe Örnek", "sifat": "Davacı"},
+                    {"ad": "Mehmet Örnek", "sifat": "Davalı"},
+                ],
+                "karsiTaraf": [], "digerTaraflar": [], "vekiller": [],
+            },
+        ],
+    }
+
+
+ARSIV_TSV = (
+    "Mahkeme\tEsas No\tKod\tMkod\tKart\tKlasör\n"
+    "ÖRNEK 1 ASLİYE HUKUK MAH.\t2026.5\tM0001-D001\tM0001\thttps://drive.example/kart1\thttps://drive.example/klasor1\n"
+    "Örnek 2. İş Mahkemesi\t2026/77\tM0002-D002\tM0002\thttps://drive.example/kart2\thttps://drive.example/klasor2\n"
+)
+
+KIMLIK_TSV = (
+    "muvekkil_ad\tmkod\ttur\ttckn\tvkn\tvergi_dairesi\tvekaletnameler\tkaynak_dosya\tkimlik_durumu\tnot\n"
+    "Örnek Müvekkil A.Ş.\tM0001\tKurum\t\t1234567890\tÖrnek Vergi Dairesi\tvek1.pdf\tvek1.pdf\tBulundu\t\n"
+    "Ali Örnek\tM0002\tKişi\t10000000146\t\t\tvek2.pdf\tvek2.pdf\tBulundu\t\n"
+)
+
+
+class TestTarafRehberi(unittest.TestCase):
+    def _yaz(self, d: Path) -> tuple[Path, Path, Path]:
+        sureler = d / "otomatik-sureler.json"
+        sureler.write_text(json.dumps(_sureler_fixture(), ensure_ascii=False), encoding="utf-8")
+        arsiv = d / "Dava_Arsiv_Listesi.tsv"
+        arsiv.write_text(ARSIV_TSV, encoding="utf-8")
+        kimlik = d / "aktif-muvekkil-kimlik.tsv"
+        kimlik.write_text(KIMLIK_TSV, encoding="utf-8")
+        return sureler, arsiv, kimlik
+
+    def test_sutunlar_ve_satirlar(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler, arsiv, _ = self._yaz(d)
+            basliklar, satirlar, ozet = tr.uret(sureler, arsiv, None, bugun=BUGUN)
+
+            self.assertEqual(basliklar[:11], tr.ESKI_SUTUNLAR)
+            self.assertEqual(len(basliklar), 21)
+            self.assertEqual(basliklar[11:], tr.YENI_SUTUNLAR)
+            self.assertEqual(len(satirlar), 4)
+            self.assertEqual(ozet, {"satir": 4, "aktif": 2, "arsiv": 2})
+
+            by_esas = {r[2]: r for r in satirlar}
+            # 2026/5: açık dosya, arşiv TSV eşleşmesi (nokta + Mah. kısaltması)
+            self.assertEqual(by_esas["2026/5"][0], "M0001-D001")
+            self.assertEqual(by_esas["2026/5"][12], "M0001")
+            self.assertEqual(by_esas["2026/5"][13], "https://drive.example/kart1")
+            self.assertEqual(by_esas["2026/5"][11], "Evet")
+            self.assertEqual(by_esas["2026/5"][3], "Örnek Müvekkil A.Ş.")
+            self.assertEqual(by_esas["2026/5"][6], "Örnek Karşı Ltd. (Davalı)")
+            self.assertEqual(by_esas["2026/5"][7], "Örnek Üçüncü (Fer'i Müdahil)")
+            self.assertEqual(by_esas["2026/5"][5], "Av. Örnek Vekil")
+            self.assertEqual(by_esas["2026/5"][10], "De Jure")
+
+            # 2026/77: KARARA ÇIKMIŞ ama son gün 2026-10-01 geçmiş -> arşiv
+            self.assertEqual(by_esas["2026/77"][11], "Hayır")
+            # 2026/88: Kapalı ama ileri tarihli duruşma -> aktif
+            self.assertEqual(by_esas["2026/88"][11], "Evet")
+            # 2026/301: arşiv + çok müvekkil, ' ; ' ile
+            self.assertEqual(by_esas["2026/301"][3], "Ayşe Örnek ; Mehmet Örnek")
+            self.assertEqual(by_esas["2026/301"][4], "Davacı ; Davalı")
+
+    def test_kimlik_sutunlari_sadece_aktif_dosyalarda_dolar(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler, arsiv, kimlik = self._yaz(d)
+            _, satirlar, _ = tr.uret(sureler, arsiv, kimlik, bugun=BUGUN)
+            by_esas = {r[2]: r for r in satirlar}
+
+            self.assertEqual(by_esas["2026/5"][15], "Kurum")
+            self.assertEqual(by_esas["2026/5"][17], "1234567890")
+            self.assertEqual(by_esas["2026/5"][18], "Örnek Vergi Dairesi")
+            self.assertEqual(by_esas["2026/5"][20], "Bulundu")
+            # Aktif ceza dosyasının kimlik kaydı yok: durum "Bulunamadı", numara boş.
+            self.assertEqual(by_esas["2026/88"][20], "Bulunamadı")
+            self.assertEqual(by_esas["2026/88"][16], "")
+            # Arşiv dosyaya --kimlik verilse bile hiç kimlik sütunu yazılmaz.
+            self.assertEqual(by_esas["2026/77"][20], "")
+
+    def test_kuru_yazmaz_ve_atomik_cikti(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler, arsiv, _ = self._yaz(d)
+            cikti = d / "cikti" / "dava-taraflari.csv"
+
+            rc = tr.main(["--sureler", str(sureler), "--arsiv-listesi", str(arsiv),
+                          "--cikti", str(cikti), "--kuru", "--tarih", BUGUN])
+            self.assertEqual(rc, 0)
+            self.assertFalse(cikti.exists())
+
+            rc = tr.main(["--sureler", str(sureler), "--arsiv-listesi", str(arsiv),
+                          "--cikti", str(cikti), "--tarih", BUGUN])
+            self.assertEqual(rc, 0)
+            with cikti.open(encoding="utf-8", newline="") as fh:
+                satirlar = list(csv.reader(fh))
+            self.assertEqual(len(satirlar), 5)
+            self.assertEqual(satirlar[0], tr.SUTUNLAR)
+            self.assertEqual(list((d / "cikti").glob(".*")), [])
+
+    def test_on_payiz_dususte_yazmaz(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler, arsiv, _ = self._yaz(d)
+            cikti = d / "dava-taraflari.csv"
+            # Önceki çıktı 10 satır; yeni 4 satır -> %60 düşüş -> yazılmaz.
+            with cikti.open("w", encoding="utf-8", newline="") as fh:
+                w = csv.writer(fh)
+                w.writerow(tr.SUTUNLAR)
+                for i in range(10):
+                    w.writerow([f"M{i}-D{i}", "Örnek Mahkeme", f"2026/{i}", "Örnek Müvekkil"] + [""] * 17)
+
+            rc = tr.main(["--sureler", str(sureler), "--arsiv-listesi", str(arsiv),
+                          "--cikti", str(cikti), "--tarih", BUGUN])
+            self.assertEqual(rc, 3)
+            with cikti.open(encoding="utf-8", newline="") as fh:
+                self.assertEqual(len(list(csv.reader(fh))), 11)
+
+
+if __name__ == "__main__":
+    unittest.main()
