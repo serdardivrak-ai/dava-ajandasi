@@ -1,0 +1,6 @@
+Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak,Aktif,Mkod,Müvekkil Tür,Müvekkil TCKN,Müvekkil VKN,Vergi Dairesi,Vekâletname,Kimlik Durumu
+D-001,Örnekköy 1. Asliye Hukuk Mahkemesi,2026/201,Örnek Müvekkil A,Davacı,Örnek Vekil,Örnek Karşı B,,Takipte,Açık,Yerel,Evet,MK-001,Kişi,10000000146,,,Örnek 1. Noterliği|2026-01-10|1234,Bulundu
+D-002,Örnekköy 2. İş Mahkemesi,2026/202,Örnek Kurum C,Davalı,Örnek Vekil,Örnek Karşı D,,Takipte,Açık,Yerel,Evet,MK-002,Kurum,,1234567890,Örnek Vergi Dairesi,Örnek 2. Noterliği|2026-02-11|5678,Bulundu
+D-003,Örnekköy 3. Asliye Ceza Mahkemesi,2026/203,Örnek Müvekkil E,Sanık,Örnek Vekil,Cumhuriyet Savcısı,,Takipte,Kapalı,Yerel,Hayır,MK-003,Kişi,10000000146,,,Örnek 3. Noterliği|2026-03-12|9012,Bulundu
+D-004,Örnekköy 4. Asliye Hukuk Mahkemesi,2026/204,"Örnek Müvekkil F ; Örnek Müvekkil G",Davacı,Örnek Vekil,Örnek Karşı H,,Takipte,Açık,Yerel,Evet,MK-004,Kişi,10000000146,,,Örnek 4. Noterliği|2026-04-13|3456,Teyit bekliyor
+D-005,Örnekköy 5. Asliye Hukuk Mahkemesi,2026/205,"Örnek Müvekkil K ; Örnek Müvekkil L",Davacı,Örnek Vekil,Örnek Karşı M,,Takipte,Açık,Yerel,Evet,MK-005,Kişi,"10000000146 ; ",,,Örnek 5. Noterliği|2026-05-14|7890,Teyit bekliyor

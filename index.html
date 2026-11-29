@@ -209,6 +209,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
   <div class="row mt" style="margin-bottom:10px">
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="clientShowArsiv"> Arşivi göster</label>
     <span class="note" id="clientDurumOzet"></span>
+    <button class="btn ghost sm" id="rehberIsleBtn" type="button">Rehbere işle</button>
   </div>
   <div class="row" style="margin-bottom:10px">
     <input id="clientQ" placeholder="Müvekkil adı, telefon, e-posta, vekâletname ara" style="flex:1;min-width:200px">
@@ -448,6 +449,7 @@ function ensureSettingsDefaults(s){
   }
   if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
   if(!Array.isArray(s.settings.team))s.settings.team=[];
+  if(!Array.isArray(s.settings.rehberGunlugu))s.settings.rehberGunlugu=[]; // E1b madde 9: geri alma günlüğü (yedeğe dahil)
   s.settings.team=s.settings.team
     .filter(m=>m&&String(m.email||'').trim())
     .map(m=>({name:String(m.name||m.email||'').trim(),email:String(m.email||'').trim()}));
@@ -940,6 +942,271 @@ function partiesSig(arr){
   return (arr||[]).map(p=>norm(p.ad)+'|'+normalizeRole(p.rol)+'|'+(p.muvekkil?1:0)).sort().join(';');
 }
 
+// Paket E1b: `dava-taraflari.csv` kimlik sütunlarını müvekkil kartıyla eşleştirir.
+// Çelişki → karta YAZMA + "Kimlik çelişkili". Dolu alan sessizce ezilmez. Elle girilen
+// (kimlikKaynak==='elle') CSV'yle ezilmez. Geçersiz TCKN karta yazılmaz. CSV kimlikKaynak='csv'.
+function applyKimlikFromCsvEntry(entry){
+  if(!entry||typeof entry!=='object')return;
+  // E1b düzeltme madde 2: arşiv satırı (Aktif != Evet) kimlik alanlarına hiç dokunmaz.
+  if(String(entry.aktif||'').trim()!=='Evet')return;
+  if(!S.clients||typeof S.clients!=='object')S.clients={};
+  const names=((entry.parties||[]).filter(p=>p&&p.muvekkil).map(p=>String(p.ad||'').trim()).filter(Boolean));
+  if(!names.length)return;
+  // E1b düzeltme madde 3: ayırıcıyı silmeden böl, sonrasında her parçadan rakam dışını at.
+  const hasSep=v=>/\s*;\s*/.test(String(v||''));
+  const splitId=v=>String(v||'').split(/\s*;\s*/).map(x=>x.replace(/\D/g,'').trim()).filter(Boolean);
+  const tcknList=splitId(entry.muvekkilTckn);
+  const vknList=splitId(entry.muvekkilVkn);
+  const vergiSrc=String(entry.vergiDairesi||'').trim();
+  const mkodSrc=String(entry.mkod||'').trim();
+  const turSrc=String(entry.muvekkilTur||'').trim();
+  const kimlikDurumuSrc=String(entry.kimlikDurumu||'').trim();
+  const sep=' ; ';
+  const splitMulti=v=>String(v||'').split(/\s*;\s*/).map(x=>x.trim()).filter(Boolean);
+  const vergiList=splitMulti(vergiSrc);const mkodList=splitMulti(mkodSrc);const turList=splitMulti(turSrc);const kdList=splitMulti(kimlikDurumuSrc);
+  // Çok müvekkilli satırda tek numara (ayırıcı yoksa) hiçbirine yazılmaz; teyit bekliyor.
+  const ambiguous=names.length>1&&(
+    (tcknList.length>0&&!hasSep(entry.muvekkilTckn))||
+    (vknList.length>0&&!hasSep(entry.muvekkilVkn))||
+    (vergiList.length>0&&!hasSep(entry.vergiDairesi))
+  );
+  if(ambiguous){
+    names.forEach(ad=>{
+      let cl=findClientByName(ad,S.clients);
+      if(!cl){cl=emptyClient(ad);S.clients[cl.id]=cl;}
+      normalizeClientObj(cl);
+      if(!cl.kimlikDurumu)cl.kimlikDurumu=kdList[0]==='Çelişkili'?'Çelişkili':'Teyit bekliyor';
+      cl.updatedAt=new Date().toISOString();
+    });
+    return;
+  }
+  // Çok müvekkilli satırda kimlik ` ; ` ile sıralanır; dizin birebir eşleşir.
+  const pick=(list,i,single)=>names.length>1?(list[i]||''):(list[0]||single||'');
+  names.forEach((ad,i)=>{
+    let cl=findClientByName(ad,S.clients);
+    if(!cl){cl=emptyClient(ad);S.clients[cl.id]=cl;}
+    normalizeClientObj(cl);
+    if(cl.kimlikKaynak==='elle'&&cl.kimlikDurumu==='Kimlik çelişkili'){/* hala çelişkili; aşağıda kontrol */}
+    const tcknRaw=names.length>1?(tcknList[i]||''):(tcknList[0]||'');
+    const vknRaw=names.length>1?(vknList[i]||''):(vknList[0]||'');
+    const tcknSrcValid=tcknRaw&&tcknGecerli(tcknRaw)?tcknRaw:''; // geçersiz TCKN karta yazılmaz
+    const vknSrcValid=vknRaw&&vknGecerli(vknRaw)?vknRaw:'';
+    const vergi=pick(vergiList,i);const mkod=pick(mkodList,i);const tur=pick(turList,i);const kd=pick(kdList,i);
+    // --- Çelişki (dava-taraflari.csv ile kart arasında; "Kimlik Durumu" == Çelişkili dahil) ---
+    const celiskili=
+      (kd==='Çelişkili')||
+      (tcknSrcValid&&cl.tckn&&tcknSrcValid!==cl.tckn)||
+      (vknSrcValid&&cl.vkn&&vknSrcValid!==cl.vkn)||
+      (vergi&&cl.vergiDairesi&&norm(vergi)!==norm(cl.vergiDairesi))||
+      (mkod&&cl.mkod&&norm(mkod)!==norm(cl.mkod))||
+      (tur&&cl.tur&&tur!==cl.tur);
+    if(celiskili){
+      // karta YAZMA; yalnızca çelişki rozeti + durum; dolu alan korunur
+      cl.kimlikDurumu='Çelişkili'; // arayüzde "Kimlik çelişkili" rozeti
+      cl.kimlikKaynak=cl.kimlikKaynak||'csv';
+      cl.updatedAt=new Date().toISOString();
+      return;
+    }
+    // --- dolu kimlik alanı sessizce ezilmez; elle girilen (kimlikKaynak==='elle') CSV ezmez ---
+    if(cl.kimlikKaynak!=='elle'){
+      if(tcknSrcValid&&!cl.tckn)cl.tckn=tcknSrcValid;
+      if(vknSrcValid&&!cl.vkn)cl.vkn=vknSrcValid;
+      if(vergi&&!cl.vergiDairesi)cl.vergiDairesi=vergi;
+      if(mkod&&!cl.mkod)cl.mkod=mkod;
+      if((tur==='Kişi'||tur==='Kurum')&&!cl.tur)cl.tur=tur;
+      if(kd&&!cl.kimlikDurumu)cl.kimlikDurumu=kd;
+      // kimlikKaynak='csv' yalnız bir şey doldurulduysa
+      if(!cl.kimlikKaynak&&(tcknSrcValid||vknSrcValid||vergi||mkod))cl.kimlikKaynak='csv';
+    }
+    cl.updatedAt=new Date().toISOString();
+  });
+}
+// ---------- Paket E1b madde 7–10: Google Kişiler rehberine işleme ----------
+// Blok etiketleri eklentide (ContactsReaderPlugin.ajandaBlounuGuncelle) eklenir;
+// burada yalnız etiketlerin İÇİNDEKİ metin üretilir. Dava/karşı taraf bilgisi YAZILMAZ.
+const REHBER_BLOK_BAS='[Dava Ajandası]';
+const REHBER_BLOK_SON='[/Dava Ajandası]';
+function rehberBlokCikar(not){
+  const s=String(not||'');
+  const b=s.indexOf(REHBER_BLOK_BAS);if(b<0)return '';
+  const e=s.indexOf(REHBER_BLOK_SON,b+REHBER_BLOK_BAS.length);if(e<0)return '';
+  return s.slice(b+REHBER_BLOK_BAS.length,e).trim();
+}
+function rehberBlokOlustur(cl,today){
+  const c=normalizeClientObj(cl||emptyClient(''));
+  const satirlar=[`Müvekkil kodu: ${c.mkod||'—'}`];
+  satirlar.push(c.tckn?`TCKN: ${c.tckn}`:(c.vkn?`VKN: ${c.vkn}`:'Kimlik numarası: —'));
+  if(c.vergiDairesi)satirlar.push(`Vergi dairesi: ${c.vergiDairesi}`);
+  const vk=(Array.isArray(c.vekaletnameler)?c.vekaletnameler[0]:c.vekaletname)||{};
+  if(vk.noter||vk.tarih||vk.yevmiye)satirlar.push(`Vekâletname: ${[vk.noter,vk.tarih,vk.yevmiye].filter(Boolean).join(', ')}`);
+  satirlar.push(`Güncelleme: ${today||todayS()}`);
+  return satirlar.join('\n');
+}
+function rehberAktifMuvekkiller(){
+  // Yalnız aktif müvekkiller: arşivdeki kart okunmaz; bağlı davası olanlarda aktif dava aranır.
+  return Object.values(S.clients||{}).filter(cl=>{
+    if(!cl||cl.archived)return false;
+    const cs=casesForClient(cl.id)||[];
+    // E1b düzeltme madde 5: davası olmayan müvekkil aktif sayılmaz.
+    return cs.length>0&&cs.some(({k,c})=>c&&!c.archived&&c.aktif!==false&&davaAktifMi(c,k));
+  });
+}
+function rehberEslesme(cl,adaylar){
+  // Mevcut eşleşme kuralı: ad+e-posta varsa matchClientContacts; yoksa ad eşleşmesi.
+  const mapped=(adaylar||[]).map(x=>({
+    id:String((x&&(x.rawContactId||x.id))||''),
+    name:String((x&&(x.ad||x.displayName||x.name))||''),
+    email:String((x&&x.email)||''),
+    raw:x
+  })).filter(x=>x.name||x.email);
+  if(mapped.some(x=>x.email)){
+    const r=matchClientContacts(cl.ad,mapped);
+    if(r.status==='single')return {eslesme:'tek',secilen:mapped.find(x=>x.id===r.matches[0].id)||mapped[0]};
+    if(r.status==='multiple')return {eslesme:'cok',secilen:null};
+  }
+  if(!mapped.length)return {eslesme:'yok',secilen:null};
+  // com.google ham kişisi tercih edilir (E1a kuralı).
+  const sirali=mapped.slice().sort((a,b)=>{
+    const ga=String(a.raw&&a.raw.accountType||'')==='com.google'?0:1;
+    const gb=String(b.raw&&b.raw.accountType||'')==='com.google'?0:1;
+    return ga-gb;
+  });
+  // E1b düzeltme madde 4: çok eşleşmede otomatik seçim YOK; kullanıcı seçer.
+  return {eslesme:mapped.length===1?'tek':'cok',secilen:mapped.length===1?sirali[0]:null};
+}
+async function rehberIzinAl(plugin){
+  if(!plugin||typeof plugin.checkPermissions!=='function')return {ok:true}; // taklit eklentide izin kabul
+  let r=await plugin.checkPermissions();
+  const yetki=x=>Boolean(x&&x.contacts==='granted'&&x.contactsYazma==='granted');
+  if(yetki(r))return {ok:true};
+  if(typeof plugin.requestPermissions==='function')r=await plugin.requestPermissions({permissions:['contacts','contactsYazma']});
+  return {ok:yetki(r)};
+}
+async function rehberOnizleme(){
+  const p=getContactsPlugin();
+  if(!p||typeof p.findContacts!=='function'||typeof p.upsertAjandaBlock!=='function'){
+    return {ok:false,denied:false,mesaj:'Rehber eklentisi bu cihazda yok; uygulama çalışmaya devam eder.'};
+  }
+  const izin=await rehberIzinAl(p);
+  if(!izin.ok)return {ok:false,denied:true,mesaj:'Kişiler izni verilmedi; uygulama çalışmaya devam eder.'};
+  const today=todayS(),rows=[];
+  for(const cl of rehberAktifMuvekkiller()){
+    let res=null;
+    try{res=await p.findContacts({name:cl.ad});}
+    catch(err){return {ok:false,denied:true,mesaj:String(err&&err.message||err)};}
+    const adaylar=(res&&Array.isArray(res.contacts))?res.contacts:[];
+    const es=rehberEslesme(cl,adaylar);
+    const sec=es.secilen||null;
+    const oncekiNot=String((sec&&(sec.raw&&(sec.raw.not||sec.raw.note)))||'');
+    rows.push({
+      clientId:cl.id,ad:cl.ad,eslesme:es.eslesme,
+      adaylar:adaylar.map(x=>({
+        rawContactId:String((x&&(x.rawContactId||x.id))||''),
+        ad:String((x&&(x.ad||x.displayName||x.name))||''),
+        accountType:String((x&&x.accountType)||''),
+        not:String((x&&(x.not||x.note))||'')
+      })),
+      rawContactId:sec?String((sec.raw&&(sec.raw.rawContactId||sec.raw.id))||sec.id||''):'',
+      block:rehberBlokOlustur(cl,today),
+      // E1b düzeltme madde 6: önizlemede yalnız maskeli gösterim; rehbere tam blok yazılır.
+      rehberBlok:String(rehberBlokOlustur(cl,today)).replace(/(TCKN: |VKN: )(\d+)/g,(_m,p,d)=>p+maskKimlik(d)),
+      oncekiBlok:rehberBlokCikar(oncekiNot),oncekiNot,
+      telefonlar:(cl.telefonlar||[]).slice(0,1),epostalar:(cl.epostalar||[]).slice(0,1),
+      // Çok eşleşmede hiçbir aday önceden seçili değil; kullanıcı radyo ile seçer.
+      secili:es.eslesme==='cok'?false:Boolean(sec),yeniKisi:false,accountName:''
+    });
+  }
+  return {ok:true,rows};
+}
+async function rehberIsele(secimler,{yeniKisiOnay=false}={}){
+  const p=getContactsPlugin();
+  if(!p||typeof p.upsertAjandaBlock!=='function')return {ok:false,mesaj:'Rehber eklentisi bu cihazda yok.'};
+  const izin=await rehberIzinAl(p);
+  if(!izin.ok)return {ok:false,denied:true,mesaj:'Kişiler izni verilmedi; hiçbir kişi değiştirilmedi.'};
+  ensureSettingsDefaults(S);
+  if(!Array.isArray(S.settings.rehberGunlugu))S.settings.rehberGunlugu=[];
+  const sonuclar=[];
+  for(const s of (Array.isArray(secimler)?secimler:[])){
+    if(!s||!s.secili)continue;
+    if(s.eslesme==='yok'){
+      if(!s.yeniKisi||!yeniKisiOnay){
+        sonuclar.push({ad:s.ad,ok:false,mesaj:'Eşleşme yok; yeni kişi oluşturma onayı verilmedi.'});continue;
+      }
+      if(!String(s.accountName||'').trim()){sonuclar.push({ad:s.ad,ok:false,mesaj:'Google hesabı adı gerekli.'});continue;}
+      if(typeof p.createContact!=='function'){sonuclar.push({ad:s.ad,ok:false,mesaj:'Yeni kişi oluşturma desteklenmiyor.'});continue;}
+      try{
+        const r=await p.createContact({onay:true,accountName:String(s.accountName).trim(),name:s.ad,block:s.block,phones:s.telefonlar||[],emails:s.epostalar||[]});
+        sonuclar.push({ad:s.ad,ok:true,yeni:true,res:r});
+      }catch(err){sonuclar.push({ad:s.ad,ok:false,mesaj:String(err&&err.message||err)});}
+      continue;
+    }
+    if(s.eslesme==='cok'&&!s.rawContactId){sonuclar.push({ad:s.ad,ok:false,mesaj:'Bir kişi seçin.'});continue;}
+    if(!s.rawContactId){sonuclar.push({ad:s.ad,ok:false,mesaj:'Kişi kimliği bulunamadı.'});continue;}
+    try{
+      const r=await p.upsertAjandaBlock({rawContactId:s.rawContactId,block:s.block});
+      const oncekiNot=(r&&r.oncekiNot!==undefined)?String(r.oncekiNot||''):String(s.oncekiNot||'');
+      const yeniNot=(r&&r.yeniNot!==undefined)?String(r.yeniNot||''):'';
+      S.settings.rehberGunlugu.unshift({clientId:s.clientId,ad:s.ad,rawContactId:s.rawContactId,oncekiNot,yeniNot,tarih:new Date().toISOString()});
+      sonuclar.push({ad:s.ad,ok:true,rawContactId:s.rawContactId});
+    }catch(err){sonuclar.push({ad:s.ad,ok:false,mesaj:String(err&&err.message||err)});}
+  }
+  S.settings.rehberGunlugu=S.settings.rehberGunlugu.slice(0,50);
+  save();
+  return {ok:sonuclar.length>0&&sonuclar.every(x=>x.ok),sonuclar};
+}
+async function rehberGeriAl(){
+  ensureSettingsDefaults(S);
+  const gunlug=Array.isArray(S.settings.rehberGunlugu)?S.settings.rehberGunlugu:[];
+  if(!gunlug.length)return {ok:false,mesaj:'Geri alınacak rehber işlemi yok.'};
+  const p=getContactsPlugin();
+  if(!p||typeof p.restoreNote!=='function')return {ok:false,mesaj:'Bu eklenti geri almayı desteklemiyor.'};
+  const izin=await rehberIzinAl(p);
+  if(!izin.ok)return {ok:false,denied:true,mesaj:'Kişiler izni verilmedi; not geri yazılmadı.'};
+  const son=gunlug[0];
+  try{
+    const r=await p.restoreNote({rawContactId:son.rawContactId,note:son.oncekiNot,beklenenNot:son.yeniNot});
+    gunlug.shift();save();
+    return {ok:true,ad:son.ad,res:r};
+  }catch(err){return {ok:false,mesaj:String(err&&err.message||err)};}
+}
+async function openRehberIsle(){
+  const on=await rehberOnizleme();
+  if(!on.ok){alertBox(on.mesaj);return {ok:false,mesaj:on.mesaj};}
+  if(!on.rows.length){alertBox('Rehbere işlenecek aktif müvekkil yok.');return {ok:true,rows:[]};}
+  const body=$('#dlgBody');if(!body)return {ok:false};
+  body.innerHTML=`<h2>Rehbere işle — önizleme</h2>
+    <div class="note">Yalnız aktif müvekkiller. Eşleşme yoksa "Yeni kişi oluştur" varsayılan kapalıdır.</div>
+    ${on.rows.map((r,i)=>`<div class="card mt">
+      <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-rh-sec="${i}" ${r.secili?'checked':''}> ${esc(r.ad)}</label>
+      <div class="note">Eşleşme: ${esc(r.eslesme)}${r.rawContactId?' · seçili kişi: '+esc(r.rawContactId):''}</div>
+      ${r.eslesme==='cok'?`<div class="note">Bir kişi seçin:</div>${r.adaylar.slice().sort((a,b)=>(String(a.accountType)==='com.google'?0:1)-(String(b.accountType)==='com.google'?0:1)).map(a=>`<label style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="rh-aday-${i}" value="${esc(a.rawContactId)}"> ${esc(a.ad)}${a.accountType?' · '+esc(a.accountType):''}</label>`).join('')}`:''}
+      <div class="note">Eski blok: ${esc(r.oncekiBlok||'—')}</div>
+      <div class="note">Eklenecek blok:<br><pre style="white-space:pre-wrap;margin:4px 0">${esc(r.rehberBlok||r.block||'')}</pre></div>
+      ${r.eslesme==='yok'?`<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-rh-yeni="${i}"> Yeni kişi oluştur</label><input data-rh-hesap="${i}" placeholder="Google hesabı" value="${esc(r.accountName||'')}">`:''}
+    </div>`).join('')}
+    <div class="row mt"><button class="btn" id="rhUygula">Seçilenleri işle</button><button class="btn ghost" id="rhGeriAl">Son işlemi geri al</button><button class="btn ghost" id="rhKapat">Kapat</button></div>`;
+  const dlg=$('#dlg');if(dlg&&dlg.showModal)dlg.showModal();
+  $('#rhKapat').onclick=()=>dlg.close();
+  $('#rhUygula').onclick=async()=>{
+    const secimler=on.rows.map((r,i)=>{
+      const radyo=document.querySelector(`input[name="rh-aday-${i}"]:checked`);
+      return {...r,
+        secili:Boolean($(`[data-rh-sec="${i}"]`)&&$(`[data-rh-sec="${i}"]`).checked),
+        // Çok eşleşmede kullanıcının seçtiği ham kişi; radyo seçilmezse boş kalır.
+        rawContactId:radyo?String(radyo.value||''):r.rawContactId,
+        yeniKisi:Boolean($(`[data-rh-yeni="${i}"]`)&&$(`[data-rh-yeni="${i}"]`).checked),
+        accountName:String(($(`[data-rh-hesap="${i}"]`)&&$(`[data-rh-hesap="${i}"]`).value)||'')};
+    });
+    const r=await rehberIsele(secimler,{yeniKisiOnay:true});
+    alertBox(r.ok?`${r.sonuclar.length} kişi işlendi.`:('İşlem tamamlanmadı: '+r.sonuclar.map(x=>x.mesaj||x.ad).join('; ')));
+    if(r.ok)dlg.close();
+  };
+  $('#rhGeriAl').onclick=async()=>{
+    const r=await rehberGeriAl();
+    alertBox(r.ok?(`${r.ad} kişisinin notu geri yazıldı.`):(r.mesaj||'Geri alma başarısız.'));
+  };
+  return {ok:true,rows:on.rows};
+}
 function applyDirectoryEntryToCase(caseObj,entry){
   normalizeCaseObj(caseObj);
   let filled=false;
@@ -1044,6 +1311,46 @@ function migrateCases(casesObj){
 function clientNameKey(ad){
   return trLower(String(ad||'')).replace(/['’]/g,' ').replace(/(?:^|[\s.])(?:av|dr)(?=[\s.]|$)/g,' ').replace(/[\s.]+/g,'').trim();
 }
+// ---------- Paket E1b: müvekkil kimlik alanları (yalnız müvekkil kartı) ----------
+// Kimlik (TCKN/VKN) YEDEK JSON'a girer; bildirim, e-posta taslağı, paylaşım
+// metni, widget özeti, ajanda-paket/komut, MCP çıktısına TAM haliyle ÇIKMAZ.
+// Varsayılan maskeli; "Göster" ile 30 sn açık. Çelişkili/dolu alan sessizce ezilmez.
+const KIMLIK_GIZLI_ALANLAR=['tckn','vkn'];
+const TCKN_GECERSIZ_UYARI='Geçersiz TCKN: 11 hane, ilk hane 0 değil, kontrol hanesi tutmalı.';
+const VKN_GECERSIZ_UYARI='Geçersiz VKN: 10 hane rakam olmalı.';
+const KIMLIK_CELISKILI_ROZET='Kimlik çelişkili';
+// KAYNAK: Türk Kimlik Numarası resmî doğrulama kuralı (Nüfus ve Vatandaşlık İşleri
+// Genel Müdürlüğü): 11 hane; ilk hane 0 değil; 10. hane =
+// ((d1+d3+d5+d7+d9)*7 - (d2+d4+d6+d8)) mod 10; 11. hane = (d1+…+d10) mod 10.
+// JS'te negatif sayının % sonucu negatif olduğundan pozitif mod yardımcısı gerekir.
+const mod10=x=>((x%10)+10)%10;
+function tcknGecerli(v){
+  const s=String(v==null?'':v).trim().replace(/\D/g,'');
+  if(s.length!==11||s[0]==='0')return false;
+  const d=s.split('').map(Number);
+  const odd=d[0]+d[2]+d[4]+d[6]+d[8];
+  const even=d[1]+d[3]+d[5]+d[7];
+  if(mod10((odd*7)-even)!==d[9])return false;
+  if(mod10(d.slice(0,10).reduce((a,b)=>a+b,0))!==d[10])return false;
+  return true;
+}
+// KAYNAK: Vergi Kimlik Numarası (VKN) yalnızca 10 hane; algoritmik kontrol
+// resmî kaynak gösterilemiyor → yalnızca hane kontrolü.
+function vknGecerli(v){
+  return String(v==null?'':v).trim().replace(/\D/g,'').length===10;
+}
+function maskKimlik(v){
+  const s=String(v==null?'':v).trim();
+  if(!s)return '';
+  const digits=s.replace(/\D/g,'');
+  const tail=digits.length>=4?digits.slice(-4):s.slice(-4);
+  return '*'.repeat(Math.max(1,s.length-4))+tail;
+}
+function kimlikBos(){return {noter:'',tarih:'',yevmiye:''};}
+function normalizeVekaletname(o){
+  if(!o||typeof o!=='object')return kimlikBos();
+  return {noter:String(o.noter||'').normalize('NFC').trim(),tarih:String(o.tarih||'').trim(),yevmiye:String(o.yevmiye||'').trim()};
+}
 function emptyClient(ad){
   return {
     id:'cl_'+uid(),
@@ -1055,7 +1362,16 @@ function emptyClient(ad){
     vekaletname:{noter:'',tarih:'',yevmiye:''},
     notMd:'',
     archived:false,
-    updatedAt:new Date().toISOString()
+    updatedAt:new Date().toISOString(),
+    // Paket E1b kimlik alanları
+    tur:'',                 // 'Kişi' | 'Kurum'
+    tckn:'',                // 11 hane; kontrol hanesi doğrulanmış; maskeli gösterim
+    vkn:'',                 // 10 hane rakam
+    vergiDairesi:'',
+    mkod:'',
+    vekaletnameler:[{noter:'',tarih:'',yevmiye:''}], // mevcut tek `vekaletname` bu dizinin ilk öğesine taşınır
+    kimlikDurumu:'',        // 'Bulundu' | 'Bulunamadı' | 'Çelişkili' | 'Teyit bekliyor'
+    kimlikKaynak:''         // 'csv' | 'elle'
   };
 }
 function normalizeClientObj(cl){
@@ -1076,6 +1392,28 @@ function normalizeClientObj(cl){
   cl.notMd=String(cl.notMd||'');
   cl.archived=Boolean(cl.archived);
   if(!cl.updatedAt)cl.updatedAt=new Date().toISOString();
+  // Paket E1b kimlik alanları + geçiş (migration)
+  cl.tur=String(cl.tur||'').normalize('NFC').trim();
+  if(cl.tur!=='Kişi'&&cl.tur!=='Kurum')cl.tur=cl.tur==='Kişi'||cl.tur==='Kurum'?cl.tur:'';
+  cl.tckn=String(cl.tckn||'').trim().replace(/\D/g,'');
+  cl.vkn=String(cl.vkn||'').trim().replace(/\D/g,'');
+  cl.vergiDairesi=String(cl.vergiDairesi||'').normalize('NFC').trim();
+  cl.mkod=String(cl.mkod||'').normalize('NFC').trim();
+  cl.kimlikDurumu=String(cl.kimlikDurumu||'').trim();
+  cl.kimlikKaynak=String(cl.kimlikKaynak||'').trim();
+  // mevcut tek `vekaletname` objesi `vekaletnameler[0]`'a taşınır; `vekaletname` korunur;
+  // `vekaletname` ile `vekaletnameler[0]` tek kaynak olarak senkron (eski tek alan ↔ liste ilk öğe).
+  const _vk=normalizeVekaletname(cl.vekaletname);
+  let _vkList=(Array.isArray(cl.vekaletnameler)?cl.vekaletnameler:[]).map(normalizeVekaletname).filter(v=>v.noter||v.tarih||v.yevmiye);
+  const _vkHas=_vk.noter||_vk.tarih||_vk.yevmiye;
+  if(_vkHas){
+    if(!_vkList.length)_vkList=[{..._vk}];
+    else _vkList[0]={..._vk};
+  }else if(!_vkList.length){
+    _vkList=[kimlikBos()];
+  }
+  cl.vekaletnameler=_vkList;
+  cl.vekaletname={..._vkList[0]};
   return cl;
 }
 function findClientByName(ad,clientsObj){
@@ -1122,8 +1460,27 @@ function upsertClient(data,targetState){
       yevmiye:d.vekaletname.yevmiye!==undefined?String(d.vekaletname.yevmiye||'').trim():cl.vekaletname.yevmiye
     };
   }
+  // Paket E1b kimlik alanları; dolu alan sessizce ezilmez; `kimlikKaynak:'elle'` CSV ezmez
+  if(d.tur!==undefined)cl.tur=(d.tur==='Kişi'||d.tur==='Kurum')?d.tur:'';
+  if(d.vergiDairesi!==undefined)cl.vergiDairesi=String(d.vergiDairesi||'').normalize('NFC').trim();
+  if(d.mkod!==undefined)cl.mkod=String(d.mkod||'').normalize('NFC').trim();
+  if(d.kimlikDurumu!==undefined)cl.kimlikDurumu=String(d.kimlikDurumu||'').trim();
+  if(d.kimlikKaynak!==undefined)cl.kimlikKaynak=(d.kimlikKaynak==='csv'||d.kimlikKaynak==='elle')?d.kimlikKaynak:cl.kimlikKaynak;
+  // TCKN: kontrol hanesi doğrulanmadan karta YAZILMAZ; boş → temizle; geçersiz → mevcut korunur + çağırana uyarı (clKimlikUyari son-okunur)
+  if(d.tckn!==undefined){
+    const t=String(d.tckn||'').trim().replace(/\D/g,'');
+    if(tcknGecerli(t))cl.tckn=t;   // kontrol hanesi doğrulanmadan karta yazmaz; boş/geçersiz → dolu korunur; sessiz ezme yok
+  }
+  if(d.vkn!==undefined){
+    const v=String(d.vkn||'').trim().replace(/\D/g,'');
+    if(vknGecerli(v))cl.vkn=v;     // boş/geçersiz → dolu korunur; sessiz ezme yok
+  }
+  if(Array.isArray(d.vekaletnameler)){
+    cl.vekaletnameler=d.vekaletnameler.map(normalizeVekaletname).filter(v=>v.noter||v.tarih||v.yevmiye);
+  }
   if(d.notMd!==undefined)cl.notMd=String(d.notMd||'');
   if(d.archived!==undefined)cl.archived=Boolean(d.archived);
+  normalizeClientObj(cl); // Paket E1b geçiş + `vekaletname`↔`vekaletnameler[0]` senkron
   cl.updatedAt=new Date().toISOString();
   if(!targetState)save();
   return {client:cl,created};
@@ -1941,7 +2298,16 @@ function importDirectoryRows(rows,opts={}){
     other:col(['diğer taraflar','diger taraflar']),
     takip:col(['takip']),
     uyap:col(['uyap durumu','uyap']),
-    source:col(['kaynak'])
+    source:col(['kaynak']),
+    // Paket F + E1b kimlik sütunları (yoksa -1, eksik sayılır; içe almayı bozmaz)
+    aktif:col(['aktif']),
+    mkod:col(['mkod','müvekkil kodu','muvekkil kodu']),
+    mTur:col(['müvekkil tür','muvekkil tur','müvekkil tür']),
+    mTckn:col(['müvekkil tckn','muvekkil tckn','müvekkil tc kimlik no','tckn']),
+    mVkn:col(['müvekkil vkn','muvekkil vkn','vkn']),
+    vergiDairesi:col(['vergi dairesi']),
+    vekaletnameKimlik:col(['vekâletname','vekaletname','vekâletname kimlik','vekaletname kimlik']),
+    kimlikDurumu:col(['kimlik durumu'])
   };
   if(ci.court<0||ci.no<0||ci.client<0){
     return {err:'Zorunlu sütunlar bulunamadı (Mahkeme, Esas No, Müvekkil).'};
@@ -1985,9 +2351,21 @@ function importDirectoryRows(rows,opts={}){
       otherParties,
       takip:val(ci.takip),
       uyapStatus:val(ci.uyap),
-      source:val(ci.source)
+      source:val(ci.source),
+      // Paket E1b kimlik (okuma; bozmaz)
+      aktif:val(ci.aktif),
+      mkod:val(ci.mkod),
+      muvekkilTur:val(ci.mTur),
+      // E1b düzeltme madde 3: ayırıcıyı burada silme; applyKimlikFromCsvEntry önce böler.
+      muvekkilTckn:val(ci.mTckn),
+      muvekkilVkn:val(ci.mVkn),
+      vergiDairesi:val(ci.vergiDairesi),
+      vekaletnameKimlik:val(ci.vekaletnameKimlik),
+      kimlikDurumu:val(ci.kimlikDurumu)
     };
     dirMap.set(entry.key,entry);
+    // E1b düzeltme madde 7: sessiz hata yok; kayıtta numara olmaz.
+    try{applyKimlikFromCsvEntry(entry);}catch(e){pushLog('Kimlik sütunu okunamadı: '+(court+' '+no).trim());}
 
     const found=findMatchingRecord(court,no,caseList);
     if(found.status==='exact'||found.status==='fuzzy'){
@@ -2765,6 +3143,23 @@ function openClient(clientId){
     <label>Vekâletname Tarihi<input type="date" id="clVekTarih" value="${esc(cl.vekaletname.tarih)}"></label>
     <label>Yevmiye No<input id="clYevmiye" value="${esc(cl.vekaletname.yevmiye)}" placeholder="12345"></label>
   </div>
+  <!-- Paket E1b kimlik alanları (maskeli; "Göster" 30 sn; çelişki/dolu sessizce ezilmez) -->
+  <div class="form mt">
+    <label>Müvekkil Tür<select id="clTur"><option value="" ${!cl.tur?'selected':''}>(belirtilmedi)</option><option value="Kişi" ${cl.tur==='Kişi'?'selected':''}>Kişi</option><option value="Kurum" ${cl.tur==='Kurum'?'selected':''}>Kurum</option></select></label>
+    <label>Müvekkil kodu (Mkod)<input id="clMkod" value="${esc(cl.mkod)}"></label>
+    <label>Kimlik durumu<span class="note">${esc(cl.kimlikDurumu||'—')}${cl.kimlikKaynak?' · '+esc(cl.kimlikKaynak):''}</span></label>
+  </div>
+  ${cl.kimlikDurumu==='Çelişkili'||cl.kimlikDurumu==='Kimlik çelişkili'?`<div class="note" style="color:var(--red,var(--danger,#c00));margin-top:4px">${KIMLIK_CELISKILI_ROZET}</div>`:''}
+  <div class="form mt">
+    <label>TCKN (maskeli)<span id="clTcknMask" class="note">${esc(maskKimlik(cl.tckn))||'—'}</span>${cl.tckn?`<button type="button" class="btn ghost sm" id="clTcknGoster">Göster</button>`:''}</label>
+    <label>TCKN gir/düzelt<input id="clTckn" inputmode="numeric" value="" placeholder="11 hane (kaynaklı, kontrol hanesi doğrulanır)" autocomplete="off"></label>
+  </div>
+  <div class="form mt">
+    <label>VKN (maskeli)<span id="clVknMask" class="note">${esc(maskKimlik(cl.vkn))||'—'}</span>${cl.vkn?`<button type="button" class="btn ghost sm" id="clVknGoster">Göster</button>`:''}</label>
+    <label>VKN gir/düzelt<input id="clVkn" inputmode="numeric" value="" placeholder="10 hane" autocomplete="off"></label>
+    <label>Vergi dairesi<input id="clVergiDairesi" value="${esc(cl.vergiDairesi)}"></label>
+  </div>
+  <div class="note" id="clKimlikUyari" style="color:var(--red,var(--danger,#c00));margin-top:4px"></div>
   <label class="mt">Müvekkil Notu (Markdown)<textarea id="clNotMd" placeholder="# Notlar&#10;- [ ] Yapılacak iş">${esc(cl.notMd)}</textarea></label>
   ${existing&&cl.notMd?`<div class="rep-details mt"><div class="note" style="margin-bottom:4px">Önizleme</div>${renderMarkdown(cl.notMd,{noteId:'client:'+cl.id})}</div>`:''}
   ${existing?`<div class="mt"><b style="font-size:13px">Bağlı Davalar (${cs.length})</b>${casesHtml}</div>`:''}
@@ -2774,6 +3169,12 @@ function openClient(clientId){
   $('#clSave').onclick=()=>{
     const ad=$('#clAd').value.trim();
     if(!ad){alertBox('Müvekkil adını yazın.');return;}
+    // Paket E1b kimlik: geçersiz TCKN/VKN karta yazılmaz; dolu alan sessizce ezilmez; kimlikKaynak='elle'
+    const _tcknIn=($('#clTckn')?$('#clTckn').value.trim():'');
+    const _vknIn=($('#clVkn')?$('#clVkn').value.trim():'');
+    if(_tcknIn&&!tcknGecerli(_tcknIn)){alertBox(TCKN_GECERSIZ_UYARI);return;}   // kontrol hanesi doğrulanmadan karta yazılmaz
+    if(_vknIn&&!vknGecerli(_vknIn)){alertBox(VKN_GECERSIZ_UYARI);return;}
+    const uyariEl=$('#clKimlikUyari');if(uyariEl)uyariEl.textContent='';
     upsertClient({
       id:existing?cl.id:undefined,
       ad,
@@ -2782,10 +3183,21 @@ function openClient(clientId){
       epostalar:$('#clMail').value,
       adres:$('#clAdres').value,
       vekaletname:{noter:$('#clNoter').value,tarih:$('#clVekTarih').value,yevmiye:$('#clYevmiye').value},
-      notMd:$('#clNotMd').value
+      notMd:$('#clNotMd').value,
+      // Paket E1b
+      tur:$('#clTur')?$('#clTur').value:cl.tur,
+      mkod:$('#clMkod')?$('#clMkod').value.trim():cl.mkod,
+      vergiDairesi:$('#clVergiDairesi')?$('#clVergiDairesi').value.trim():cl.vergiDairesi,
+      tckn:_tcknIn===''?cl.tckn:_tcknIn,
+      vkn:_vknIn===''?cl.vkn:_vknIn,
+      kimlikDurumu:cl.kimlikDurumu,
+      kimlikKaynak:'elle'
     });
     dlg.close();render();
   };
+  // Paket E1b: "Göster" tam numarayı 30 sn açar, sonra yeniden maskeler (UI metni dışına çıkarmaz)
+  if($('#clTcknGoster')){$('#clTcknGoster').onclick=()=>{const el=$('#clTcknMask');if(!el)return;el.textContent=cl.tckn||'';setTimeout(()=>{el.textContent=maskKimlik(cl.tckn)||'—';},30000);};}
+  if($('#clVknGoster')){$('#clVknGoster').onclick=()=>{const el=$('#clVknMask');if(!el)return;el.textContent=cl.vkn||'';setTimeout(()=>{el.textContent=maskKimlik(cl.vkn)||'—';},30000);};}
   if($('#clAddNote'))$('#clAddNote').onclick=()=>openNoteDialog(null,{clientId:cl.id,muvekkil:cl.ad});
   if($('#clVoiceNoteBtn'))$('#clVoiceNoteBtn').onclick=()=>openVoiceNoteDialog({clientId:cl.id,muvekkil:cl.ad});
   if($('#clArchive'))$('#clArchive').onclick=()=>confirmBox('Bu müvekkil kartı arşivlensin mi?',()=>{cl.archived=true;cl.updatedAt=new Date().toISOString();save();render();});
@@ -5233,6 +5645,7 @@ if(typeof window.addEventListener==='function')window.addEventListener('scroll',
   }
 },{passive:true});
 if($('#clientAddBtn'))$('#clientAddBtn').onclick=()=>openClient(null);
+if($('#rehberIsleBtn'))$('#rehberIsleBtn').onclick=()=>openRehberIsle();
 if($('#noteQ'))$('#noteQ').oninput=renderNotlar;
 function voiceAudioExt(mime,fileName){
   const fn=String(fileName||'').toLowerCase();
@@ -6022,7 +6435,7 @@ function sesNotuIliskilendir(noteId,opts={}){
 
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,importDejureFiles,davaAktifMi,aktifDavaSayisi,arsivDavaSayisi,dejureDurumSinifi,isDejureCase,dejureAcikKayitVar,renderDavalar,renderMuvekkiller,setDavaTab:(t)=>{davaTab=t==='arsiv'?'arsiv':'aktif';davaLimit=DAVA_SAYFA;renderDavalar();},setDavaDurum:(k,aktif)=>{const c=S.cases[k];if(!c||!isDejureCase(c))return false;c.durumKaynak='elle';c.aktif=Boolean(aktif);save();render();return true;},confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={mod10,tcknGecerli,vknGecerli,maskKimlik,normalizeVekaletname,applyKimlikFromCsvEntry,KIMLIK_CELISKILI_ROZET,TCKN_GECERSIZ_UYARI,VKN_GECERSIZ_UYARI,rehberBlokOlustur,rehberBlokCikar,rehberAktifMuvekkiller,rehberEslesme,rehberIzinAl,rehberOnizleme,rehberIsele,rehberGeriAl,openRehberIsle,REHBER_BLOK_BAS,REHBER_BLOK_SON,caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,importDejureFiles,davaAktifMi,aktifDavaSayisi,arsivDavaSayisi,dejureDurumSinifi,isDejureCase,dejureAcikKayitVar,renderDavalar,renderMuvekkiller,setDavaTab:(t)=>{davaTab=t==='arsiv'?'arsiv':'aktif';davaLimit=DAVA_SAYFA;renderDavalar();},setDavaDurum:(k,aktif)=>{const c=S.cases[k];if(!c||!isDejureCase(c))return false;c.durumKaynak='elle';c.aktif=Boolean(aktif);save();render();return true;},confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
