@@ -767,7 +767,7 @@ kontrol('Uzamalı süre rawEnd saklar, kartta "Uzamasız son gün" gösterir, ih
   sureMotoru.notifBodies.some(b => b.includes('Uzamasız son gün')) &&
   sureMotoru.tabloDisi2028.outOfHolidayRange === true &&
   sureMotoru.ui2028ErrText.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin') &&
-  sureMotoru.eskiSureState.schemaVersion === 4 &&
+  sureMotoru.eskiSureState.schemaVersion === 5 &&
   sureMotoru.eskiSureState.items[0].rejim === 'HMK' && sureMotoru.eskiSureState.items[0].date === '2026-09-07' &&
   sureMotoru.eskiSureState.items[1].rejim === 'CMK' && sureMotoru.eskiSureState.items[1].date === '2026-09-03' &&
   sureMotoru.eskiSureState.items[2].rejim === 'YOK' && sureMotoru.eskiSureState.items[2].date === '2026-08-03',
@@ -1958,10 +1958,24 @@ const adim7 = await sayfa.evaluate(async ([f, auto]) => {
   return { parse, acilis, davasiz, tursuz, form, olusturulan, not, botAcilis, birlesme, botSonrasi };
 }, [paylasimFixtures, otomatikFixtures]);
 
-kontrol('7a: ACTION_SEND intent-filter ve ShareReceiver eklentisi; dosya okunmuyor',
-  ['android.intent.action.SEND', 'text/plain', 'application/pdf', 'image/*', 'application/octet-stream'].every(x => readFileSync(join(kok, 'android/app/src/main/AndroidManifest.xml'), 'utf8').includes(x)) &&
+kontrol('7a: ACTION_SEND intent-filter ve ShareReceiver eklentisi; yalnız ses dosyası okunur',
+  ['android.intent.action.SEND', 'text/plain', 'application/pdf', 'image/*', 'application/octet-stream', 'audio/*'].every(x => readFileSync(join(kok, 'android/app/src/main/AndroidManifest.xml'), 'utf8').includes(x)) &&
   ['getPending', 'shareReceived', 'OpenableColumns.DISPLAY_NAME'].every(x => readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes(x)) &&
-  !readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('openInputStream'),
+  (() => {
+    const p = join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java');
+    const src = readFileSync(p, 'utf8');
+    const occ = src.match(/openInputStream/g) || [];
+    if (occ.length !== 1) return false;
+    const oi = src.indexOf('openInputStream');
+    const methodStart = src.indexOf('sesBase64Oku(ContentResolver');
+    if (methodStart < 0 || oi < methodStart) return false;
+    const firstBrace = src.indexOf('}', methodStart);
+    if (firstBrace < 0 || oi > firstBrace) return false;
+    const callIdx = src.indexOf('sesBase64Oku(ctx');
+    const audioIdx = src.indexOf('startsWith("audio/")');
+    if (callIdx < 0 || audioIdx < 0 || !(audioIdx < callIdx)) return false;
+    return true;
+  })(),
   '');
 
 kontrol('7b: Esas no / karar no ayrımı, UETS 5. gün önerisi ve Tek m.7/a notu',
