@@ -258,3 +258,38 @@ Bildirimlerde taraf adı yok kuralı aynen geçerli.
 ve uydurmama, tek/çok/sıfır aday, "Süre oluştur" formu doldurur, "Yalnız not ekle" geçmişe yazar, `tur_belirsiz` kaydı tamamlanır ve
 sonraki bot içe almasında korunur, dava seçilmeden kayıt yapılmaz ve bekleyen paylaşım görünür, kayıtta tam metin saklanmaz.
 Eklenti taklit edilir. APK imzalı derlenir.
+
+## Adım Y1–Y5 (birleşti, 29 Kasım 2026)
+
+Kaynak: PR #25 (Y1), #26 (Y2), #27 (Y3), #28 (Y4), #29 (Y5) ve depodaki kod satırları. Bu bölüm yalnız belgelemedir; kod değiştirilmedi.
+
+### Y1 — Müvekkil kartları ve Markdown notları (PR #25)
+- `index.html:397` `SCHEMA_VERSION=5`; `index.html:1741-1773` `migrateState()` eski şemayı 5'e yükseltir (case/item anahtarı, rejim, müvekkil, not), `index.html:1777-1785` `load()` geçişi açılışta uygular.
+- `index.html:1032-1126` `normalizeClientObj`, `findClientByName`, `upsertClient`, `migrateClientsFromCases`, `casesForClient`: müvekkil kartları eski dava kayıtlarından çıkarılır, dava–müvekkil bağı korunur.
+- `index.html:1313-1410` `noteFileName`, `noteToMarkdownFile`, `parseMarkdownFile`, `writeNoteToFolder`, `syncNotesWithFolder`: notlar `not-*.md` (YAML başlığı + `- [ ]` görevler) olarak yazılır/okunur; `updatedAt` yeniyse güncellenir (`index.html:1400`).
+- Test: `tests/y-adimlari-node-test.mjs:142` (müvekkil kartları & Markdown not), `tests/kabul-testi.mjs:384-576` (v3 geçişi, rehberle doldurma, bildirimlerde ad gizliliği).
+
+### Y2 — Merkezî YZ komut motoru (PR #26)
+- `index.html:1429-1463` `applyCommand()` komutları uygular; aynı `id` `commandLog` içinde varsa atlanır (`index.html:1437-1440`); `sure_ekle` uygulama motorunu kullanır.
+- `index.html:1612-1653` `undoCommand()` geri alma yüklerini uygular (item/case/client/note/arşiv); `index.html:1655-1669` `applyCommandBatch()` çoklu komutu işler ve hataları toplar.
+- `index.html:1671-1718` `parseAjandaPaket()` ve `syncCommandsFromFolder()`: `komut-*.json` kuyruğu okunur, hatasız uygulanan dosya silinir (`index.html:1709-1710`); `index.html:4682-4694` `handleAppResume()` kuyruğu 15 dakikalık takvim aralığını beklemeden işler.
+- Test: `tests/y-adimlari-node-test.mjs:285` (komut motoru, kuyruk, ajanda-paket), `tests/kabul-testi.mjs:776-1020` (resume 15 dk kuralı).
+
+### Y3 — MCP sunucusu ve katmanlı okuma (PR #27)
+- `mcp/ajanda_mcp.mjs:88-234` `handleToolCall()`: Katman 1 özet/arama (`:96-176`), Katman 2 `dava_detay`/`muvekkil_detay`/`acik_sureler`/`bot_durum` (`:180-209`), Katman 3 `evrak_veya_not_oku` (`:223-234`).
+- `mcp/ajanda_mcp.mjs:50-62` `loadState()` yedek JSON, `ajanda-indeks.json`, `gunluk-is-listesi.json` ve `bot-durum.json` dosyalarını okur; `mcp/ajanda_cli.mjs:30-31` komut satırı arayüzü sunar.
+- `mcp/ajanda_mcp.mjs:239-283` yazma araçları: `komut_gonder` `komut-*.json`, `bot_kontrol` `bot-istek-*.json` yazar; `mcp/ajanda_mcp.mjs:65-87` `precalcDeadlineViaMotor()` `bot/motor_kopru.mjs` ile ön hesap yapar.
+- Test: `tests/mcp-test.mjs:58` (5 MCP testi), `tests/y-adimlari-node-test.mjs:285` (motor köprüsü ve kuyruk).
+
+### Y4 — Sesli not hattı ve ses paylaşımı (PR #28)
+- `index.html:4930-4977` `saveVoiceNoteAudio()`: `ses-<ts>-<id>.<ext>` ve `<ad>.meta.json` yazar, "transkript bekleniyor" notunu açar; `index.html:2262-2271` `consumeShared()` `audio/*` paylaşımını aynı hattan kaydeder.
+- `android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java:116,152-162` yalnız `audio/*` paylaşımında dosya içeriğini okur (en çok 25 MB); diğer türlerde dosya kopyalanmaz/okunmaz.
+- `bot/ses_notu_botu.py:205-286`: `ses-*` dosyalarını yerel transkripsiyonla `not-*.md` dosyasına çevirir, `komut-ses-*.json` yazar; başarılı işlenen ses ve meta `islenen-sesler/` alt klasörüne taşınır (`:280-285`), hata halinde ses silinmez (`:233-236`).
+- Y1 SCHEMA_VERSION 4→5; Y4 ile ShareReceiverPlugin yalnız audio/* için dosya içeriğini okur (en çok 25 MB).
+- Test: `tests/y-adimlari-node-test.mjs:414` (sesli not ve audio paylaşımı).
+
+### Y5 — Botlar ve YZ kontrol paneli (PR #29)
+- `index.html:5262-5266` `BOT_WHITELIST` üç botu ve izinli eylemleri tanımlar; `index.html:5279-5291` `sendBotControl()` beyaz listeyi zorlar, `bot-istek-*.json` yazar.
+- `index.html:5268-5278` `syncBotStatusFromFolder()` `bot-durum.json` dosyasını okur; `index.html:5292-5339` `renderBotlar()` paneli çizer ve okuma hatasını kullanıcıya gösterir (`index.html:5301,5338`).
+- `bot/bot_gozetmeni.py:61-62,347-350,529-566` istekleri beyaz listeyle işler, `bot-durum.json` atomik günceller ve işlenen istek dosyasını siler (`:546,555`).
+- Test: `tests/y-adimlari-node-test.mjs:454` (bot paneli ve beyaz liste), `tests/mcp-test.mjs` (`bot_kontrol` geçerli/gecersiz).
