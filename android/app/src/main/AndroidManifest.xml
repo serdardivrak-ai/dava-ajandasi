@@ -44,6 +44,7 @@
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="image/*" />
+                <data android:mimeType="audio/*" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
 

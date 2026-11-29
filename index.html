@@ -210,6 +210,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
   <div class="row" style="margin-bottom:10px">
     <input id="noteQ" placeholder="Başlık, içerik, esas no, müvekkil, etiket ara" style="flex:1;min-width:200px">
     <button class="btn" id="noteAddBtn">+ Yeni not (.md)</button>
+    <button class="btn ghost" id="noteVoiceBtn">🎙️ Sesli Not</button>
     <label class="btn ghost sm" style="flex-direction:row;align-items:center;cursor:pointer;color:var(--ink)">.md İçe Aktar<input type="file" id="mdImportFile" accept=".md,.markdown,text/markdown,text/plain" style="display:none"></label>
   </div>
   <div class="grid" id="noteList"></div>
@@ -2240,6 +2241,18 @@ async function consumeShared(data){
     }
     return {ok:true,paket:true,batch};
   }
+  // Adım Y4: Paylaşılan ses dosyalarını (audio/*) sesli not olarak kaydet
+  if(data.audioBase64||(data.mimeType&&String(data.mimeType).startsWith('audio/'))){
+    const vRes=await saveVoiceNoteAudio({
+      base64:data.audioBase64||'',
+      fileName:data.fileName||'',
+      mimeType:data.mimeType||'audio/mp4',
+      baslik:data.subject||data.fileName||'Paylaşılan Sesli Not',
+      kaynak:data.sourceLabel||'paylasim'
+    });
+    if(vRes&&vRes.ok){render();showToast('Sesli not kaydedildi — transkript bekleniyor');}
+    return vRes;
+  }
   const p=S.pendingShare;
   if(p&&p.receivedAt===String(data.receivedAt||'')&&p.fileName===String(data.fileName||'')){
     openShareDialog();return true;
@@ -2268,7 +2281,7 @@ async function setupShareListeners(){
   if(p.getPending&&S.pendingShare===null){
     try{
       const data=await p.getPending();
-      if(data&&(data.text||data.fileName||data.subject))await consumeShared(data);
+      if(data&&(data.text||data.fileName||data.subject||data.audioBase64))await consumeShared(data);
     }catch(e){}
   }
 }
@@ -2566,7 +2579,7 @@ function openClient(clientId){
   <label class="mt">Müvekkil Notu (Markdown)<textarea id="clNotMd" placeholder="# Notlar&#10;- [ ] Yapılacak iş">${esc(cl.notMd)}</textarea></label>
   ${existing&&cl.notMd?`<div class="rep-details mt"><div class="note" style="margin-bottom:4px">Önizleme</div>${renderMarkdown(cl.notMd,{noteId:'client:'+cl.id})}</div>`:''}
   ${existing?`<div class="mt"><b style="font-size:13px">Bağlı Davalar (${cs.length})</b>${casesHtml}</div>`:''}
-  ${existing?`<div class="mt"><div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${cliNotes.length})</b><button type="button" class="btn ghost sm" id="clAddNote">+ Not ekle</button></div>${notesHtml}</div>`:''}
+  ${existing?`<div class="mt"><div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${cliNotes.length})</b><div class="row"><button type="button" class="btn ghost sm" id="clVoiceNoteBtn">🎙️ Sesli Not</button><button type="button" class="btn ghost sm" id="clAddNote">+ Not ekle</button></div></div>${notesHtml}</div>`:''}
   <div class="row mt"><button class="btn" id="clSave">Kaydet</button>${existing?'<button class="btn danger" id="clArchive">Arşivle</button>':''}<button class="btn ghost" data-close>Kapat</button></div>`;
   if(!dlg.open)dlg.showModal();
   $('#clSave').onclick=()=>{
@@ -2585,6 +2598,7 @@ function openClient(clientId){
     dlg.close();render();
   };
   if($('#clAddNote'))$('#clAddNote').onclick=()=>openNoteDialog(null,{clientId:cl.id,muvekkil:cl.ad});
+  if($('#clVoiceNoteBtn'))$('#clVoiceNoteBtn').onclick=()=>openVoiceNoteDialog({clientId:cl.id,muvekkil:cl.ad});
   if($('#clArchive'))$('#clArchive').onclick=()=>confirmBox('Bu müvekkil kartı arşivlensin mi?',()=>{cl.archived=true;cl.updatedAt=new Date().toISOString();save();render();});
 }
 
@@ -2850,7 +2864,7 @@ function openCase(k,editIdx=-1){
   <label class="mt">Dosya notu<textarea id="cNotes">${esc(c.notes)}</textarea></label>
 
   <div class="mt">
-    <div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${caseNotes.length})</b><button type="button" class="btn ghost sm" id="cAddMdNote">+ Markdown not ekle</button></div>
+    <div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${caseNotes.length})</b><div class="row"><button type="button" class="btn ghost sm" id="cVoiceNoteBtn">🎙️ Sesli Not</button><button type="button" class="btn ghost sm" id="cAddMdNote">+ Markdown not ekle</button></div></div>
     ${caseNotesHtml}
   </div>
 
@@ -2966,6 +2980,7 @@ function openCase(k,editIdx=-1){
   };
   $('#dlgBody').querySelectorAll('[data-opdel]').forEach(b=>b.onclick=()=>{readMeta();c.otherParties.splice(+b.dataset.opdel,1);save();render();openCase(k);});
   if($('#cAddMdNote'))$('#cAddMdNote').onclick=()=>{readMeta();save();openNoteDialog(null,{caseKey:k,esasNo:c.no||'',muvekkil:primaryClientName(c)||''});};
+  if($('#cVoiceNoteBtn'))$('#cVoiceNoteBtn').onclick=()=>{readMeta();save();openVoiceNoteDialog({caseKey:k,esasNo:c.no||'',muvekkil:primaryClientName(c)||''});};
   $('#cDoAction').onclick=()=>{readMeta();save();openActionDialog({caseKey:k,onDone:()=>openCase(k)});};
   $('#cSave').onclick=()=>{readMeta();save();dlg.close();render();};
   $('#cAdd').onclick=()=>{readMeta();save();editItem(null);$('#eCourt').value=c.court;$('#eNo').value=c.no;};
@@ -4883,7 +4898,133 @@ $('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#case
 if($('#clientQ'))$('#clientQ').oninput=renderMuvekkiller;
 if($('#clientAddBtn'))$('#clientAddBtn').onclick=()=>openClient(null);
 if($('#noteQ'))$('#noteQ').oninput=renderNotlar;
+function voiceAudioExt(mime,fileName){
+  const fn=String(fileName||'').toLowerCase();
+  const m=fn.match(/\.(m4a|mp3|ogg|opus|wav|webm|aac|3gp)$/);
+  if(m)return m[1];
+  const mt=String(mime||'').toLowerCase();
+  if(mt.includes('ogg')||mt.includes('opus'))return 'ogg';
+  if(mt.includes('mpeg')||mt.includes('mp3'))return 'mp3';
+  if(mt.includes('wav'))return 'wav';
+  if(mt.includes('webm'))return 'webm';
+  return 'm4a';
+}
+async function saveVoiceNoteAudio(opts){
+  const o=opts||{};
+  const ts=new Date().toISOString().replace(/[-:T]/g,'').slice(0,15);
+  const id=uid();
+  const ext=voiceAudioExt(o.mimeType,o.fileName);
+  const audioName=`ses-${ts}-${id}.${ext}`;
+  const metaName=`${audioName}.meta.json`;
+  const meta={
+    id,
+    sesDosyasi:audioName,
+    baslik:String(o.baslik||'Sesli Not').trim(),
+    caseKey:String(o.caseKey||'').trim(),
+    esasNo:String(o.esasNo||'').trim(),
+    clientId:String(o.clientId||'').trim(),
+    muvekkil:String(o.muvekkil||'').trim(),
+    tarih:new Date().toISOString().slice(0,10),
+    kaynak:String(o.kaynak||'sesli-not').trim(),
+    olusturma:new Date().toISOString()
+  };
+  let writtenAudio=false;
+  const p=getFolderPlugin();
+  if(p&&S.settings&&S.settings.folderUri){
+    try{
+      if(o.base64&&p.writeBinaryFile){
+        await p.writeBinaryFile({uri:S.settings.folderUri,fileName:audioName,base64:o.base64,mimeType:o.mimeType||'audio/mp4'});
+        writtenAudio=true;
+      }
+      if(p.writeFile){
+        await p.writeFile({uri:S.settings.folderUri,fileName:metaName,content:JSON.stringify(meta,null,2)});
+      }
+    }catch(e){}
+  }
+  const {note}=upsertNote({
+    id:'not_ses_'+id,
+    baslik:meta.baslik,
+    caseKey:meta.caseKey,
+    esasNo:meta.esasNo,
+    clientId:meta.clientId,
+    muvekkil:meta.muvekkil,
+    tarih:meta.tarih,
+    etiketler:['sesli-not','transkript-bekleniyor'],
+    kaynak:meta.kaynak,
+    durum:'transkript_bekleniyor',
+    sesDosyasi:audioName,
+    icerikMd:`⏳ **Transkript bekleniyor**\n\n- Ses dosyası: \`${audioName}\`\n- PC ses botu dosyayı işlediğinde özet ve yapılacaklar otomatik güncellenir.`
+  });
+  return {ok:true,audioName,metaName,writtenAudio,note};
+}
+function openVoiceNoteDialog(preset){
+  const pr=preset||{};
+  const dlg=$('#dlg');
+  $('#dlgTitle').textContent='🎙️ Sesli Not';
+  $('#dlgBody').innerHTML=`
+    <div class="note">Ses kaydı seçebilir veya mikrofonla doğrudan metin dikte edebilirsiniz. Ses dosyaları Drive klasörüne <code>ses-*.m4a</code> olarak kaydedilir ve PC botu transkriptini otomatik üretir.</div>
+    <label class="mt">Başlık<input id="vnTitle" value="${esc(pr.baslik||'Sesli Not '+today())}"></label>
+    <div class="row mt">
+      <label style="flex:1">Esas No<input id="vnEsas" value="${esc(pr.esasNo||'')}" placeholder="2025/142"></label>
+      <label style="flex:1">Müvekkil<input id="vnMuv" value="${esc(pr.muvekkil||'')}" placeholder="Müvekkil adı"></label>
+    </div>
+    <div class="card mt" style="padding:10px">
+      <b style="font-size:13px">1. Ses Dosyası Kaydet / Yükle (PC Bot Transkripsiyonu)</b>
+      <div class="row mt">
+        <input type="file" id="vnFile" accept="audio/*" style="flex:1">
+        <button type="button" class="btn sm" id="vnSaveAudio">Sesi Kaydet</button>
+      </div>
+      <div class="note mt" id="vnAudioStatus"></div>
+    </div>
+    <div class="card mt" style="padding:10px">
+      <b style="font-size:13px">2. Hızlı Dikte (Klavye Mikrofonu — Çevrimdışı)</b>
+      <textarea id="vnDictate" class="mt" placeholder="Telefon klavyesindeki mikrofonla konuşarak doğrudan not yazın...&#10;- [ ] Yapılacak iş"></textarea>
+      <div class="row mt"><button type="button" class="btn ghost sm" id="vnSaveText">Metin Notu Olarak Kaydet</button></div>
+    </div>
+    <div class="row mt"><button type="button" class="btn ghost" data-close>Kapat</button></div>`;
+  if(!dlg.open)dlg.showModal();
+  $('#vnSaveAudio').onclick=async()=>{
+    const inp=$('#vnFile');
+    const f=inp&&inp.files&&inp.files[0];
+    if(!f){$('#vnAudioStatus').textContent='Önce bir ses dosyası seçin.';return;}
+    $('#vnAudioStatus').textContent='Ses dosyası hazırlanıyor...';
+    try{
+      const buf=await f.arrayBuffer();
+      const bytes=new Uint8Array(buf);
+      let bin='';for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);
+      const b64=typeof btoa==='function'?btoa(bin):'';
+      await saveVoiceNoteAudio({
+        base64:b64,
+        fileName:f.name,
+        mimeType:f.type||'audio/mp4',
+        baslik:$('#vnTitle').value.trim()||f.name,
+        caseKey:pr.caseKey||'',
+        esasNo:$('#vnEsas').value.trim(),
+        clientId:pr.clientId||'',
+        muvekkil:$('#vnMuv').value.trim(),
+        kaynak:'sesli-not'
+      });
+      dlg.close();render();showToast('Sesli not kaydedildi — transkript bekleniyor');
+    }catch(e){$('#vnAudioStatus').textContent='Kaydedilemedi: '+(e.message||e);}
+  };
+  $('#vnSaveText').onclick=()=>{
+    const txt=$('#vnDictate').value.trim();
+    if(!txt){alertBox('Önce dikte metnini girin.');return;}
+    upsertNote({
+      baslik:$('#vnTitle').value.trim()||'Sesli Dikte',
+      caseKey:pr.caseKey||'',
+      esasNo:$('#vnEsas').value.trim(),
+      clientId:pr.clientId||'',
+      muvekkil:$('#vnMuv').value.trim(),
+      etiketler:['sesli-not','dikte'],
+      kaynak:'dikte',
+      icerikMd:txt
+    });
+    dlg.close();render();showToast('Dikte notu kaydedildi');
+  };
+}
 if($('#noteAddBtn'))$('#noteAddBtn').onclick=()=>openNoteDialog(null);
+if($('#noteVoiceBtn'))$('#noteVoiceBtn').onclick=()=>openVoiceNoteDialog({});
 if($('#mdImportFile'))$('#mdImportFile').onchange=async e=>{
   const f=e.target.files[0];if(!f)return;
   const txt=await f.text();
@@ -5100,7 +5241,7 @@ if(statsEl)statsEl.addEventListener('click',e=>{
 try{backfillPartiesFromDirectory();}catch(e){}
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>

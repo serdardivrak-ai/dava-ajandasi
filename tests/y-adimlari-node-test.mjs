@@ -411,4 +411,44 @@ await test('handleAppResume komut-*.json kuyruğunu 15 dk takvim aralığını b
   assert.equal(Object.values(ajanda.S.clients).length, 1);
 });
 
+console.log('\nAdım Y4 Testleri (Sesli Not Hattı ve Audio Paylaşımı):');
+
+await test('consumeShared audio/* paylaşımını ses dosyası + meta.json ve transkript-bekleniyor notu olarak kaydeder', async () => {
+  const { ajanda, window } = createMockEnv();
+  const binFiles = new Map();
+  const txtFiles = new Map();
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        async writeBinaryFile({ fileName, base64, mimeType }) {
+          binFiles.set(fileName, { base64, mimeType });
+          return { ok: true };
+        },
+        async writeFile({ fileName, content }) {
+          txtFiles.set(fileName, content);
+          return { ok: true };
+        },
+      },
+    },
+  };
+  ajanda.S.settings.folderUri = 'content://mock/folder';
+
+  const res = await ajanda.consumeShared({
+    audioBase64: 'U0VTX09STkVL',
+    fileName: 'durusma-sonrasi.m4a',
+    mimeType: 'audio/mp4',
+    subject: 'Duruşma Sonrası Sesli Not',
+    sourceLabel: 'Ses Kaydedici',
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.writtenAudio, true);
+  assert.ok(res.audioName.startsWith('ses-') && res.audioName.endsWith('.m4a'));
+  assert.equal(binFiles.size, 1);
+  assert.ok(txtFiles.has(res.metaName));
+  const note = ajanda.S.notes.find((n) => n.sesDosyasi === res.audioName);
+  assert.ok(note);
+  assert.ok(note.icerikMd.includes('Transkript bekleniyor'));
+  assert.ok(note.etiketler.includes('sesli-not'));
+});
+
 console.log(`\nToplam ${passed} test başarıyla geçti.`);
