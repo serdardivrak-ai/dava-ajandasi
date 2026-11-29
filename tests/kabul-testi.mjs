@@ -1444,7 +1444,8 @@ kontrol('Adım 6: Düğmeye basınca önce "<Mahkeme> <Esas No>" panoya kopyalan
   kopruler.afterLaunch.calls[0].text === 'Örnek 1. Asliye Hukuk Mahkemesi 2026/501' &&
   kopruler.afterLaunch.calls[1] && kopruler.afterLaunch.calls[1].type === 'launch' &&
   kopruler.afterLaunch.calls[1].pkg === 'com.adalet' &&
-  kopruler.afterLaunch.toast === 'Esas no kopyalandı',
+  kopruler.afterLaunch.toast.includes('2026/501 panoya kopyalandı') &&
+  kopruler.afterLaunch.toast.includes('ana ekranda açılır; dosya aramasına yapıştırın'),
   JSON.stringify(kopruler.afterLaunch));
 
 kontrol('Adım 6: Pano metninde taraf/müvekkil adı yoktur; yalnız mahkeme ve esas no vardır',
