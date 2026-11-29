@@ -119,6 +119,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File bot\run_ajanda_botu.ps1 `
   -TarafRehberi -ArsivListesi 'G:\Drive''ım\Büro\Çalışma Belgeleri\Dava_Arsiv_Listesi.tsv'
 ```
 
+## Vekâletnameden kimlik (Paket E2)
+
+Yalnız **aktif** müvekkiller için vekâletnameden kişi/kurum, TCKN veya VKN, vergi dairesi, noter,
+tarih, yevmiye ve yetki özeti çıkarılır. Betik yerelde çalışır; PDF içeriği hiçbir buluta/YZ
+servisine gönderilmez. `VEKALETNAME_INDEKS.tsv` ve `vekaletname_indeksle.py` salt okunur, değişmez
+ve çalıştırılmaz; indeks bilerek TCKN/VKN tutmaz.
+
+```powershell
+C:\Python314\python.exe -I bot\vekaletname_kimlik.py --vekaletname-klasoru "G:\Drive'ım\Büro\Vekâletnameler" --sureler "G:\Drive'ım\Büro\Ajanda verisi\otomatik-sureler.json" --cikti "G:\Drive'ım\Büro\Vekâletnameler\_araclar\aktif-muvekkil-kimlik.tsv"
+```
+
+Metin katmanlı PDF önce yerel basit okuyucu, sonra `pdftotext`, sonra kuruluysa `pypdf` ile okunur;
+taranmış PDF `pdftoppm` + `tesseract` (tur) ile yerel OCR'dan geçer. OCR yoksa "okunamadı" denir,
+tahmin yapılmaz. TCKN 11 hane ve kontrol haneleri doğrulanır; VKN 10 hane ve "Vergi No/VKN"
+etiketine yakın olmalı. Birden çok kişi ve ad-numara eşlemesi belirsizse `Çelişkili` yazılır.
+`AZILNAME`/`SUNUM_DILEKÇESİ` vekâletname sayılmaz; `KIMLIK` yalnızca TCKN kaynağı olarak kullanılır
+ve kaynağı `not` alanına yazılır.
+
+Çıktı tek TSV'dir (her çalıştırmada üzerine yazılır, gerçek veri içerdiği için depoya girmez):
+`muvekkil_ad, mkod, tur, tckn, vkn, vergi_dairesi, vekaletnameler, kaynak_dosya, kimlik_durumu, not`.
+`kimlik_durumu`: `Bulundu | Bulunamadı | Çelişkili | Okunamadı`. Noter/tarih/yevmiye/yetki `not`
+alanında taşınır. Drive Büro müvekkil kartı (`Mxxxx*.md`) varsa YAML başlığına `tckn`/`vkn`/
+`vergi_dairesi` yalnız boşsa eklenir; dolu ve farklıysa değiştirilmez, TSV'de `Çelişkili` yazılır.
+`--kuru` hiçbir dosyaya yazmaz, yalnızca özet basar (ad/numara içermez). E2 çıktısı Paket F'ye
+`--kimlik` olarak verilebilir.
+
 ## Çalıştırma
 
 ```powershell
