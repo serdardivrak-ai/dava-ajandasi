@@ -10,11 +10,14 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
+import android.util.Base64;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.LinkedHashMap;
@@ -110,6 +113,9 @@ public class ShareReceiverPlugin extends Plugin {
         }
         veri.put("fileName", dosyaAdi);
         veri.put("mimeType", tur == null ? "" : tur);
+        if (uri != null && ctx != null && tur != null && tur.toLowerCase(Locale.ROOT).startsWith("audio/")) {
+            veri.put("audioBase64", sesBase64Oku(ctx.getContentResolver(), uri));
+        }
 
         String[] kaynak = kaynak(ctx, intent, referrer);
         veri.put("sourcePkg", kaynak[0]);
@@ -141,6 +147,25 @@ public class ShareReceiverPlugin extends Plugin {
             }
         }
         return "";
+    }
+
+    /** Yalnız audio/* paylaşımında ses kaydını cihaz içinde yerel klasöre aktarmak için okur (maks 25 MB). */
+    private static String sesBase64Oku(ContentResolver cr, Uri uri) {
+        final int MAX_BYTES = 25 * 1024 * 1024;
+        try (InputStream in = cr.openInputStream(uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            if (in == null) return "";
+            byte[] buf = new byte[16384];
+            int n;
+            int total = 0;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (total > MAX_BYTES) return "";
+                out.write(buf, 0, n);
+            }
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static String[] kaynak(Context ctx, Intent intent, Uri referrer) {
