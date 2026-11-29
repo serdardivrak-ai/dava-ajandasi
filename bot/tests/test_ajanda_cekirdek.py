@@ -270,6 +270,38 @@ class Taraflar(unittest.TestCase):
         self.assertEqual([k["esasNo"] for k in out], ["2099/2", "2099/10"])
 
 
+class Kapsam(unittest.TestCase):
+    LISTE = [
+        {"caseId": "k1", "avukatlar": ["DENEME AVUKAT"], "muvekkiller": ["ÖRNEK MÜVEKKİL A.Ş."],
+         "mahkeme": "Örnekköy 1. Asliye Ticaret Mahkemesi", "dosyaNo": "2099/1"},
+        {"caseId": "k2", "avukatlar": ["BAŞKA AVUKAT", "DENEME AVUKAT"], "muvekkiller": ["X"],
+         "mahkeme": "Örnekköy 2. Asliye Hukuk Mahkemesi", "dosyaNo": "2099/2"},
+        # yalnız başka avukat, müvekkil avukatın müvekkili (yazım farkıyla) -> dahil
+        {"caseId": "k3", "avukatlar": ["BAŞKA AVUKAT"], "muvekkiller": ["Örnek Müvekkil A.Ş"],
+         "mahkeme": "Örnekköy 3. İcra Dairesi", "dosyaNo": "2099/3"},
+        # yalnız başka avukat, müvekkil avukatın kendisi (ör. ihalenin feshi) -> dahil
+        {"caseId": "k4", "avukatlar": ["BAŞKA AVUKAT"], "muvekkiller": ["Deneme Avukat"],
+         "mahkeme": "Örnekköy 3. İcra Hukuk Mahkemesi", "dosyaNo": "2099/4"},
+        # yalnız başka avukat, ilgisiz müvekkil -> hariç
+        {"caseId": "k5", "avukatlar": ["BAŞKA AVUKAT"], "muvekkiller": ["İLGİSİZ KİŞİ"],
+         "mahkeme": "Örnekköy 7. Aile Mahkemesi", "dosyaNo": "2099/5"},
+        # büro kullanıcısı bilinmiyor -> ikisinde de yok
+        {"caseId": "k6", "avukatlar": [], "muvekkiller": [], "mahkeme": "Örnekköy 9. Ağır Ceza", "dosyaNo": "2099/6"},
+    ]
+
+    def test_kapsam_sec(self):
+        dahil, haric = ck.kapsam_sec(self.LISTE, "DENEME AVUKAT")
+        self.assertEqual(sorted(o["caseId"] for o in dahil), ["k1", "k2", "k3", "k4"])
+        self.assertEqual([o["caseId"] for o in haric], ["k5"])
+
+    def test_kayit_filtresi(self):
+        _, haric = ck.kapsam_sec(self.LISTE, "DENEME AVUKAT")
+        anahtar = {ck.dosya_anahtari(o["mahkeme"], o["dosyaNo"]) for o in haric}
+        self.assertFalse(ck.kayit_kapsamda_mi({"mahkeme": "Örnekköy 7 Aile Mahkemesi", "esas_no": "2099/05"}, anahtar))
+        self.assertTrue(ck.kayit_kapsamda_mi({"mahkeme": "Örnekköy 3. İcra Hukuk Mahkemesi", "esas_no": "2099/4"}, anahtar))
+        self.assertTrue(ck.kayit_kapsamda_mi({"mahkeme": "Bilinmeyen Mahkeme", "esas_no": "2099/99"}, anahtar))
+
+
 class BotTarafAkisi(unittest.TestCase):
     """taraflari_guncelle: De Jure hatasında önbellek korunur, ajanda çıktısı durmaz."""
 
@@ -294,10 +326,10 @@ class BotTarafAkisi(unittest.TestCase):
             raise AssertionError(arac)
 
     def test_filtre_ve_hata_toleransi(self):
-        liste = [{"caseId": "c1", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"]},
-                 {"caseId": "c2", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT"]},
-                 {"caseId": "c3", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT", "DENEME AVUKAT"]},
-                 {"caseId": "c4", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"]}]
+        liste = [{"caseId": "c1", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"], "mahkeme": "Örnekköy 1. Sulh Hukuk", "dosyaNo": "2099/1"},
+                 {"caseId": "c2", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT"], "mahkeme": "Örnekköy 2. Sulh Hukuk", "dosyaNo": "2099/2"},
+                 {"caseId": "c3", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT", "DENEME AVUKAT"], "mahkeme": "Örnekköy 3. Sulh Hukuk", "dosyaNo": "2099/3"},
+                 {"caseId": "c4", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"], "mahkeme": "Örnekköy 4. Sulh Hukuk", "dosyaNo": "2099/4"}]
         eski = self.ab.TARAF_AVUKAT
         self.ab.TARAF_AVUKAT = "DENEME AVUKAT"
         try:
@@ -309,7 +341,7 @@ class BotTarafAkisi(unittest.TestCase):
         self.assertEqual(len(hatalar), 1)
         self.assertIn("get_case_details", hatalar[0])
         self.assertNotIn("silinen", onb["dosyalar"])
-        self.assertEqual(dj.cagrilar[0][1]["vekil"], ["DENEME AVUKAT"])
+        self.assertEqual(onb["haric"], [ck.dosya_anahtari("Örnekköy 2. Sulh Hukuk", "2099/2")])
 
     def test_liste_hatasinda_onbellek_korunur(self):
         onb0 = {"liste": [{"caseId": "c1"}], "dosyalar": {"c1": {"kayit": {"mahkeme": "M", "esasNo": "2099/1"}}}}

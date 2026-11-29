@@ -47,11 +47,16 @@ Uygulamayla kararlaştırılan şema (`surum`, `uretim`, `kayitlar`, `taraflar`;
 - Duruşmalar `durum: "durusma"`, `tarih`, `saat` alanlarıyla gelir; `sonGun` null'dır.
 - `kayitlar` içinde müvekkil/taraf adı ve belge alıntısı yoktur; mahkeme + esas no yeterlidir.
 
+### Kapsam
+
+Ajandaya gelen dosyalar: De Jure'de `TARAF_AVUKAT`'a (Av. Serdar Divrak) kayıtlı dosyalar (başka büro kullanıcısında
+da kayıtlı olsa dahil) + yalnız başka büro kullanıcısına kayıtlı olup müvekkili Av. Divrak'ın müvekkillerinden biri
+ya da kendisi olan dosyalar. Yalnız başka kullanıcıya kayıtlı, müvekkili ilgisiz dosyaların tebligat/duruşma
+kayıtları `kayitlar`a yazılmaz. De Jure'de büro kullanıcısı boş görünen veya listede olmayan dosyanın kaydı kalır.
+
 ### Taraflar (`taraflar`)
 
-Yalnız De Jure'de `TARAF_AVUKAT`'a (Av. Serdar Divrak) kayıtlı dosyalar; dosya başka büro kullanıcısında da
-kayıtlıysa yine dahildir, yalnız başka kullanıcıya kayıtlı dosyalar dahil değildir. Kaynak `list_cases(vekil=[…])`
-+ dosya başına `get_case_details`. Bir turda en fazla `TARAF_PARTI` (120) dosya çekilir: önce hiç çekilmemiş, sonra
+Kapsamdaki dosyalar için. Kaynak `list_cases` (tek liste, ~6 sayfa) + dosya başına `get_case_details`. Bir turda en fazla `TARAF_PARTI` (120) dosya çekilir: önce hiç çekilmemiş, sonra
 UYAP senkronu değişmiş, sonra 24 saatten eski olanlar. İlk doldurma birkaç turda tamamlanır. Sonuçlar yerel
 `bot/durum/taraf-onbellek.json`'da tutulur (Drive'a ve depoya girmez); De Jure hata verirse son bilgi yazılır,
 ajanda çıktısı durmaz. `surum` 1 kalır; eski uygulama bu anahtarı yok sayar.

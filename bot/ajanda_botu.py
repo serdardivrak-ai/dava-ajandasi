@@ -38,7 +38,9 @@ VARSAYILAN_CIKTI = BOT / "cikti" / "otomatik-sureler.json"
 MUTEX_ADI = "Global\\ADA-HUKUK-DEJURE-PIPELINE-LOCK"
 GUN_PENCERESI = 30
 SURUM = 1
-# Taraflar yalnız De Jure'de bu avukata kayıtlı dosyalar için çekilir (başka büro kullanıcısında da kayıtlı olsa dahil).
+# Kapsam: De Jure'de bu avukata kayıtlı dosyalar (başka büro kullanıcısında da kayıtlı olsa dahil) + yalnız başka
+# büro kullanıcısına kayıtlı olup müvekkili bu avukatın müvekkili (ya da avukatın kendisi) olan dosyalar.
+# Yalnız başka kullanıcıya kayıtlı, müvekkili ilgisiz dosyaların tebligat/duruşma kayıtları ajandaya gelmez.
 TARAF_AVUKAT = "SERDAR DIVRAK"
 TARAF_PARTI = 120  # bir turda en fazla bu kadar get_case_details; ilk doldurma birkaç turda tamamlanır
 TARAF_ONBELLEK = BOT / "durum" / "taraf-onbellek.json"
@@ -133,16 +135,21 @@ def onbellek_oku(yol: Path = None) -> dict:
 
 
 def taraflari_guncelle(dj, onbellek: dict, hatalar: list, simdi_utc=None) -> dict:
-    """De Jure'den avukata kayıtlı dosya listesini alır, bayat/yeni olanların taraflarını çeker. Hata
-    olursa önbellekteki son bilgi korunur; ajanda çıktısı hiçbir durumda bu yüzden durmaz."""
+    """De Jure dosya listesinden kapsamı seçer (avukata kayıtlı dosyalar + müvekkili avukatın müvekkili olan
+    diğer büro dosyaları), hariç dosyaları önbelleğe yazar, kapsamdaki bayat/yeni dosyaların taraflarını çeker.
+    Hata olursa önbellekteki son bilgi korunur; ajanda çıktısı hiçbir durumda bu yüzden durmaz."""
     simdi_utc = simdi_utc or datetime.now().astimezone()
     dosyalar = onbellek.setdefault("dosyalar", {})
     try:
-        liste, _ = sayfala(dj, "list_cases", ust_sinir=5000, sekme="hepsi", vekil=[TARAF_AVUKAT], limit=200,
-                           alanlar=["caseId", "dosyaNo", "mahkeme", "dosyaTuru", "sonSenkron", "avukatlar"])
-        liste = [o for o in liste if not o.get("avukatlar") or ck.avukat_dosyasi_mi(o, TARAF_AVUKAT)]
+        liste_tum, _ = sayfala(dj, "list_cases", ust_sinir=10000, sekme="hepsi", limit=200,
+                               alanlar=["caseId", "dosyaNo", "mahkeme", "dosyaTuru", "sonSenkron", "avukatlar",
+                                        "muvekkiller"])
+        liste, haric = ck.kapsam_sec(liste_tum, TARAF_AVUKAT)
         onbellek["liste"] = [{"caseId": o.get("caseId"), "sonSenkron": o.get("sonSenkron"),
                               "mahkeme": o.get("mahkeme"), "dosyaNo": o.get("dosyaNo")} for o in liste]
+        dahil_anahtar = {ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in liste}
+        # Aynı mahkeme+esas hem dahil hem hariç görünürse (mükerrer kayıt) dahil sayılır.
+        onbellek["haric"] = sorted({ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in haric} - dahil_anahtar)
     except Exception as e:
         hatalar.append(f"taraf listesi: {type(e).__name__}: {e}")
         return onbellek
@@ -156,7 +163,7 @@ def taraflari_guncelle(dj, onbellek: dict, hatalar: list, simdi_utc=None) -> dic
             hatalar.append(f"get_case_details {cid[:4]}…: {type(e).__name__}: {e}")
     gecerli = {o.get("caseId") for o in liste}
     for cid in [c for c in dosyalar if c not in gecerli]:
-        dosyalar.pop(cid, None)  # artık avukata kayıtlı olmayan dosya
+        dosyalar.pop(cid, None)  # artık kapsamda olmayan dosya
     return onbellek
 
 
@@ -384,6 +391,10 @@ def uret(args):
             k["is_listesi_gorevleri"] = es
 
     kayitlar = ck.tekillestir(kayitlar)
+    haric = set(onbellek.get("haric") or [])
+    once = len(kayitlar)
+    kayitlar = [k for k in kayitlar if ck.kayit_kapsamda_mi(k, haric)]
+    kapsam_disi = once - len(kayitlar)
 
     sayac = {}
     for k in kayitlar:
@@ -398,7 +409,8 @@ def uret(args):
                  "uets_mail_dejure_eslesen": len(kullanilan), "adalet_mail": len(mail["adalet"]),
                  "ayristirilamayan_mail": mail["ayristirilamayan"], "dejure_tebligat": len(tebl),
                  "taraf_dosya": len(onbellek.get("liste") or []), "taraf_kayit": len(taraflar),
-                 "taraf_bos": sum(1 for t in taraflar if t.get("tarafDurumu") != "hazir")},
+                 "taraf_bos": sum(1 for t in taraflar if t.get("tarafDurumu") != "hazir"),
+                 "kapsam_disi_kayit": kapsam_disi, "kapsam_disi_dosya": len(haric)},
         "hatalar": hatalar,
         "kayitlar": [ck.disa_aktar(k) for k in kayitlar],
         "taraflar": taraflar,

@@ -516,3 +516,37 @@ def taraf_bolumu(liste: list[dict], onbellek: dict) -> list[dict]:
             out.append(o["kayit"])
     out.sort(key=lambda k: (tr_lower(k.get("mahkeme")), esas_norm(k.get("esasNo"))))
     return out
+
+
+# ---------------------------------------------------------------- kapsam (hangi dosyalar ajandaya gelir)
+def ad_norm(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^0-9a-zçğıöşü ]+", " ", tr_lower(s).replace("ı", "i"))).strip()
+
+
+def kapsam_sec(liste_tum: list[dict], avukat: str) -> tuple[list[dict], list[dict]]:
+    """De Jure dosya listesini ikiye ayırır.
+    Dahil: avukata kayıtlı dosyalar + başka büro kullanıcısına kayıtlı olup müvekkili avukatın müvekkillerinden
+    biri (ya da avukatın kendisi) olan dosyalar. Hariç: yalnız başka büro kullanıcısına kayıtlı, müvekkili
+    avukatla ilgisiz dosyalar. Büro kullanıcısı (avukatlar) boş olan dosyalar hiçbir tarafa konmaz (bilinmiyor)."""
+    kendi = [o for o in liste_tum if avukat_dosyasi_mi(o, avukat)]
+    muvekkiller = {ad_norm(avukat)}
+    for o in kendi:
+        muvekkiller.update(ad_norm(m) for m in (o.get("muvekkiller") or []) if ad_norm(m))
+    dahil, haric = list(kendi), []
+    for o in liste_tum:
+        if not o.get("avukatlar") or avukat_dosyasi_mi(o, avukat):
+            continue
+        if any(ad_norm(m) in muvekkiller for m in (o.get("muvekkiller") or [])):
+            dahil.append(o)
+        else:
+            haric.append(o)
+    return dahil, haric
+
+
+def dosya_anahtari(mahkeme: str, esas: str) -> str:
+    return norm_mahkeme(mahkeme) + "|" + esas_norm(esas)
+
+
+def kayit_kapsamda_mi(kayit: dict, haric_anahtarlar: set[str]) -> bool:
+    """Bilinmeyen dosya ajandada kalır; yalnız açıkça hariç tutulan dosyanın kaydı düşer."""
+    return dosya_anahtari(kayit.get("mahkeme"), kayit.get("esas_no") or kayit.get("esasNo")) not in haric_anahtarlar
