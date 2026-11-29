@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 /**
- * PAKET S — Sesli not ilişkilendirme kabul testleri (12 test).
+ * PAKET S — Sesli not ilişkilendirme kabul testleri (13 test).
  * yalnızca uydurma veri kullanır; gerçek müvekkil verisi içermez.
  * Faz 2 gerektiren akışlar applyCommand kancası olmadan doğrudan
  * sesNotuIliskilendir() çağrılarak sınanır.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { handleToolCall } from '../mcp/ajanda_mcp.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX_PATH = path.resolve(__dirname, '..', 'index.html');
-const MCP_PATH = path.resolve(__dirname, '..', 'mcp', 'ajanda_mcp.mjs');
 
 function createMockEnv() {
   const store = new Map();
@@ -106,7 +107,7 @@ function rehberTaklidi(win, contacts = []) {
   return calls;
 }
 
-let gecti = 0, kaldı = 0, bekliyor = 0;
+let gecti = 0, kaldı = 0;
 const j = v => JSON.stringify(v);
 async function test(ad, fn) {
   try { await fn(); gecti++; console.log(`  GEÇTİ  ${ad}`); }
@@ -188,10 +189,10 @@ await test('5. İki farklı müvekkil adı + telefon → hiçbir karta yazılmad
   assert.equal(n.eslesmeBelirsiz, true);
 });
 
-await test('6. 11 haneli sayı kimlik/telefon alanlarına yazılmadı; MCP maskelemesi durumu', () => {
+await test('6. Kimlik numarası telefon alanına yazılmadı; MCP muvekkil_kimlik davranışı maskeli', () => {
   const { A } = createMockEnv();
-  const cl = musteri(A, 'Ahmet Yılmaz', 'cl_1');
-  const n = sesNotu(A, 'Ahmet Yılmaz kimlik numarası 12345678901');
+  const cl = musteri(A, 'Örnek Müvekkil A', 'cl_1');
+  const n = sesNotu(A, 'Örnek Müvekkil A kimlik numarası 12345678901');
   const bilgi = A.iletisimCikar(n.icerikMd);
   assert.equal(j(bilgi.telefonlar), j([]));
   assert.ok(bilgi.kimlikSayilari.includes('12345678901'));
@@ -199,13 +200,24 @@ await test('6. 11 haneli sayı kimlik/telefon alanlarına yazılmadı; MCP maske
   assert.equal(r.ok, true);
   assert.equal(j(cl.telefonlar), j([]));
   assert.match(n.icerikMd, /12345678901/);
-  const mcp = fs.readFileSync(MCP_PATH, 'utf8');
-  if (/maskeleKimlik|maskele[^a-zA-Z]/.test(mcp)) {
-    assert.match(mcp, /\*{4,}/);
-    console.log('       (MCP maskeleme kaynakta mevcut)');
-  } else {
-    bekliyor++;
-    console.log('       BEKLİYOR: G — mcp/ajanda_mcp.mjs maskelemesi main\'de G birleşince eklenecek');
+
+  // G (#41) maskelemesi kaynakta var: kaynak metin araması yerine davranışı sına.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 's-maskele-test-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'dava-ajandasi-yedek.json'), JSON.stringify({
+      clients: {
+        cl_maskeli: {
+          id: 'cl_maskeli', ad: 'Örnek Müvekkil A', mkod: 'M001', tur: 'Gerçek kişi',
+          tckn: '10000000146', kimlikDurumu: 'Doğrulanmadı',
+        },
+      },
+    }));
+    const sonuc = handleToolCall('muvekkil_kimlik', { ad: 'Örnek Müvekkil A' }, dir);
+    assert.equal(sonuc.hata, undefined);
+    assert.equal(sonuc.tckn, '*******0146');
+    assert.equal(JSON.stringify(sonuc).includes('10000000146'), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -302,5 +314,24 @@ await test('12. Ses kaydında elle seçilen müvekkil/dava otomatik eşleşmeyle
   assert.equal(n.muvekkil, 'Ayşe Kaya');
 });
 
-console.log(`\n${gecti} geçti, ${kaldı} kaldı, ${bekliyor} BEKLİYOR (G).`);
+await test('13. Sabit hat (bitişik/aralıklı) telefon; TCKN ve 10 haneli VKN telefon değil', () => {
+  const { A } = createMockEnv();
+  const bitisik = A.iletisimCikar('Sabit hat 02121234567.');
+  assert.equal(j(bitisik.telefonlar), j(['0 212 123 45 67']));
+  assert.equal(j(bitisik.kimlikSayilari), j([]));
+
+  const aralikli = A.iletisimCikar('Sabit hat 0 212 123 45 67.');
+  assert.equal(j(aralikli.telefonlar), j(['0 212 123 45 67']));
+  assert.equal(j(aralikli.kimlikSayilari), j([]));
+
+  const tckn = A.iletisimCikar('Kimlik numarası 10000000146.');
+  assert.equal(j(tckn.telefonlar), j([]));
+  assert.ok(tckn.kimlikSayilari.includes('10000000146'));
+
+  const vkn = A.iletisimCikar('Vergi numarası 1234567890.');
+  assert.equal(j(vkn.telefonlar), j([]));
+  assert.ok(vkn.kimlikSayilari.includes('1234567890'));
+});
+
+console.log(`\n${gecti} geçti, ${kaldı} kaldı.`);
 process.exitCode = kaldı ? 1 : 0;
