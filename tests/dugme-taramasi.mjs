@@ -191,6 +191,29 @@ function kurulum(senaryo) {
 const tarayici = await chromium.launch();
 const tumSonuclar = [];
 
+// Her sekme aynı taze uydurma veriyle taranır; önceki tıklamalar kayıtları
+// "tamamlandı" işaretlemiş olsa bile sonraki sekme eksik taranmaz.
+async function demoSifirla(sayfa, senaryo) {
+  await sayfa.evaluate(id => {
+    const A = window.__ajanda;
+    A.S.items.length = 0;
+    A.S.cases = {};
+    A.S.clients = {};
+    A.S.notes = [];
+    const goster = document.getElementById('showDone');
+    if (goster) goster.checked = false;
+    document.getElementById('demo').click(); // yalnız uydurma veri
+    ['dlg', 'shareDlg', 'emailDlg'].forEach(dlgId => {
+      const d = document.getElementById(dlgId);
+      if (d && d.open) d.close();
+    });
+    if (id === 'klasor-yok') {
+      A.S.settings.folderUri = '';
+      A.refreshNativeUI();
+    }
+  }, senaryo.id);
+}
+
 async function senaryoAc(senaryo) {
   const sayfa = await tarayici.newPage();
   sayfa.on('pageerror', e => console.log('  [sayfa hatası] ' + e.message));
@@ -200,12 +223,8 @@ async function senaryoAc(senaryo) {
   await sayfa.evaluate(() => {
     const A = window.__ajanda;
     A.S.settings.teamSetupDone = true; // açılışta kişi seçici kendiliğinden açılmasın
-    document.getElementById('demo').click(); // yalnız uydurma veri
-    ['dlg', 'shareDlg', 'emailDlg'].forEach(id => { const d = document.getElementById(id); if (d && d.open) d.close(); });
   });
-  if (senaryo.id === 'klasor-yok') {
-    await sayfa.evaluate(() => { const A = window.__ajanda; A.S.settings.folderUri = ''; A.refreshNativeUI(); });
-  }
+  await demoSifirla(sayfa, senaryo);
   return sayfa;
 }
 
@@ -245,7 +264,7 @@ async function tiklaVeOl(sayfa, senaryo, bolge, kapsamSecici, h) {
   return { senaryo: senaryo.kod, bolge, etiket: h.etiket, secici: h.secici, sonuc, onay, not: parcalar.join(' · ') || '-' };
 }
 
-async function taraKapsam(sayfa, senaryo, bolge, kapsamSecici, sinir = 300, derinlik = 0) {
+async function taraKapsam(sayfa, senaryo, bolge, kapsamSecici, sinir = 300, derinlik = 0, gorunum = null) {
   const sonuclar = [];
   const gorulen = new Set();
   for (let i = 0; i < sinir; i++) {
@@ -271,8 +290,11 @@ async function taraKapsam(sayfa, senaryo, bolge, kapsamSecici, sinir = 300, deri
       await sayfa.evaluate(() => { const A = window.__ajanda; A.S.settings.folderUri = ''; A.refreshNativeUI(); });
     }
     if (h.yikici) {
-      await sayfa.evaluate(() => document.getElementById('demo').click()); // durumu geri yükle
+      await demoSifirla(sayfa, senaryo); // durumu geri yükle
     }
+    // Özet kutuları gibi bazı düğmeler görünüm değiştirir; kalan düğmeleri
+    // tarayabilmek için başlangıç görünümüne dön.
+    if (gorunum) await sayfa.evaluate(v => window.__ajanda.setView(v), gorunum);
   }
   return sonuclar;
 }
@@ -281,12 +303,10 @@ for (const senaryo of SENARYOLAR) {
   console.log('Taranıyor: ' + senaryo.ad);
   const sayfa = await senaryoAc(senaryo);
   for (const v of GORUNUMLER) {
+    await demoSifirla(sayfa, senaryo);
     await sayfa.evaluate(view => window.__ajanda.setView(view), v);
     await sayfa.waitForTimeout(120);
-    await sayfa.evaluate(() => {
-      ['dlg', 'shareDlg', 'emailDlg'].forEach(id => { const d = document.getElementById(id); if (d && d.open) d.close(); });
-    });
-    const bulunan = await taraKapsam(sayfa, senaryo, v, 'section.on');
+    const bulunan = await taraKapsam(sayfa, senaryo, v, 'section.on', 300, 0, v);
     tumSonuclar.push(...bulunan);
     console.log('  ' + v + ': ' + bulunan.length + ' öğe, ' + bulunan.filter(x => x.sonuc === 'BOZUK').length + ' BOZUK');
   }
