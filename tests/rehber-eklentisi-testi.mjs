@@ -21,10 +21,20 @@ const kontrol = (ad, kosul, detay = '') => {
 // 1) İzin ve yöntemlerin kaynakta varlığı (E1 madde 6, 9).
 kontrol('AndroidManifest.xml WRITE_CONTACTS izni var', manifest.includes('android.permission.WRITE_CONTACTS'));
 kontrol('Java WRITE_CONTACTS iznini istiyor', javaKaynak.includes('Manifest.permission.WRITE_CONTACTS'));
-for (const yontem of ['findContacts', 'upsertAjandaBlock', 'createContact']) {
+for (const yontem of ['findContacts', 'upsertAjandaBlock', 'createContact', 'restoreNote']) {
   kontrol(`@PluginMethod ${yontem} tanımlı`,
     new RegExp('@PluginMethod\\s+public void ' + yontem + '\\(').test(javaKaynak));
 }
+const restoreBas = javaKaynak.indexOf('public void restoreNote(');
+const restoreGovde = restoreBas < 0 ? '' : javaKaynak.slice(restoreBas, javaKaynak.indexOf('// Yeni kişi yalnızca', restoreBas));
+kontrol('restoreNote yazma iznini kontrol ediyor',
+  restoreGovde.includes('getPermissionState("contactsYazma")') &&
+  restoreGovde.includes('Kişiler okuma/yazma izni verilmedi.'));
+kontrol('restoreNote çakışmada yazmıyor',
+  restoreGovde.includes('geriAlmaKarari(') &&
+  restoreGovde.includes('Kişinin notu sonradan değişmiş; geri alma yapılmadı.'));
+kontrol('restoreNote eski notu yazar / boş satır bırakmaz',
+  restoreGovde.includes('ret.put("geriYazilan", note)') && restoreGovde.includes('resolver.delete('));
 kontrol('Google hesabı (com.google) tercih ediliyor', javaKaynak.includes('"com.google".equals(tur)'));
 kontrol('findContacts mevcut notu döndürüyor', /o\.put\("not", rawNot\(resolver, rawId\)\)/.test(javaKaynak));
 kontrol('Önceki not geri al için döndürülüyor (oncekiNot)', javaKaynak.includes('ret.put("oncekiNot", oncekiNot)'));
@@ -44,6 +54,8 @@ if (basIdx < 0 || sonIdx <= basIdx) {
     !/\b(android\.|ContentResolver|Cursor|PluginCall|getContext)\b/.test(safKod));
   kontrol('Saf yöntem ajandaBlounuGuncelle adlı statik yöntem',
     /public static String ajandaBlounuGuncelle\(String mevcutNot, String icerik\)/.test(safKod));
+  kontrol('Saf yöntem geriAlmaKarari adlı statik yöntem',
+    /public static String geriAlmaKarari\(String suankiNot, String beklenenNot, String eskiNot\)/.test(safKod));
 
   const javac = [
     process.env.JAVA_HOME && join(process.env.JAVA_HOME, 'bin', 'javac'),
@@ -96,6 +108,27 @@ if (basIdx < 0 || sonIdx <= basIdx) {
     String s6 = ajandaBlounuGuncelle(not6, icerik);
     kontrol("Eslesmeyen etiket bozulmaz", s6.startsWith(not6) && s6.endsWith(blok));
 
+    // E1 madde 9 düzeltmesi: geri alma kararı ve birebir geri yazma.
+    String eski7 = "Önceki not: İstanbul - Çğü\\r\\nIkinci satır\\r\\n";
+    String yeni7 = ajandaBlounuGuncelle(eski7, icerik);
+    String karar7 = geriAlmaKarari(yeni7, yeni7, eski7);
+    String geri7 = "YAZ".equals(karar7) ? eski7 : "";
+    kontrol("Geri alma YAZ karari", karar7.equals("YAZ"));
+    kontrol("Eski not birebir geri gelir", geri7.equals(eski7));
+
+    String yeni8 = ajandaBlounuGuncelle("", icerik);
+    kontrol("Notu olmayan kisi SIL karari", geriAlmaKarari(yeni8, yeni8, "").equals("SIL"));
+
+    kontrol("Degisen not CAKISMA karari",
+      geriAlmaKarari("Kullanici sonradan degistirdi", yeni7, eski7).equals("CAKISMA"));
+
+    String orijinal = "Öncesi\\r\\nTürkçe: İşğüç - Çıdır\\r\\nSonrası";
+    String yazilan = ajandaBlounuGuncelle(orijinal, icerik);
+    String karar9 = geriAlmaKarari(yazilan, yazilan, orijinal);
+    String son9 = "YAZ".equals(karar9) ? orijinal : "";
+    kontrol("Zincir sonu not bayt bayt ayni", son9.equals(orijinal));
+    kontrol("Zincir sonu bos ajanda etiketi yok", !son9.contains(BLOK_BAS) && !son9.contains(BLOK_SON));
+
     if (hata > 0) System.exit(1);
   }
 }\n`;
@@ -110,7 +143,7 @@ if (basIdx < 0 || sonIdx <= basIdx) {
           kontrol('Java saf yöntem: ' + eslesme[2], eslesme[1] === 'GECTI_');
         }
       }
-      kontrol('Java saf yöntem testleri çalıştı', bulunan >= 9, `bulunan: ${bulunan}`);
+      kontrol('Java saf yöntem testleri çalıştı', bulunan >= 15, `bulunan: ${bulunan}`);
     } catch (ex) {
       kontrol('Java saf yöntem derlenip çalıştırıldı', false,
         String(ex.stderr || ex.message).split('\n').slice(0, 3).join(' | '));

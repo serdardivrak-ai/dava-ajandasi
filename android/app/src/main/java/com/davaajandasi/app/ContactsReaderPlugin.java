@@ -69,6 +69,20 @@ public class ContactsReaderPlugin extends Plugin {
         }
         return not.substring(0, bas) + yeniBlok + sonrasi;
     }
+
+    /**
+     * Geri alma kararı (E1 madde 9): şimdiki not bizim yazdığımız değerle (beklenenNot)
+     * birebir aynıysa eski nota döner; eski not yoksa veri satırı silinir.
+     * Kullanıcı arada notu düzenlediyse "CAKISMA" → yazılmaz, düzenlemesi korunur.
+     */
+    public static String geriAlmaKarari(String suankiNot, String beklenenNot, String eskiNot) {
+        String suan = suankiNot == null ? "" : suankiNot;
+        String beklenen = beklenenNot == null ? "" : beklenenNot;
+        if (!beklenen.equals(suan)) {
+            return "CAKISMA";
+        }
+        return eskiNot == null || eskiNot.isEmpty() ? "SIL" : "YAZ";
+    }
     // SAF-BLOK-BITIS
 
     @PluginMethod
@@ -316,6 +330,59 @@ public class ContactsReaderPlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("oncekiNot", oncekiNot);
             ret.put("yeniNot", yeniNot);
+            call.resolve(ret);
+        } catch (SecurityException ex) {
+            call.reject("Rehbere yazma izni gerekli.", ex);
+        }
+    }
+
+    // E1 madde 9: "Son işlemi geri al" — notu eski hâline birebir yazar.
+    @PluginMethod
+    public void restoreNote(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED
+            || getPermissionState("contactsYazma") != PermissionState.GRANTED) {
+            call.reject("Kişiler okuma/yazma izni verilmedi.");
+            return;
+        }
+        String rawId = call.getString("rawContactId", "");
+        if (rawId == null || rawId.trim().isEmpty()) {
+            call.reject("Kişi kimliği boş olamaz.");
+            return;
+        }
+        String rawContactId = rawId.trim();
+        String note = call.getString("note", "");
+        String beklenenNot = call.getString("beklenenNot", "");
+        note = note == null ? "" : note;
+        beklenenNot = beklenenNot == null ? "" : beklenenNot;
+
+        ContentResolver resolver = getContext().getContentResolver();
+        try {
+            String suankiNot = rawNot(resolver, rawContactId);
+            String karar = geriAlmaKarari(suankiNot, beklenenNot, note);
+            if ("CAKISMA".equals(karar)) {
+                call.reject("Kişinin notu sonradan değişmiş; geri alma yapılmadı.");
+                return;
+            }
+
+            String selection = ContactsContract.Data.RAW_CONTACT_ID + " = ? AND "
+                + ContactsContract.Data.MIMETYPE + " = ?";
+            String[] args = new String[] { rawContactId, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE };
+            if ("SIL".equals(karar)) {
+                // Önceden not yoktu: boş satır bırakmadan not veri satırını kaldır.
+                resolver.delete(ContactsContract.Data.CONTENT_URI, selection, args);
+            } else {
+                ContentValues degerler = new ContentValues();
+                degerler.put(ContactsContract.Data.DATA1, note);
+                int guncellenen = resolver.update(ContactsContract.Data.CONTENT_URI, degerler, selection, args);
+                if (guncellenen == 0) {
+                    degerler.put(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
+                    degerler.put(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE);
+                    resolver.insert(ContactsContract.Data.CONTENT_URI, degerler);
+                }
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("geriYazilan", note);
             call.resolve(ret);
         } catch (SecurityException ex) {
             call.reject("Rehbere yazma izni gerekli.", ex);
