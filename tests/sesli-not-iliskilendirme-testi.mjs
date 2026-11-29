@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 /**
- * PAKET S — Sesli not ilişkilendirme kabul testleri (13 test).
+ * PAKET S — Sesli not ilişkilendirme kabul testleri (17 test).
  * yalnızca uydurma veri kullanır; gerçek müvekkil verisi içermez.
- * Faz 2 gerektiren akışlar applyCommand kancası olmadan doğrudan
- * sesNotuIliskilendir() çağrılarak sınanır.
+ * Faz 2 akışları applyCommand kancası, not kartı ve undoCommand üzerinden sınanır.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -331,6 +330,117 @@ await test('13. Sabit hat (bitişik/aralıklı) telefon; TCKN ve 10 haneli VKN t
   const vkn = A.iletisimCikar('Vergi numarası 1234567890.');
   assert.equal(j(vkn.telefonlar), j([]));
   assert.ok(vkn.kimlikSayilari.includes('1234567890'));
+});
+
+await test('14. Faz 2 kancası: ses applyCommand ilişkilendirir; TCKN/VKN karta, karta görünümüne ve bildirime yazılmaz', () => {
+  const { A, els } = createMockEnv();
+  const cl = musteri(A, 'Örnek Müvekkil A', 'cl_1');
+  const r = A.applyCommand({
+    id: 'cmd_ses_faz2_1', islem: 'not_ekle', kaynak: 'ses_notu_botu',
+    veri: {
+      baslik: 'Sesli görüşme', etiketler: ['sesli-not'],
+      icerikMd: 'Örnek Müvekkil A kimlik numarası 10000000146, vergi numarası 1234567890, sabit hat 02121234567.'
+    }
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.iliskilendirildi, true);
+  const note = A.S.notes.find(n => n.id === r.result.noteId);
+  assert.equal(note.clientId, 'cl_1');
+  assert.equal(j(cl.telefonlar), j(['0 212 123 45 67']));
+  assert.equal(cl.tckn, '');
+  assert.equal(cl.vkn, '');
+  assert.equal(String(note.icerikMd).includes('10000000146'), true); // ham transkript korunur
+  for (const entry of A.S.commandLog) {
+    assert.equal(String(entry.ozet).includes('10000000146'), false);
+    assert.equal(String(entry.ozet).includes('1234567890'), false);
+  }
+  A.renderNotlar();
+  const kart = String(els.get('#noteList').innerHTML || '');
+  assert.equal(kart.includes('10000000146'), false);
+  assert.equal(kart.includes('1234567890'), false);
+  const bildirim = JSON.stringify(A.buildNotifications(A.S.items));
+  assert.equal(bildirim.includes('10000000146'), false);
+  assert.equal(bildirim.includes('1234567890'), false);
+  const geri = A.undoCommand('cmd_ses_faz2_1');
+  assert.equal(geri.ok, true);
+  assert.equal(A.S.notes.some(n => n.id === note.id), false);
+  assert.equal(j(A.S.clients['cl_1'].telefonlar), j([]));
+});
+
+await test('15. Faz 2 kartı: "Eşleşme belirsiz" rozeti, aday düğmeleri ve seçim sonrası temizlik', () => {
+  const { A, els } = createMockEnv();
+  musteri(A, 'Örnek Müvekkil A', 'cl_1');
+  musteri(A, 'Örnek Müvekkil B', 'cl_2');
+  const r = A.applyCommand({
+    id: 'cmd_ses_faz2_2', islem: 'not_ekle', kaynak: 'ses_notu_botu',
+    veri: {
+      baslik: 'Belirsiz ses notu', etiketler: ['sesli-not'],
+      icerikMd: 'Örnek Müvekkil A ve Örnek Müvekkil B görüşmesi. Kimlik 10000000146.'
+    }
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.belirsiz, true);
+  A.renderNotlar();
+  const kart = String(els.get('#noteList').innerHTML || '');
+  assert.match(kart, /Eşleşme belirsiz/);
+  assert.match(kart, /data-ses-aday-sec/);
+  assert.equal(kart.includes('10000000146'), false);
+  const note = A.S.notes.find(n => n.id === r.result.noteId);
+  assert.equal(note.eslesmeAdaylari.length, 2);
+  const ikinci = note.eslesmeAdaylari.find(a => a.id === 'cl_2');
+  assert.ok(ikinci);
+  const sec = A.sesNotuIliskilendir(note.id, { clientId: 'cl_2' });
+  assert.equal(sec.ok, true);
+  assert.equal(note.clientId, 'cl_2');
+  assert.equal(note.eslesmeBelirsiz, undefined);
+  A.renderNotlar();
+  const temizKart = String(els.get('#noteList').innerHTML || '');
+  assert.equal(temizKart.includes('Eşleşme belirsiz'), false);
+});
+
+await test('16. Faz 2 undoCommand: remove_contact_info ve ses_belirsiz_geri_al', async () => {
+  const { A, win } = createMockEnv();
+  const contacts = [{ id: 'ct_1', name: 'Örnek Müvekkil A', email: 'ornek@example.test', rawContactId: 'raw_1' }];
+  const calls = rehberTaklidi(win, contacts);
+  await A.loadEmailContacts({ askPermission: false });
+  musteri(A, 'Örnek Müvekkil A', 'cl_1');
+  const r = A.applyCommand({
+    id: 'cmd_ses_faz2_3', islem: 'not_ekle', kaynak: 'ses_notu_botu',
+    veri: { baslik: 'Rehberli ses notu', icerikMd: "Örnek Müvekkil A'nın telefonu 0532 000 00 00" }
+  });
+  assert.equal(r.result.iliskilendirildi, true);
+  const rehberCmd = A.S.commandLog.find(e => e.undoPayload && e.undoPayload.kind === 'remove_contact_info');
+  assert.ok(rehberCmd);
+  assert.equal(A.undoCommand(rehberCmd.id).ok, true);
+  const sil = calls.filter(c => c.y === 'remove');
+  assert.equal(sil.length, 1);
+  assert.equal(sil[0].p.dataId, rehberCmd.undoPayload.dataId);
+
+  const { A: A2 } = createMockEnv();
+  musteri(A2, 'Örnek Müvekkil A', 'cl_1');
+  musteri(A2, 'Örnek Müvekkil B', 'cl_2');
+  const belirsiz = A2.applyCommand({
+    id: 'cmd_ses_faz2_4', islem: 'not_ekle', kaynak: 'ses_notu_botu',
+    veri: { baslik: 'İki adlı not', icerikMd: 'Örnek Müvekkil A ve Örnek Müvekkil B görüşmesi.' }
+  });
+  assert.equal(belirsiz.result.belirsiz, true);
+  const entry = A2.S.commandLog.find(e => e.id === 'cmd_ses_faz2_4');
+  assert.equal(entry.undoPayload.kind, 'ses_belirsiz_geri_al');
+  assert.equal(A2.undoCommand('cmd_ses_faz2_4').ok, true);
+  assert.equal(A2.S.notes.some(n => n.id === belirsiz.result.noteId), false);
+});
+
+await test('17. Ses dışı applyCommand Faz 2 kancasını tetiklemez', () => {
+  const { A } = createMockEnv();
+  musteri(A, 'Örnek Müvekkil A', 'cl_1');
+  const r = A.applyCommand({
+    id: 'cmd_ses_faz2_5', islem: 'not_ekle', kaynak: 'yz',
+    veri: { baslik: 'Normal not', icerikMd: "Örnek Müvekkil A'nın telefonu 0532 000 00 00" }
+  });
+  assert.equal(r.ok, true);
+  assert.equal(r.result.iliskilendirildi, undefined);
+  assert.equal(A.S.commandLog.some(e => e.islem === 'not_iliskilendir'), false);
+  assert.equal(j(A.S.clients['cl_1'].telefonlar), j([]));
 });
 
 console.log(`\n${gecti} geçti, ${kaldı} kaldı.`);

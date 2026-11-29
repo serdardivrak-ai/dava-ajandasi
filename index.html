@@ -1953,6 +1953,21 @@ function applyCommand(rawCmd){
     ozet=`${res.created?'Not eklendi':'Not güncellendi'}: ${res.note.baslik}`;
     undoPayload=res.created?{kind:'remove_note',noteId:res.note.id}:{kind:'restore_note',noteId:res.note.id,snapshot:prevSnap};
     result={noteId:res.note.id,created:res.created};
+    // Paket S Faz 2: ses notuysa ilişkilendirmeyi tek çağrıyla tetikle.
+    const sesKaynak=['ses_notu_botu','ses_notu','sesli-not'].includes(String(res.note.kaynak||kaynak).normalize('NFC').trim().toLowerCase())
+      ||(Array.isArray(res.note.etiketler)&&res.note.etiketler.some(x=>trLower(String(x))==='sesli-not'));
+    if(sesKaynak){
+      try{
+        const iliski=sesNotuIliskilendir(res.note.id);
+        result.iliskilendirildi=Boolean(iliski&&iliski.ok);
+        result.belirsiz=Boolean(iliski&&iliski.belirsiz);
+        if(iliski&&iliski.ok&&Array.isArray(iliski.cmdIds)&&iliski.cmdIds.length){
+          undoPayload={kind:'ses_iliskilendirme_geri_al',cmdIds:iliski.cmdIds,oncekiUndo:undoPayload};
+        }else if(iliski&&iliski.belirsiz){
+          undoPayload={kind:'ses_belirsiz_geri_al',noteId:res.note.id,oncekiUndo:undoPayload};
+        }
+      }catch(e){}
+    }
   }else if(islem==='not_gorev_isaretle'){
     const note=(S.notes||[]).find(n=>n&&n.id===veri.noteId);
     if(!note)return {ok:false,id:cmdId,err:'Not bulunamadı.'};
@@ -2011,13 +2026,10 @@ function applyCommand(rawCmd){
   syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return {ok:true,id:cmdId,ozet,result};
 }
-function undoCommand(cmdId){
-  if(!Array.isArray(S.commandLog))return {ok:false,err:'Komut günlüğü boş.'};
-  const entry=S.commandLog.find(x=>x&&x.id===cmdId);
-  if(!entry)return {ok:false,err:'Komut bulunamadı.'};
-  if(entry.undone)return {ok:false,err:'Komut zaten geri alındı.'};
-  const u=entry.undoPayload;
-  if(!u||!u.kind)return {ok:false,err:'Bu komut geri alınamıyor.'};
+/* Paket S Faz 2: geri alma yükü ayrı bir yöntemde; ses ilişkilendirme zinciri
+   kendi alt komutlarını ve varsa özgün geri alma yükünü bu yöntemle uygular. */
+function uygulaUndoPayload(u){
+  if(!u||!u.kind)return;
   if(u.kind==='remove_item'){
     S.items=S.items.filter(x=>x&&x.id!==u.itemId);
   }else if(u.kind==='undo_done'){
@@ -2045,7 +2057,32 @@ function undoCommand(cmdId){
     if(u.hedefTur==='note'){const n=(S.notes||[]).find(x=>x&&x.id===u.hedefId);if(n)n.archived=Boolean(u.prev);}
     else if(u.hedefTur==='client'){const cl=S.clients&&S.clients[u.hedefId];if(cl)cl.archived=Boolean(u.prev);}
     else if(u.hedefTur==='item'){const it=S.items.find(x=>x&&x.id===u.hedefId);if(it)it.archived=Boolean(u.prev);}
+  }else if(u.kind==='remove_contact_info'){
+    // Yalnız kayıtlı rawContactId/dataId çiftiyle, taklit eklenti üzerinden siler.
+    try{
+      const p=getContactsPlugin();
+      if(p&&typeof p.removeContactInfo==='function'&&u.dataId){
+        const r=p.removeContactInfo({rawContactId:u.rawContactId,dataId:u.dataId});
+        if(r&&typeof r.catch==='function')r.catch(()=>{});
+      }
+    }catch(e){}
+  }else if(u.kind==='ses_iliskilendirme_geri_al'){
+    for(const cid of (Array.isArray(u.cmdIds)?u.cmdIds.slice().reverse():[])){if(cid)undoCommand(cid);}
+    if(u.oncekiUndo)uygulaUndoPayload(u.oncekiUndo);
+  }else if(u.kind==='ses_belirsiz_geri_al'){
+    const n=(S.notes||[]).find(x=>x&&x.id===u.noteId);
+    if(n){delete n.eslesmeBelirsiz;delete n.eslesmeAdaylari;delete n.eslesmeNotu;n.updatedAt=new Date().toISOString();}
+    if(u.oncekiUndo)uygulaUndoPayload(u.oncekiUndo);
   }
+}
+function undoCommand(cmdId){
+  if(!Array.isArray(S.commandLog))return {ok:false,err:'Komut günlüğü boş.'};
+  const entry=S.commandLog.find(x=>x&&x.id===cmdId);
+  if(!entry)return {ok:false,err:'Komut bulunamadı.'};
+  if(entry.undone)return {ok:false,err:'Komut zaten geri alındı.'};
+  const u=entry.undoPayload;
+  if(!u||!u.kind)return {ok:false,err:'Bu komut geri alınamıyor.'};
+  uygulaUndoPayload(u);
   entry.undone=true;
   entry.undoneAt=new Date().toISOString();
   pushLog(`YZ komut geri alındı: ${entry.ozet}`);
@@ -3233,11 +3270,21 @@ function renderNotlar(){
   box.innerHTML=arr.length?arr.map(n=>{
     const tags=(n.etiketler||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('');
     const durumTag=n.durum==='transkript_bekleniyor'?'<span class="tag amber">⏳ Transkript bekleniyor</span>':'';
+    // Paket S Faz 2: belirsiz ses notu kartta rozet + aday seçimi gösterir.
+    const sesBelirsiz=Boolean(n.eslesmeBelirsiz)&&Array.isArray(n.eslesmeAdaylari)&&n.eslesmeAdaylari.length>0;
+    const belirsizRozet=sesBelirsiz?`<span class="tag amber" data-ses-belirsiz="${esc(n.id)}">Eşleşme belirsiz</span>`:'';
+    const adayHtml=sesBelirsiz?`<div class="row mt" data-ses-adaylari="${esc(n.id)}"><span class="note">Kimle ilgili?</span>`+n.eslesmeAdaylari.map(a=>{
+      const tur=a&&a.tur==='müvekkil'?'müvekkil':'kişi';
+      const ad=sesKimlikSiz(String((a&&a.ad)||'—'));
+      return `<button type="button" class="btn ghost xs" data-ses-aday-sec="${esc(n.id)}" data-ses-aday-tur="${esc(tur)}" data-ses-aday-id="${esc(String((a&&a.id)||''))}">${esc(tur==='müvekkil'?'Müvekkil':'Kişi')}: ${esc(ad)}</button>`;
+    }).join('')+'</div>':'';
+    const sesli=String(n.kaynak||'')==='ses_notu_botu'||(Array.isArray(n.etiketler)&&n.etiketler.some(x=>trLower(String(x))==='sesli-not'));
     const meta=[shortDate(n.tarih),n.esasNo?'E. '+n.esasNo:'',n.muvekkil||''].filter(Boolean).join(' · ');
     return `<div class="card note-card">
-      <div class="row" style="justify-content:space-between"><b>${esc(n.baslik)}</b>${durumTag}</div>
+      <div class="row" style="justify-content:space-between"><b>${esc(n.baslik)}</b>${durumTag}${belirsizRozet}</div>
       <div class="note">${esc(meta)} ${tags}</div>
-      <div class="mt">${renderMarkdown(n.icerikMd,{noteId:n.id})}</div>
+      <div class="mt">${renderMarkdown(sesli?sesKimlikSiz(n.icerikMd):n.icerikMd,{noteId:n.id})}</div>
+      ${adayHtml}
       <div class="row mt"><button type="button" class="btn ghost sm" data-note-edit="${esc(n.id)}">Düzenle</button><button type="button" class="btn ghost sm" data-note-export="${esc(n.id)}">.md İndir</button></div>
     </div>`;
   }).join(''):'<div class="empty">Henüz Markdown notu yok. "+ Yeni not (.md)" ile oluşturabilir veya .md dosyası içe aktarabilirsiniz.</div>';
@@ -5653,6 +5700,15 @@ document.addEventListener('click',e=>{
   const clBtn=e.target.closest('[data-client]');if(clBtn){openClient(clBtn.dataset.client);return;}
   const neBtn=e.target.closest('[data-note-edit]');if(neBtn){openNoteDialog(neBtn.dataset.noteEdit);return;}
   const nxBtn=e.target.closest('[data-note-export]');if(nxBtn){const nt=(S.notes||[]).find(x=>x&&x.id===nxBtn.dataset.noteExport);if(nt)download(noteFileName(nt),noteToMarkdownFile(nt),'text/markdown');return;}
+  const sesAday=e.target.closest('[data-ses-aday-sec]');
+  if(sesAday){
+    const secenek=sesAday.dataset.sesAdayTur==='müvekkil'
+      ?{clientId:sesAday.dataset.sesAdayId}
+      :{contactId:sesAday.dataset.sesAdayId};
+    const r=sesNotuIliskilendir(sesAday.dataset.sesAdaySec,secenek);
+    showToast(r.ok?'Eşleşme seçildi.':('Eşleşme seçilemedi: '+(r.sebep||'bilinmeyen hata')));
+    render();return;
+  }
   const cs=e.target.closest('[data-case]');if(cs){openCase(cs.dataset.case);return;}
   const dd=e.target.closest('[data-day]');if(dd){selDay=dd.dataset.day;renderTakvim();}
 });
@@ -6524,6 +6580,14 @@ function sesNotuMetni(note){
   if(typeof note==='string')return note;
   return [String((note&&note.baslik)||''),String((note&&note.icerikMd)||'')].filter(Boolean).join('\n');
 }
+/* E1b kimlik kuralları: ses notundan çıkan 10–11 haneli TCKN/VKN adayları
+   karta, kişiye, bildirime veya arayüz rozetine asla açık yazılmaz. */
+function sesKimlikSiz(metin){
+  return String(metin==null?'':metin).replace(/(?:\+90[\s.\-]?)?\d[\d\s.\-]{8,14}\d/g,tam=>{
+    const rakam=tam.replace(/\D/g,'');
+    return (rakam.length===10||rakam.length===11)?maskKimlik(rakam):tam;
+  });
+}
 function sesNotuAdaylar(note,opts={}){
   const o=opts||{};
   const metin=sesNotuMetni(note);
@@ -6666,7 +6730,7 @@ function sesNotuIliskilendir(noteId,opts={}){
   const cmdIds=[],eklenen=[],simdi=new Date().toISOString();
   const logla=(islem,ozet,undoPayload,result)=>{
     const cid='cmd_ses_'+uid();
-    S.commandLog.unshift({id:cid,ts:simdi,kaynak:'ses-iliskilendirme',islem,ozet,undoPayload,undone:false,undoneAt:null,result:result||{}});
+    S.commandLog.unshift({id:cid,ts:simdi,kaynak:'ses-iliskilendirme',islem,ozet:sesKimlikSiz(ozet),undoPayload,undone:false,undoneAt:null,result:result||{}});
     S.commandLog=S.commandLog.slice(0,200);
     cmdIds.push(cid);
     return cid;
@@ -6716,7 +6780,7 @@ function sesNotuIliskilendir(noteId,opts={}){
   const davaAdi=caseKey&&S.cases[caseKey]?String(S.cases[caseKey].no||S.cases[caseKey].court||''):'';
   const parcalar=[cl?cl.ad:(ct?ct.ad:''),davaAdi,eklenen.length?('eklenen: '+[...new Set(eklenen)].join(', ')):''].filter(Boolean);
   if(parcalar.length){
-    const satir='İlişkilendirildi: '+parcalar.join(' · ');
+    const satir=sesKimlikSiz('İlişkilendirildi: '+parcalar.join(' · '));
     const satirlar=String(note.icerikMd||'').replace(/\r\n?/g,'\n').split('\n').filter(l=>!l.startsWith('İlişkilendirildi: '));
     while(satirlar.length&&!satirlar[satirlar.length-1].trim())satirlar.pop();
     note.icerikMd=satirlar.join('\n')+(satirlar.length?'\n\n':'')+satir;
@@ -6728,18 +6792,10 @@ function sesNotuIliskilendir(noteId,opts={}){
   if(cmdIds.length){
     const ad=cl?cl.ad:(ct?ct.ad:'Kişi');
     const alan=[...new Set(eklenen)].join(', ')||'ilişkilendirme';
-    showToastWithUndo(`${sesKisaltma(ad)} kartına ${alan} eklendi`,cmdIds);
+    showToastWithUndo(sesKimlikSiz(`${sesKisaltma(ad)} kartına ${alan} eklendi`),cmdIds);
   }
   const undo=()=>{
-    cmdIds.slice().reverse().forEach(cid=>{
-      const e=(S.commandLog||[]).find(x=>x&&x.id===cid);
-      if(!e||e.undone)return;
-      if(e.undoPayload&&e.undoPayload.kind==='remove_contact_info'){
-        const p=getContactsPlugin();
-        if(p&&p.removeContactInfo)p.removeContactInfo({rawContactId:e.undoPayload.rawContactId,dataId:e.undoPayload.dataId});
-        e.undone=true;e.undoneAt=new Date().toISOString();
-      }else{undoCommand(cid);}
-    });
+    cmdIds.slice().reverse().forEach(cid=>{if(cid)undoCommand(cid);});
     save();
     return {ok:true};
   };
