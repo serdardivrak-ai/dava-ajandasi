@@ -35,6 +35,17 @@ public class ShareReceiverPlugin extends Plugin {
 
     private static final Object KILIT = new Object();
     private static Map<String, String> bekleyen = null;
+    /** T4: WebView bellek sınırı için ses paylaşımı üst sınırı (10 MB). */
+    private static final int MAX_BYTES = 10 * 1024 * 1024;
+
+    private static class SesSonuc {
+        final String base64;
+        final String hata;
+        SesSonuc(String base64, String hata) {
+            this.base64 = base64;
+            this.hata = hata;
+        }
+    }
 
     @PluginMethod
     public void getPending(PluginCall call) {
@@ -114,7 +125,12 @@ public class ShareReceiverPlugin extends Plugin {
         veri.put("fileName", dosyaAdi);
         veri.put("mimeType", tur == null ? "" : tur);
         if (uri != null && ctx != null && tur != null && tur.toLowerCase(Locale.ROOT).startsWith("audio/")) {
-            veri.put("audioBase64", sesBase64Oku(ctx.getContentResolver(), uri));
+            SesSonuc ses = sesBase64Oku(ctx.getContentResolver(), uri);
+            veri.put("audioBase64", ses.base64);
+            // Başarıda audioHata alanı yazılmaz; hata yalnız BUYUK / OKUNAMADI olur.
+            if (ses.hata != null) {
+                veri.put("audioHata", ses.hata);
+            }
         }
 
         String[] kaynak = kaynak(ctx, intent, referrer);
@@ -149,22 +165,21 @@ public class ShareReceiverPlugin extends Plugin {
         return "";
     }
 
-    /** Yalnız audio/* paylaşımında ses kaydını cihaz içinde yerel klasöre aktarmak için okur (maks 25 MB). */
-    private static String sesBase64Oku(ContentResolver cr, Uri uri) {
-        final int MAX_BYTES = 25 * 1024 * 1024;
+    /** Yalnız audio/* paylaşımında ses kaydını yerel klasöre aktarmak için okur (maks 10 MB). */
+    private static SesSonuc sesBase64Oku(ContentResolver cr, Uri uri) {
         try (InputStream in = cr.openInputStream(uri); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            if (in == null) return "";
+            if (in == null) return new SesSonuc("", "OKUNAMADI");
             byte[] buf = new byte[16384];
             int n;
             int total = 0;
             while ((n = in.read(buf)) != -1) {
                 total += n;
-                if (total > MAX_BYTES) return "";
+                if (total > MAX_BYTES) return new SesSonuc("", "BUYUK");
                 out.write(buf, 0, n);
             }
-            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP);
-        } catch (Exception ignored) {
-            return "";
+            return new SesSonuc(Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP), null);
+        } catch (Exception ex) {
+            return new SesSonuc("", "OKUNAMADI");
         }
     }
 

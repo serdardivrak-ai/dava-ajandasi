@@ -2262,6 +2262,16 @@ async function consumeShared(data){
   }
   // Adım Y4: Paylaşılan ses dosyalarını (audio/*) sesli not olarak kaydet
   if(data.audioBase64||(data.mimeType&&String(data.mimeType).startsWith('audio/'))){
+    // T4 (Parça D): sınır aşımı / okuma hatasında dosya yazılmaz, kullanıcı uyarılır.
+    if(data.audioHata){
+      const uyari=data.audioHata==='OKUNAMADI'
+        ?'Ses kaydı okunamadı.'
+        :`Ses kaydı 10 MB'tan büyük, ajandaya alınamadı. Kaydı bölerek ya da PC'den ekleyin.`;
+      pushLog('Ses paylaşımı alınamadı: '+uyari);
+      save();
+      alertBox(uyari);
+      return {ok:false,audioHata:data.audioHata,uyari};
+    }
     const vRes=await saveVoiceNoteAudio({
       base64:data.audioBase64||'',
       fileName:data.fileName||'',

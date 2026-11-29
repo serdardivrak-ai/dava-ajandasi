@@ -1961,6 +1961,7 @@ const adim7 = await sayfa.evaluate(async ([f, auto]) => {
 kontrol('7a: ACTION_SEND intent-filter ve ShareReceiver eklentisi; yalnız ses dosyası okunur',
   ['android.intent.action.SEND', 'text/plain', 'application/pdf', 'image/*', 'application/octet-stream', 'audio/*'].every(x => readFileSync(join(kok, 'android/app/src/main/AndroidManifest.xml'), 'utf8').includes(x)) &&
   ['getPending', 'shareReceived', 'OpenableColumns.DISPLAY_NAME'].every(x => readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes(x)) &&
+  readFileSync(join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java'), 'utf8').includes('MAX_BYTES = 10 * 1024 * 1024') &&
   (() => {
     const p = join(kok, 'android/app/src/main/java/com/davaajandasi/app/ShareReceiverPlugin.java');
     const src = readFileSync(p, 'utf8');
