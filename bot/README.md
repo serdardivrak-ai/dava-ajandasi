@@ -184,7 +184,7 @@ istek dosyasını siler** (kabul ya da ret). Başka yeni dosya türü eklenmez.
 - `ses_notu_botu` / `simdi_calistir` =
   `<python> bot\ses_notu_botu.py --veri-klasoru <veri klasörü>`.
   **`--provider` verilmez** (varsayılan `faster-whisper` kalır).
-- **`openai` seçeneği olduğu gibi bırakıldı** (`bot/ses_notu_botu.py` içindeki `openai` seçeneğine dokunulmadı; kaldırma kullanıcı kararı).
+- **`openai` seçeneği kaldırıldı** (29 Kasım 2026, kullanıcı kararı): ses kaydı müvekkil sırrıdır, buluta gitmez; yalnız `faster-whisper` (yerel) ve `mock`.
 - Alt süreç `shell=False` ile çalışır.
 
 ## Duraklat / Devam (gerçek)

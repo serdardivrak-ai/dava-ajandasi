@@ -357,7 +357,8 @@ try {
     await A.openRehberIsle();
     const dlgText = (document.getElementById('dlgBody')||{}).textContent || '';
     const dlg = document.getElementById('dlg'); if (dlg && dlg.close) dlg.close();
-    const onizlemeMaskeli = !dlgText.includes(FAKE_TCKN) && dlgText.includes('*******0146');
+    // Kullanıcı kararı 29 Kasım: önizlemede numara TAM görünür.
+    const onizlemeMaskeli = dlgText.includes(FAKE_TCKN) && !dlgText.includes('*******0146');
     const radyoVar = /name="rh-aday-\d+"/.test((document.getElementById('dlgBody')||{}).innerHTML||'');
     const radyoSecili = Boolean(document.querySelector('input[name^="rh-aday-"]:checked'));
     // seçim yapılmadan yazım
@@ -381,7 +382,7 @@ try {
   kontrol('madde 4: radyo seçilmeden yazılmaz, "Bir kişi seçin" mesajı', duzeltme.secimsizOk === false && duzeltme.secimsizMesaj === true && duzeltme.cagriOncesi === '');
   kontrol('madde 4: seçilen rawContactId\'ye yazılır', duzeltme.seciliOk === true && duzeltme.raw301Yazildi === true && duzeltme.raw300Yazilmadi === true);
   kontrol('madde 5: davası olmayan müvekkil önizlemede yok', duzeltme.davsizVar === false);
-  kontrol('madde 6: önizleme maskeli, rehbere giden blok tam', duzeltme.onizlemeMaskeli === true && duzeltme.gidenBlok.includes(FAKE_TCKN));
+  kontrol('madde 6: önizlemede numara tam görünür, rehbere giden blok tam', duzeltme.onizlemeMaskeli === true && duzeltme.gidenBlok.includes(FAKE_TCKN));
 
   // --- küçük düzeltme 1: "Eski blok" maskeli gösterim ---
   const eskiBlok = await page.evaluate(async ([FAKE_TCKN]) => {
@@ -399,9 +400,9 @@ try {
     await A.openRehberIsle();
     const txt = (document.getElementById('dlgBody')||{}).textContent || '';
     const dlg = document.getElementById('dlg'); if (dlg && dlg.close) dlg.close();
-    return { tamYok: !txt.includes(FAKE_TCKN), maskeliVar: txt.includes('*******0146'), eskiBlokVar: txt.includes('Eski blok:') };
+    return { tamVar: txt.includes(FAKE_TCKN), maskeliYok: !txt.includes('*******0146'), eskiBlokVar: txt.includes('Eski blok:') };
   }, [FAKE_TCKN]);
-  kontrol('küçük düzeltme 1: Eski blok ekranda maskeli (tam TCKN yok)', eskiBlok.tamYok === true && eskiBlok.maskeliVar === true && eskiBlok.eskiBlokVar === true);
+  kontrol('küçük düzeltme 1: Eski blok ekranda tam numarayla görünür (maskesiz)', eskiBlok.tamVar === true && eskiBlok.maskeliYok === true && eskiBlok.eskiBlokVar === true);
 
   // --- küçük düzeltme 2: fazla numara (2 müvekkil, 3 numara) ---
   const fazlaNumara = await page.evaluate((FAKE_TCKN) => {
@@ -419,6 +420,27 @@ try {
   kontrol('küçük düzeltme 2: 2 müvekkil + 3 numara → kimlik yazılmaz, Teyit bekliyor',
     fazlaNumara.aBos === true && fazlaNumara.bBos === true &&
     fazlaNumara.aDurum === 'Teyit bekliyor' && fazlaNumara.bDurum === 'Teyit bekliyor');
+
+  // --- sayı uyuşmazlığı: boş parça dahil, tek müvekkilde iki numara, eşit sayıda doğru dağıtım ---
+  const uyusmazlik = await page.evaluate((FAKE_TCKN) => {
+    const A = window.__ajanda; const S = A.S;
+    const uygula = (adlar, tckn) => { S.clients = {}; A.applyKimlikFromCsvEntry({
+      aktif:'Evet', parties: adlar.map(ad=>({muvekkil:true,ad})), muvekkilTckn:tckn,
+      muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi', kimlikDurumu:'' });
+      return adlar.map(ad=>{ const c = A.findClientByName(ad, S.clients); return { tckn: c&&c.tckn||'', durum: c&&c.kimlikDurumu||'' }; }); };
+    return {
+      bosParca: uygula(['Örnek Boş A','Örnek Boş B'], FAKE_TCKN+' ; '+FAKE_TCKN+' ; '),
+      tekMuvekkilIki: uygula(['Örnek Tek'], FAKE_TCKN+' ; '+FAKE_TCKN),
+      esit: uygula(['Örnek Eşit A','Örnek Eşit B'], FAKE_TCKN+' ; '),
+      tekTek: uygula(['Örnek Tek Tek'], FAKE_TCKN)
+    };
+  }, FAKE_TCKN);
+  const hepsiTeyit = l => l.every(x => x.tckn === '' && x.durum === 'Teyit bekliyor');
+  kontrol('uyuşmazlık: 2 müvekkil + "A ; B ; " (boş parça dahil 3) → yazılmaz, Teyit bekliyor', hepsiTeyit(uyusmazlik.bosParca));
+  kontrol('uyuşmazlık: 1 müvekkil + 2 numara → yazılmaz, Teyit bekliyor', hepsiTeyit(uyusmazlik.tekMuvekkilIki));
+  kontrol('eşit sayı: 2 müvekkil + "A ; " → A birinciye yazılır, ikinci boş kalır',
+    uyusmazlik.esit[0].tckn === FAKE_TCKN && uyusmazlik.esit[1].tckn === '' && uyusmazlik.esit[0].durum !== 'Teyit bekliyor');
+  kontrol('eşit sayı: 1 müvekkil + 1 numara → yazılır', uyusmazlik.tekTek[0].tckn === FAKE_TCKN);
 } finally { await browser.close(); }
 
 console.log(hata ? `\nKALDI: ${hata}` : `\nTüm E1b kontrolleri geçti. (sahte TCKN=10000000146, sahte VKN=1234567890)`);
