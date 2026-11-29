@@ -138,6 +138,19 @@ try {
     assert.ok(d3.icerikMd.includes('Tam evrak içeriği burada.'));
   });
 
+  test('evrak_veya_not_oku klasördeki evrak-*.md ve evrak-*.txt dosyalarını okur (YZ aktarımı)', () => {
+    fs.writeFileSync(path.join(tmpDir, 'evrak-ornek.md'), '---\ncaseKey: ornek-1-asliye-hukuk|2025/142\n---\nÖrnek evrak metni.');
+    fs.writeFileSync(path.join(tmpDir, 'evrak-ornek.txt'), 'Örnek düz metin evrak.');
+    const md = handleToolCall('evrak_veya_not_oku', { dosyaAdi: 'evrak-ornek.md' }, tmpDir);
+    assert.equal(md.katman, 3);
+    assert.ok(md.icerik.includes('Örnek evrak metni.'));
+    const txt = handleToolCall('evrak_veya_not_oku', { dosyaAdi: 'evrak-ornek.txt' }, tmpDir);
+    assert.equal(txt.katman, 3);
+    assert.ok(txt.icerik.includes('Örnek düz metin evrak.'));
+    const dis = handleToolCall('evrak_veya_not_oku', { dosyaAdi: '../evrak-ornek.md' }, tmpDir);
+    assert.ok(dis.icerik.includes('Örnek evrak metni.'), 'klasör dışı yol basename ile klasör içine indirgenmeli');
+  });
+
   test('komut_gonder(sure_ekle) motor_kopru.mjs ile adli tatil ön hesabı yapar ve komut-*.json yazar', () => {
     const out = handleToolCall('komut_gonder', {
       islem: 'sure_ekle',
