@@ -451,4 +451,51 @@ await test('consumeShared audio/* paylaşımını ses dosyası + meta.json ve tr
   assert.ok(note.etiketler.includes('sesli-not'));
 });
 
+console.log('\nAdım Y5 Testleri (Botlar & YZ Kontrol Paneli ve Beyaz Liste):');
+
+await test('syncBotStatusFromFolder bot-durum.json okur ve sendBotControl beyaz listeyi zorlar', async () => {
+  const { ajanda, window } = createMockEnv();
+  const folderFiles = new Map();
+  folderFiles.set('bot-durum.json', JSON.stringify({
+    surum: 1,
+    guncelleme: '2026-05-10T09:00:00Z',
+    botlar: {
+      ajanda_botu: { durum: 'beklemede', sonCalisma: '2026-05-10T08:30:00Z', sonOzet: '0 yeni tebligat' },
+      taraf_gorevi: { durum: 'duraklatildi', sonCalisma: '2026-05-09T18:00:00Z' },
+      ses_notu_botu: { durum: 'calisiyor', sonCalisma: '2026-05-10T08:55:00Z' },
+    },
+  }));
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        async readFile({ fileName }) {
+          if (!folderFiles.has(fileName)) return { found: false };
+          return { found: true, name: fileName, content: folderFiles.get(fileName) };
+        },
+        async writeFile({ fileName, content }) {
+          folderFiles.set(fileName, content);
+          return { ok: true };
+        },
+      },
+    },
+  };
+  ajanda.S.settings.folderUri = 'content://mock/folder';
+
+  const st = await ajanda.syncBotStatusFromFolder();
+  assert.equal(st.ok, true);
+  assert.equal(st.data.botlar.taraf_gorevi.durum, 'duraklatildi');
+
+  const okReq = await ajanda.sendBotControl('taraf_gorevi', 'tam_tarama');
+  assert.equal(okReq.ok, true);
+  assert.ok(okReq.fileName.startsWith('bot-istek-'));
+  assert.ok(folderFiles.has(okReq.fileName));
+
+  const badBot = await ajanda.sendBotControl('bilinmeyen_bot', 'simdi_calistir');
+  assert.equal(badBot.ok, false);
+  const badAct = await ajanda.sendBotControl('ajanda_botu', 'rm_rf');
+  assert.equal(badAct.ok, false);
+
+  ajanda.renderBotlar();
+});
+
 console.log(`\nToplam ${passed} test başarıyla geçti.`);
