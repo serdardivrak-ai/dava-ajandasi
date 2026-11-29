@@ -3756,6 +3756,8 @@ const getFolderPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Cap
 const getWidgetPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.WidgetBridge||null;
 const getLauncherPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.AppLauncher||null;
 const getClipboardPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.Clipboard||null;
+// Yerel pano eklentisi MainActivity'de açıkça kayıtlıdır; WebView'da güvenilir tek yoldur.
+const getClipboardWriterPlugin=()=>window.Capacitor&&window.Capacitor.Plugins&&window.Capacitor.Plugins.ClipboardWriter||null;
 let bridgeApps={};
 let bridgeLoaded=false;
 let bridgeLoadPromise=null;
@@ -3931,6 +3933,14 @@ function ensureAppBridges(){
 async function copyEsasNo(court,no){
   const text=bridgeCopyText(court,no);
   if(!text)throw new Error('Kopyalanacak esas no yok.');
+  // Önce yerel köprü: WebView'da panoya yazmanın güvenilir yolu budur.
+  const writer=getClipboardWriterPlugin();
+  if(writer&&typeof writer.copyText==='function'){
+    try{
+      await writer.copyText({string:text});
+      return text;
+    }catch(e){}
+  }
   const clip=getClipboardPlugin();
   if(clip&&clip.write){
     try{
@@ -3938,20 +3948,27 @@ async function copyEsasNo(court,no){
       return text;
     }catch(e){}
   }
-  if(navigator.clipboard&&navigator.clipboard.writeText){
-    try{
-      await navigator.clipboard.writeText(text);
-      return text;
-    }catch(e){}
+  // navigator.clipboard ve execCommand yalnızca gerçek tarayıcıda denenebilir;
+  // Capacitor WebView'da sessizce başarısız olup kullanıcıya yanlış "kopyalandı" verirler.
+  const cap=window.Capacitor;
+  const native=Boolean(cap&&(cap.isNative||cap.platform==='android'||cap.platform==='ios'||
+    (typeof cap.isNativePlatform==='function'&&cap.isNativePlatform())));
+  if(!native){
+    if(navigator.clipboard&&navigator.clipboard.writeText){
+      try{
+        await navigator.clipboard.writeText(text);
+        return text;
+      }catch(e){}
+    }
+    const ta=document.createElement('textarea');
+    ta.value=text;ta.setAttribute('readonly','');
+    ta.style.position='fixed';ta.style.opacity='0';
+    document.body.appendChild(ta);ta.select();
+    let ok=false;
+    try{ok=document.execCommand('copy');}finally{ta.remove();}
+    if(ok)return text;
   }
-  const ta=document.createElement('textarea');
-  ta.value=text;ta.setAttribute('readonly','');
-  ta.style.position='fixed';ta.style.opacity='0';
-  document.body.appendChild(ta);ta.select();
-  let ok=false;
-  try{ok=document.execCommand('copy');}finally{ta.remove();}
-  if(!ok)throw new Error('Pano erişimi yok.');
-  return text;
+  throw new Error('Pano kullanılamıyor.');
 }
 async function openBridgeUrl(url){
   if(!isHttpsUrl(url))throw new Error('Bağlantı açılamadı');
@@ -6061,7 +6078,12 @@ document.addEventListener('click',async e=>{
       await copyEsasNo(copyBtn.dataset.court,copyBtn.dataset.no);
       showToast('Esas no kopyalandı');
     }catch(err){
-      alertBox('Esas no kopyalanamadı: '+(err&&err.message?err.message:String(err)));
+      const msg='Esas no kopyalanamadı: '+((err&&err.message)||'pano kullanılamıyor');
+      const copyText=bridgeCopyText(copyBtn.dataset.court,copyBtn.dataset.no);
+      pushLog('Uyarı: '+msg);
+      try{save({skipAutoBackup:true});}catch(e){}
+      showToast(msg);
+      alertBox(msg+(copyText?'. Esas no: '+copyText:''));
     }
     return;
   }
