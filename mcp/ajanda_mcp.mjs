@@ -383,7 +383,7 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
   if (name === 'evrak_veya_not_oku') {
     const noteId = String(args.noteId || '').trim();
     const dosyaAdi = path.basename(String(args.dosyaAdi || '').trim());
-    if (dosyaAdi && dosyaAdi.endsWith('.md')) {
+    if (dosyaAdi && /\.(md|txt)$/i.test(dosyaAdi)) {
       const fullPath = path.join(dir, dosyaAdi);
       if (fs.existsSync(fullPath)) {
         return { katman: 3, dosyaAdi, icerik: fs.readFileSync(fullPath, 'utf8') };
@@ -393,7 +393,7 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
     if (found) {
       return { katman: 3, id: found.id, baslik: found.baslik, icerikMd: found.icerikMd, meta: { tarih: found.tarih, esasNo: found.esasNo, muvekkil: found.muvekkil, etiketler: found.etiketler } };
     }
-    return { hata: 'İstenen not veya .md dosyası bulunamadı.' };
+    return { hata: 'İstenen not veya .md/.txt dosyası bulunamadı.' };
   }
 
   // --- YAZMA ARAÇLARI (komut-*.json & bot-istek-*.json) ---
