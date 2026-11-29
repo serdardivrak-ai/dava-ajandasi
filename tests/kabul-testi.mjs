@@ -2691,7 +2691,6 @@ sayfa.removeListener('pageerror', () => {});
   });
   kontrol('Eski bot dosyası (taraflar/kapsamDisi yok) eskisi gibi içe alınır', r.noErr && r.added === 1, JSON.stringify(r));
 }
-EOF
 await tarayici.close();
 console.log(hata ? `\n${hata} kontrol kaldı.` : '\nTüm kontroller geçti.');
 process.exit(hata ? 1 : 0);
