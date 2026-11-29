@@ -150,6 +150,9 @@ def taraflari_guncelle(dj, onbellek: dict, hatalar: list, simdi_utc=None) -> dic
         dahil_anahtar = {ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in liste}
         # Aynı mahkeme+esas hem dahil hem hariç görünürse (mükerrer kayıt) dahil sayılır.
         onbellek["haric"] = sorted({ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in haric} - dahil_anahtar)
+        onbellek["haric_dosyalar"] = sorted(
+            {(o.get("mahkeme") or "", o.get("dosyaNo") or "") for o in haric
+             if ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) not in dahil_anahtar})
     except Exception as e:
         hatalar.append(f"taraf listesi: {type(e).__name__}: {e}")
         return onbellek
@@ -414,6 +417,8 @@ def uret(args):
         "hatalar": hatalar,
         "kayitlar": [ck.disa_aktar(k) for k in kayitlar],
         "taraflar": taraflar,
+        # Uygulama bu dosyaların kendisinin dokunmadığı otomatik kayıtlarını kaldırır (kullanıcı işlemi olanlar kalır).
+        "kapsamDisi": [{"mahkeme": m, "esasNo": e} for m, e in (onbellek.get("haric_dosyalar") or [])],
     }
 
 
@@ -439,7 +444,7 @@ def main():
     # Dosya şeması: surum, uretim, kayitlar, taraflar (uygulamayla kararlaştırıldı); özet ve hatalar günlüğe gider.
     # surum 1 kalır: eski uygulama bilinmeyen "taraflar" anahtarını yok sayar.
     atomik_yaz(Path(a.cikti), {"surum": veri["surum"], "uretim": veri["uretim"], "kayitlar": veri["kayitlar"],
-                               "taraflar": veri["taraflar"]})
+                               "taraflar": veri["taraflar"], "kapsamDisi": veri["kapsamDisi"]})
     print(json.dumps({"name": "AJANDA BOTU", "status": "ok" if not veri["hatalar"] else "partial",
                       "cikti": a.cikti, "ozet": veri["ozet"], "hatalar": veri["hatalar"]}, ensure_ascii=False))
     return 0 if not veri["hatalar"] else 1

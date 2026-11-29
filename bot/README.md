@@ -59,7 +59,9 @@ kayıtları `kayitlar`a yazılmaz. De Jure'de büro kullanıcısı boş görüne
 Kapsamdaki dosyalar için. Kaynak `list_cases` (tek liste, ~6 sayfa) + dosya başına `get_case_details`. Bir turda en fazla `TARAF_PARTI` (120) dosya çekilir: önce hiç çekilmemiş, sonra
 UYAP senkronu değişmiş, sonra 24 saatten eski olanlar. İlk doldurma birkaç turda tamamlanır. Sonuçlar yerel
 `bot/durum/taraf-onbellek.json`'da tutulur (Drive'a ve depoya girmez); De Jure hata verirse son bilgi yazılır,
-ajanda çıktısı durmaz. `surum` 1 kalır; eski uygulama bu anahtarı yok sayar.
+ajanda çıktısı durmaz. `surum` 1 kalır; eski uygulama bu anahtarları yok sayar.
+
+`kapsamDisi`: `[{"mahkeme","esasNo"}]`, kapsam dışı kalan dosyalar. Uygulama bu dosyaların kullanıcının dokunmadığı otomatik kayıtlarını kaldırır; kullanıcı işlemi, teyidi, düzenlemesi veya elle kaydı olanlara dokunmaz.
 
 ```json
 "taraflar":[{"mahkeme":"Örnekköy 3. Asliye Hukuk Mahkemesi","esasNo":"2099/7","dosyaTuru":"Hukuk Dava Dosyası",
