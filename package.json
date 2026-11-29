@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "test": "node tests/kabul-testi.mjs",
+    "test:hepsi": "npm test && node tests/mcp-test.mjs && node tests/y-adimlari-node-test.mjs && python3 -I -m unittest discover -s bot/tests",
     "prepare:web": "node scripts/prepare-web.mjs",
     "cap:sync": "node scripts/prepare-web.mjs && npx cap sync android",
     "build:android": "node scripts/build-android.mjs"
