@@ -115,6 +115,30 @@ const belirsiz = await sayfa.evaluate(() => {
 kontrol('Belirsiz çift birleşmez', belirsiz.sayi === 2, JSON.stringify(belirsiz));
 kontrol('Belirsiz çift "olası mükerrer" işaretlenir', belirsiz.isaretli === true, JSON.stringify(belirsiz));
 
+// ---------- 5b) Elle girilen kayıt hiçbir zaman otomatikle birleştirilmez ----------
+const elle = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0; S.cases = {}; S.clients = {}; S.notes.length = 0; S.log.length = 0;
+  S.backup = null; S.schemaVersion = 5;
+  const ortak = { type: 'sure', date: '2026-12-14', time: '', title: 'Celse hazırlığı', court: 'Örnekköy 12. Asliye Ticaret Mahkemesi', no: '2026/901', done: false };
+  S.items.push({ ...ortak, id: 'k-elle', src: 'elle', notes: 'Elle girilen not — Örnek', userEditedFields: { title: true } });
+  S.items.push({ ...ortak, id: 'a-elle', src: 'otomatik', otomatik: true, autoId: 'OTO-ORNEK-010', userEditedFields: {} });
+  A.migrateState(S);
+  const k = S.items.find(i => i && i.id === 'k-elle') || null;
+  const a = S.items.find(i => i && i.id === 'a-elle') || null;
+  return {
+    sayi: S.items.length, elleVar: Boolean(k), otomatikVar: Boolean(a),
+    isaretli: S.items.every(i => i && i.olasiMukerrer === true),
+    elleAutoId: k ? String(k.autoId || '') : '', elleAutoMerged: Boolean(k && k.autoMerged),
+    not: k ? String(k.notes || '') : ''
+  };
+});
+kontrol('Elle girilen kayıt otomatik kayıtla birleşmez',
+  elle.sayi === 2 && elle.elleVar && elle.otomatikVar && !elle.elleAutoMerged && !elle.elleAutoId, JSON.stringify(elle));
+kontrol('Elle girilen çift yalnız "olası mükerrer" işareti alır',
+  elle.isaretli === true && elle.not.includes('Elle girilen not'), JSON.stringify(elle));
+
 // ---------- 6) Göç iki kez çalışınca değişmez ----------
 const tekrar = await sayfa.evaluate(() => {
   const A = window.__ajanda, S = A.S;
@@ -179,6 +203,33 @@ const eskiYedek = await sayfa.evaluate(() => {
 });
 kontrol('Eski şema 5 yedeği açılır ve mükerrerler birleşir',
   eskiYedek.sayi === 1 && eskiYedek.done === true && eskiYedek.sürüm === 6, JSON.stringify(eskiYedek));
+
+// ---------- 9) Birleştirme geri alınabilir (undoImport yolu) ----------
+const geriAl = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0; S.cases = {}; S.clients = {}; S.notes.length = 0; S.log.length = 0;
+  S.backup = null; S.schemaVersion = 5;
+  const ortak = { type: 'sure', date: '2026-12-21', time: '', title: 'Celse hazırlığı', no: '2026/902', done: false };
+  S.items.push({ ...ortak, id: 'k-geri', court: 'Örnekköy Asliye Ceza Mahkemesi', src: 'takvim', notes: 'Kullanıcı notu — Örnek' });
+  S.items.push({ ...ortak, id: 'a-geri', court: 'Örnekköy Yok Asliye Ceza Mahkemesi', src: 'otomatik', otomatik: true, autoId: 'OTO-ORNEK-011', botNotes: ['Bot notu — Örnek'] });
+  A.migrateState(S);
+  const birlesen = S.items.length;
+  const yedek = S.backup && Array.isArray(S.backup.items)
+    ? S.backup.items.map(x => JSON.parse(JSON.stringify(x))) : null;
+  if (!yedek) return { birlesen, yedekVar: false, geriSayi: 0 };
+  // undoImport: S.items = S.backup.items; S.backup = null; migrateState(S, true)
+  S.items = yedek;
+  S.backup = null;
+  A.migrateState(S, true);
+  return {
+    birlesen, yedekVar: true, geriSayi: S.items.length,
+    ids: S.items.map(i => i && i.id).sort().join(','), sürüm: S.schemaVersion
+  };
+});
+kontrol('Göç birleştirmesi geri alınabilir',
+  geriAl.birlesen === 1 && geriAl.yedekVar === true && geriAl.geriSayi === 2 &&
+  geriAl.ids === 'a-geri,k-geri' && geriAl.sürüm === 6, JSON.stringify(geriAl));
 
 await tarayici.close();
 console.log(`\nH testleri: ${hata ? hata + ' KALDI' : 'tamamı GEÇTİ'}`);
