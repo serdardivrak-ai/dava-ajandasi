@@ -6222,7 +6222,7 @@ function botEylemHtml(key,ey,spec,pasif,paused){
   const neden=bekleyen?('İstek bekliyor ('+botSaat(bekleyen.zaman)+'\'de bırakıldı).'):(pasif?pasif.metin:'');
   return '<div class="bot-action"><button type="button" class="btn ghost sm" data-bot="'+key+'" data-eylem="'+ey+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>'
     +'<div class="note">'+esc(not)+'</div>'
-    +(neden?'<div class="note" style="color:#777">'+esc(neden)+'</div>':'')
+    +(neden?'<div class="note">'+esc(neden)+'</div>':'')
     +(bekleyen?'<button type="button" class="btn ghost sm" data-bot-iptal="'+esc(bekleyen.id)+'">İsteği iptal et</button>':'')
     +'</div>';
 }
