@@ -173,3 +173,33 @@ class TestTarafRehberi(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ArsivListesiOpsiyonelTestleri(unittest.TestCase):
+    """DUZELT-AJAN-3 madde 4: `--arsiv-listesi` verilmeden rehber yazılır; Mkod/Kart boş."""
+
+    def test_arsiv_listesi_verilmeden_yazilir_mkod_kart_bos(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler = d / "otomatik-sureler.json"
+            sureler.write_text(json.dumps(_sureler_fixture(), ensure_ascii=False), encoding="utf-8")
+            cikti = d / "dava-taraflari.csv"
+
+            rc = tr.main(["--sureler", str(sureler), "--cikti", str(cikti), "--tarih", BUGUN])
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(cikti.exists(), "arşiv listesi olmadan rehber yazılmalı")
+            with cikti.open(encoding="utf-8-sig", newline="") as fh:
+                rows = list(csv.reader(fh))
+            self.assertEqual(rows[0], tr.SUTUNLAR)
+            self.assertGreaterEqual(len(rows), 2)
+            hdr = rows[0]
+            mkod_i = hdr.index("Mkod")
+            kart_i = hdr.index("Kart")
+            klasor_i = hdr.index("Klasör")
+            kod_i = hdr.index("Kod")
+            for satir in rows[1:]:
+                self.assertEqual(satir[mkod_i], "", "Mkod boş kalmalı")
+                self.assertEqual(satir[kart_i], "", "Kart boş kalmalı")
+                self.assertEqual(satir[klasor_i], "", "Klasör boş kalmalı")
+                self.assertEqual(satir[kod_i], "", "Kod boş kalmalı")
