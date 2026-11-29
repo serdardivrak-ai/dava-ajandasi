@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Paket B (AJAN-2 İş 1) — Adım Y5 kabul testi (Playwright, eklenti taklidi).
- * `bot-durum.json` yoksa veya `guncelleme` 60 dk'dan eskiyse kırmızı uyarı.
- * İstek gönderilince "İstek gönderildi; PC alınca çalışacak" + kartta "Bekliyor".
- * Sonuç gelince "Tamamlandı / Hata: …". Tek şema + dosya adı (noktasız, yyyyMMddHHmmss).
- * Sentetik veri; gerçek müvekkil verisi yok.
+ * Botlar & YZ paneli kabul testi (Playwright, eklenti taklidi).
+ * Klasör bağlantısı, gözetmen durumu, istek geri bildirimi, zaman aşımı,
+ * eski istek temizliği ve YZ günlüğü geri alma akışı sentetik veriyle sınanır.
+ * Gerçek müvekkil verisi kullanılmaz.
  */
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
@@ -13,128 +12,386 @@ import path from 'node:path';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const INDEX = path.resolve(__dirname, '..', 'index.html');
+const AY = new Date('2026-11-29T12:00:00.000Z');
 
 let passed = 0;
 async function test(name, fn) { await fn(); passed++; console.log('  ✓ ' + name); }
 
 const browser = await chromium.launch();
-try {
-  const page = await browser.newPage();
+
+async function yeniSayfa(opts = {}) {
+  const ctx = await browser.newContext();
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', e => errors.push(String(e.message || e)));
+  if (opts.time) await page.clock.install({ time: opts.time });
   await page.goto('file://' + INDEX);
   await page.waitForFunction(() => window.__ajanda && window.__ajanda.S);
+  return { ctx, page, errors };
+}
 
-  await test('61 dk eski guncelleme → kırmızı PC gözetmeni uyarısı', async () => {
-    const stale = new Date(Date.now() - 61 * 60 * 1000).toISOString();
-    const content = JSON.stringify({ surum: 1, guncelleme: stale, botlar: {} });
-    await page.evaluate(async (c) => {
-      const folderFiles = new Map([['bot-durum.json', c]]);
-      window.Capacitor = { Plugins: { DocumentFolder: {
-        async readFile({ fileName }) { return folderFiles.has(fileName) ? { found: true, content: folderFiles.get(fileName) } : { found: false }; },
-        async writeFile() { return { ok: true }; },
-      }, App: { async addListener() {} } } };
-      window.__ajanda.S.settings.folderUri = 'content://mock/folder';
-      window.__ajanda.setView('botlar');
-      await new Promise(r => setTimeout(r, 50));
-    }, content);
-    const txt = await page.locator('#botGozetmeniUyari').textContent();
-    assert.match(txt, /PC gözetmeni çalışmıyor/);
-    assert.match(txt, /ADA-HUKUK açık mı\?/);
-    assert.equal(await page.locator('#botGozetmeniUyari').evaluate(el => el.style.display !== 'none'), true);
+async function mockKur(page, cfg = {}) {
+  await page.evaluate(cfg => {
+    const files = new Map();
+    if (cfg.durum !== null) files.set('bot-durum.json', cfg.durum);
+    const writes = [], deletes = [];
+    window.__botMock = {
+      files, writes, deletes,
+      setDurum(content) { files.set('bot-durum.json', content); }
+    };
+    window.Capacitor = {
+      Plugins: {
+        DocumentFolder: {
+          async readFile({ fileName }) {
+            return files.has(fileName) ? { found: true, content: files.get(fileName) } : { found: false };
+          },
+          async writeFile(args) {
+            if (cfg.writeError) throw new Error(cfg.writeError);
+            writes.push(args);
+            return { ok: true };
+          },
+          async listFiles() { return { files: (cfg.files || []).map(name => ({ name })) }; },
+          async deleteFile(args) { deletes.push(args); return { ok: true }; }
+        },
+        App: { addListener() { return { remove() {} }; } }
+      }
+    };
+    window.__ajanda.S.settings.folderUri = cfg.bagli === false ? '' : 'content://mock/ajanda-verisi';
+  }, cfg);
+}
+
+function tazeDurum(opts = {}) {
+  return JSON.stringify({
+    surum: 1,
+    guncelleme: opts.guncelleme || new Date().toISOString(),
+    botlar: {
+      ajanda_botu: { durum: opts.durum || 'beklemede', sonCalisma: opts.sonCalisma || null, ...(opts.bot || {}) },
+      ses_notu_botu: { durum: 'beklemede', sonCalisma: null }
+    },
+    sonIstekSonuclari: opts.sonuclar || []
+  });
+}
+
+async function gosterBotlar(page) {
+  await page.evaluate(async () => {
+    window.__ajanda.setView('botlar');
+    await window.__ajanda.syncBotStatusFromFolder();
+    window.__ajanda.renderBotlar();
+  });
+}
+
+async function toastTemizle(page) {
+  await page.evaluate(() => {
+    const t = document.querySelector('#toast');
+    if (t) { t.textContent = ''; t.classList.remove('show'); }
+  });
+}
+
+async function toastBekle(page) {
+  await page.waitForFunction(() => {
+    const t = document.querySelector('#toast');
+    return Boolean(t && t.classList.contains('show') && t.textContent.trim());
+  });
+}
+
+try {
+  await test('1 — klasör bağlı değil: tüm eylemler pasif, yönlendirme var, ham kod yok', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { bagli: false, durum: tazeDurum() });
+    await gosterBotlar(page);
+    const buttons = page.locator('#botStatusList button[data-bot]');
+    assert.equal(await buttons.count(), 4);
+    for (let i = 0; i < await buttons.count(); i++) {
+      assert.equal(await buttons.nth(i).isDisabled(), true);
+    }
+    const kart = await page.locator('#botStatusList').innerText();
+    assert.match(kart, /Ajanda verisi klasörü bağlı değil\./);
+    const git = page.locator('[data-bot-veri-git]').first();
+    assert.equal(await git.count(), 1);
+    await git.click();
+    assert.equal(await page.evaluate(() => document.querySelector('section.on').id), 'veri');
+    const govde = await page.locator('body').innerText();
+    assert.ok(!govde.includes('no-folder'));
+    await ctx.close();
   });
 
-  await test('bot-durum.json yoksa kırmızı uyarı', async () => {
+  await test('2 — dosya yok: eylemler pasif, "hiç çalışmamış", writeFile çağrılmadı', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: null });
+    await gosterBotlar(page);
+    const buttons = page.locator('#botStatusList button[data-bot]');
+    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isDisabled(), true);
+    assert.match(await page.locator('#botStatusList').innerText(), /PC gözetmeni hiç çalışmamış/);
+    assert.deepEqual(await page.evaluate(() => window.__botMock.writes), []);
+    await ctx.close();
+  });
+
+  await test('3 — 61 dk eski durum: eylemler pasif, "yanıt vermiyor"', async () => {
+    const { ctx, page } = await yeniSayfa();
+    const eski = new Date(Date.now() - 61 * 60 * 1000).toISOString();
+    await mockKur(page, { durum: tazeDurum({ guncelleme: eski }) });
+    await gosterBotlar(page);
+    const buttons = page.locator('#botStatusList button[data-bot]');
+    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isDisabled(), true);
+    assert.match(await page.locator('#botStatusList').innerText(), /yanıt vermiyor \(ADA-HUKUK kapalı olabilir\)/);
+    await ctx.close();
+  });
+
+  await test('4 — taze durum: Duraklat/Devam Et doğru görünür', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum() });
+    await gosterBotlar(page);
+    let kart = page.locator('[data-bot-kart="ajanda_botu"]');
+    assert.equal(await kart.locator('[data-eylem="simdi_calistir"]').isEnabled(), true);
+    assert.equal(await kart.locator('[data-eylem="duraklat"]').count(), 1);
+    assert.equal(await kart.locator('[data-eylem="devam_et"]').count(), 0);
+
     await page.evaluate(async () => {
-      window.Capacitor = { Plugins: { DocumentFolder: {
-        async readFile() { return { found: false }; },
-        async writeFile() { return { ok: true }; },
-      }, App: { async addListener() {} } } };
-      window.__ajanda.S.settings.folderUri = 'content://mock/folder';
-      window.__ajanda.setView('botlar');
-      await new Promise(r => setTimeout(r, 50));
-    });
-    const txt = await page.locator('#botGozetmeniUyari').textContent();
-    assert.match(txt, /PC gözetmeni çalışmıyor/);
-  });
-
-  await test('taz guncelleme → uyarı yok', async () => {
-    await page.evaluate(async () => {
-      const folderFiles = new Map([['bot-durum.json', JSON.stringify({ surum: 1, guncelleme: new Date().toISOString(), botlar: {} })]]);
-      window.Capacitor = { Plugins: { DocumentFolder: {
-        async readFile({ fileName }) { return folderFiles.has(fileName) ? { found: true, content: folderFiles.get(fileName) } : { found: false }; },
-        async writeFile() { return { ok: true }; },
-      }, App: { async addListener() {} } } };
-      window.__ajanda.S.settings.folderUri = 'content://mock/folder';
-      window.__ajanda.setView('botlar');
-      await new Promise(r => setTimeout(r, 50));
-    });
-    const visible = await page.locator('#botGozetmeniUyari').evaluate(el => el.style.display !== 'none');
-    assert.equal(visible, false);
-  });
-
-  await test('istek → "İstek gönderildi; PC alınca çalışacak" + kartta Bekliyor + tek şema + noktasız ad; sonuç → Tamamlandı', async () => {
-    const result = await page.evaluate(async () => {
-      const folderFiles = new Map();
-      const written = new Map();
-      folderFiles.set('bot-durum.json', JSON.stringify({ surum: 1, guncelleme: new Date().toISOString(), botlar: { ajanda_botu: { durum: 'beklemede' } }, sonIstekSonuclari: [] }));
-      window.Capacitor = { Plugins: { DocumentFolder: {
-        async readFile({ fileName }) { return folderFiles.has(fileName) ? { found: true, content: folderFiles.get(fileName) } : { found: false }; },
-        async writeFile({ fileName, content }) { written.set(fileName, content); return { ok: true }; },
-      }, App: { async addListener() {} } } };
-      window.__ajanda.S.settings.folderUri = 'content://mock/folder';
-      window.__ajanda.setView('botlar');
-      await new Promise(r => setTimeout(r, 30));
-
-      // gerçek kullanıcı yolu: düğmeye tıkla
-      const btn = document.querySelector('#botStatusList [data-bot="ajanda_botu"][data-eylem="simdi_calistir"]');
-      btn.click();
-      await new Promise(r => setTimeout(r, 30));
-      const listTextAfterSend = document.querySelector('#botStatusList').textContent;
-      const toastText = document.querySelector('#toast').textContent;
-      // gönderilen dosya adı + içerik
-      const fileName = [...written.keys()].find(k => k.startsWith('bot-istek-'));
-      const payload = JSON.parse(written.get(fileName));
-
-      // gözetmen sonucu yazdı
-      folderFiles.set('bot-durum.json', JSON.stringify({
-        surum: 1, guncelleme: new Date().toISOString(), botlar: { ajanda_botu: { durum: 'beklemede' } },
-        sonIstekSonuclari: [{ id: payload.id, bot: 'ajanda_botu', eylem: 'simdi_calistir', ok: true, mesaj: 'Tamamlandı.' }],
+      window.__botMock.setDurum(JSON.stringify({
+        surum: 1, guncelleme: new Date().toISOString(),
+        botlar: { ajanda_botu: { durum: 'duraklatildi', duraklatildi: true } }, sonIstekSonuclari: []
       }));
-      const sync = await window.__ajanda.syncBotStatusFromFolder();
-      const toastAfterResult = document.querySelector('#toast').textContent;
-
-      return { sent: { ok: true }, fileName, payload, listTextAfterSend, toastText, toastAfterResult, syncOk: sync.ok };
+      await window.__ajanda.syncBotStatusFromFolder();
+      window.__ajanda.renderBotlar();
     });
-
-    assert.equal(result.sent.ok, true);
-    assert.match(result.fileName, /^bot-istek-\d{14}-istek_[A-Za-z0-9]+\.json$/);
-    assert.ok(!result.fileName.includes('..'));
-    assert.deepEqual(Object.keys(result.payload).sort(), ['bot', 'eylem', 'id', 'kaynak', 'olusturma', 'surum']);
-    assert.equal(result.payload.surum, 1);
-    assert.equal(result.payload.bot, 'ajanda_botu');
-    assert.equal(result.payload.kaynak, 'mobil-uygulama');
-    assert.equal(result.payload.eylem, 'simdi_calistir');
-    assert.ok(!isNaN(Date.parse(result.payload.olusturma)));
-    assert.match(result.toastText, /İstek gönderildi; PC alınca çalışacak/);
-    assert.match(result.listTextAfterSend, /Bekliyor/);
-    assert.match(result.toastAfterResult, /Tamamlandı/);
+    kart = page.locator('[data-bot-kart="ajanda_botu"]');
+    assert.equal(await kart.locator('[data-eylem="devam_et"]').count(), 1);
+    assert.equal(await kart.locator('[data-eylem="duraklat"]').count(), 0);
+    assert.match(await kart.innerText(), /Duraklatıldı/);
+    await ctx.close();
   });
 
-  await test('whitelist: bilinmeyen bot + kaldırılan taraf_gorevi/tam_tarama red', async () => {
+  await test('5 — Şimdi çalıştır: tek dosya, tek şema, 🕓 rozeti, kalıcı bekleyen', async () => {
+    const { ctx, page } = await yeniSayfa();
+    const durum = tazeDurum();
+    await mockKur(page, { durum });
+    await gosterBotlar(page);
+    await toastTemizle(page);
+    await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click();
+    await toastBekle(page);
+
+    const bilgi = await page.evaluate(() => {
+      const bekleyen = JSON.parse(localStorage.getItem('davaAjandasi.botBekleyen') || '[]');
+      const fileName = window.__botMock.writes[0].fileName;
+      return {
+        writeCount: window.__botMock.writes.length,
+        fileName,
+        payload: JSON.parse(window.__botMock.writes[0].content),
+        bekleyen,
+        toast: document.querySelector('#toast').textContent,
+        kart: document.querySelector('[data-bot-kart="ajanda_botu"]').textContent
+      };
+    });
+    assert.equal(bilgi.writeCount, 1);
+    assert.match(bilgi.fileName, /^bot-istek-\d{14}-istek_[a-z0-9]+\.json$/);
+    assert.deepEqual(Object.keys(bilgi.payload).sort(), ['bot', 'eylem', 'id', 'kaynak', 'olusturma', 'surum']);
+    assert.equal(bilgi.payload.surum, 1);
+    assert.equal(bilgi.payload.kaynak, 'mobil-uygulama');
+    assert.equal(bilgi.payload.eylem, 'simdi_calistir');
+    assert.ok(!isNaN(Date.parse(bilgi.payload.olusturma)));
+    assert.equal(bilgi.bekleyen.length, 1);
+    assert.equal(bilgi.bekleyen[0].eylem, 'simdi_calistir');
+    assert.match(bilgi.toast, /İstek PC'ye bırakıldı\. PC 5 dk içinde alacak\./);
+    assert.match(bilgi.kart, /🕓 İstek bekliyor/);
+
+    const btn = page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]');
+    assert.equal(await btn.isDisabled(), true);
+    await page.evaluate(() => document.querySelector('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click());
+    assert.equal(await page.evaluate(() => window.__botMock.writes.length), 1);
+
+    await page.reload();
+    await page.waitForFunction(() => window.__ajanda && window.__ajanda.S);
+    await mockKur(page, { durum });
+    await gosterBotlar(page);
+    assert.match(await page.locator('[data-bot-kart="ajanda_botu"]').innerText(), /🕓 İstek bekliyor/);
+    await ctx.close();
+  });
+
+  await test('6 — 60 sn zamanlayıcı sonucu okur (başarılı ve hatalı)', async () => {
+    for (const senaryo of [
+      { ok: true, mesaj: '60 kayıt', beklenen: 'Tamamlandı: 60 kayıt' },
+      { ok: false, mesaj: 'Bağlantı koptu', beklenen: 'Hata: Bağlantı koptu' }
+    ]) {
+      const { ctx, page } = await yeniSayfa({ time: AY });
+      await mockKur(page, { durum: tazeDurum({ guncelleme: AY.toISOString() }) });
+      await gosterBotlar(page);
+      await toastTemizle(page);
+      await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click();
+      await page.clock.runFor(1);
+      const id = await page.evaluate(() => JSON.parse(window.__botMock.writes[0].content).id);
+      await page.evaluate(({ id, ok, mesaj }) => {
+        window.__botMock.setDurum(JSON.stringify({
+          surum: 1, guncelleme: new Date().toISOString(),
+          botlar: { ajanda_botu: { durum: 'beklemede' } },
+          sonIstekSonuclari: [{ id, bot: 'ajanda_botu', eylem: 'simdi_calistir', ok, mesaj }]
+        }));
+      }, { id, ok: senaryo.ok, mesaj: senaryo.mesaj });
+      await page.clock.fastForward(60 * 1000);
+      assert.match(await page.locator('#toast').textContent(), new RegExp(senaryo.beklenen.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.match(await page.locator('[data-bot-kart="ajanda_botu"]').innerText(), new RegExp(senaryo.beklenen.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+      assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('davaAjandasi.botBekleyen') || '[]')), []);
+      await ctx.close();
+    }
+  });
+
+  await test('7 — 16 dk sonuç yok: zaman aşımı yazısı, düğme tekrar etkin', async () => {
+    const { ctx, page } = await yeniSayfa({ time: AY });
+    await mockKur(page, { durum: tazeDurum({ guncelleme: AY.toISOString() }) });
+    await gosterBotlar(page);
+    await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click();
+    await page.clock.runFor(1);
+    await page.clock.fastForward(16 * 60 * 1000);
+    const kart = page.locator('[data-bot-kart="ajanda_botu"]');
+    assert.match(await kart.innerText(), /15 dk geçti, PC isteği almadı\. PC açık mı\?/);
+    assert.equal(await kart.locator('[data-eylem="simdi_calistir"]').isEnabled(), true);
+    await ctx.close();
+  });
+
+  await test('8 — writeFile izin hatası: yakalanır, düğme geri gelir, pageerror yok', async () => {
+    const { ctx, page, errors } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum(), writeError: 'permission denied' });
+    await gosterBotlar(page);
+    await toastTemizle(page);
+    await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click();
+    await toastBekle(page);
+    assert.match(await page.locator('#toast').textContent(), /İstek bırakılamadı/);
+    assert.match(await page.locator('[data-bot-kart="ajanda_botu"]').innerText(), /İstek bırakılamadı/);
+    assert.equal(await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').isEnabled(), true);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  });
+
+  await test('9 — İsteği iptal et: doğru dosya silinir, rozet kalkar', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum() });
+    await gosterBotlar(page);
+    await toastTemizle(page);
+    await page.locator('[data-bot-kart="ajanda_botu"] [data-eylem="simdi_calistir"]').click();
+    await toastBekle(page);
+    const dosya = await page.evaluate(() => window.__botMock.writes[0].fileName);
+    await page.locator('[data-bot-iptal]').first().click();
+    await page.waitForFunction(() => window.__botMock.deletes.length === 1);
+    const silinen = await page.evaluate(() => window.__botMock.deletes[0]);
+    assert.equal(silinen.fileName, dosya);
+    assert.ok(!(await page.locator('[data-bot-kart="ajanda_botu"]').innerText()).includes('🕓'));
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('davaAjandasi.botBekleyen') || '[]')), []);
+    await ctx.close();
+  });
+
+  await test('10 — PC\'den durumu oku: dört neden için doğru toast', async () => {
+    const beklenenler = [
+      { cfg: { bagli: false, durum: tazeDurum() }, metin: 'Ajanda verisi klasörü bağlı değil. Veri sekmesinden bağlayın.' },
+      { cfg: { durum: null }, metin: 'PC gözetmeni bu klasöre hiç durum yazmamış. Bilgisayarda Bot Gözetmeni görevi kurulu değil.' },
+      { cfg: { durum: '{bozuk' }, metin: 'Durum dosyası bozuk, PC bir sonraki turda yeniden yazacak.' },
+      { cfg: { durum: tazeDurum() }, regex: /^Durum okundu: son PC güncellemesi \d{2}:\d{2}$/ }
+    ];
+    for (const s of beklenenler) {
+      const { ctx, page } = await yeniSayfa();
+      await mockKur(page, s.cfg);
+      await page.evaluate(() => window.__ajanda.setView('botlar'));
+      await toastTemizle(page);
+      const btn = page.locator('#botRefreshBtn');
+      await btn.click();
+      await toastBekle(page);
+      const msg = await page.locator('#toast').textContent();
+      if (s.metin) assert.equal(msg, s.metin);
+      else assert.match(msg, s.regex);
+      assert.equal(await btn.isEnabled(), true);
+      assert.equal(await btn.textContent(), "PC'den durumu oku");
+      await ctx.close();
+    }
+  });
+
+  await test('11 — eski istekler: yalnız bot-istek-*.json silinir', async () => {
+    const files = [
+      'bot-istek-20261129090000-istek_a.json',
+      'bot-istek-20261129091000-istek_b.json',
+      'bot-istek-20261129092000-istek_c.json',
+      'otomatik-sureler.json'
+    ];
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum(), files });
+    await gosterBotlar(page);
+    await page.waitForFunction(() => (document.querySelector('#botEskiIstekUyari')?.textContent || '').includes('3 eski istek'));
+    await page.locator('[data-bot-eski-sil]').click();
+    assert.match(await page.locator('#dlgBody').textContent(), /3 eski istek silinsin mi\?/);
+    await page.locator('#cfYes').click();
+    await page.waitForFunction(() => window.__botMock.deletes.length === 3);
+    const silinen = await page.evaluate(() => window.__botMock.deletes.map(d => d.fileName));
+    assert.deepEqual(silinen.sort(), files.slice(0, 3).sort());
+    assert.ok(!silinen.includes('otomatik-sureler.json'));
+    await ctx.close();
+  });
+
+  await test('12 — YZ günlüğü: özet/tarih/kaynak, onaylı ve güvenli Geri Al', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum() });
+    const komut = await page.evaluate(() => {
+      const r = window.__ajanda.applyCommand({
+        id: 'cmd-panel-testi', islem: 'not_ekle', kaynak: 'sesli-asistan',
+        veri: { baslik: 'Örnek panel notu', icerikMd: 'Yalnızca sentetik içerik.' }
+      });
+      window.__ajanda.S.commandLog.unshift({
+        id: 'cmd-gerialinabilir-degil', ts: new Date().toISOString(), islem: 'not_ekle',
+        kaynak: 'mcp', ozet: 'Geri alınamaz kayıt', undoPayload: null, undone: false
+      });
+      window.__ajanda.setView('botlar');
+      return r;
+    });
+    assert.equal(komut.ok, true);
+    const gunluk = await page.locator('#yzCommandList').innerText();
+    assert.match(gunluk, /Not eklendi: Örnek panel notu/);
+    assert.match(gunluk, /Sesli asistan/);
+    assert.match(gunluk, /\d{2}\.\d{2}\s+\d{2}:\d{2}/);
+    assert.ok(!gunluk.includes('not_ekle'));
+    const sabitSatir = page.locator('#yzCommandList .row').filter({ hasText: 'Geri alınamaz kayıt' });
+    assert.equal(await sabitSatir.locator('[data-undo-cmd]').count(), 0);
+
+    await toastTemizle(page);
+    await page.locator('[data-undo-cmd="cmd-panel-testi"]').click();
+    assert.match(await page.locator('#dlgBody').textContent(), /Şu işlem geri alınsın mı\? — Not eklendi: Örnek panel notu/);
+    await page.locator('#cfYes').click();
+    await toastBekle(page);
+    assert.match(await page.locator('#toast').textContent(), /Geri alındı: Not eklendi: Örnek panel notu/);
+    assert.equal(await page.evaluate(() => (window.__ajanda.S.notes || []).some(n => n && n.baslik === 'Örnek panel notu')), false);
+    await ctx.close();
+  });
+
+  await test('13 — her bot eylem düğmesinin altında açıklama .note var', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum() });
+    await gosterBotlar(page);
+    const buttons = page.locator('#botStatusList button[data-bot]');
+    assert.equal(await buttons.count(), 4);
+    for (let i = 0; i < await buttons.count(); i++) {
+      const ok = await buttons.nth(i).evaluate(el => {
+        const n = el.nextElementSibling;
+        return Boolean(n && n.classList.contains('note') && n.textContent.trim().length > 0);
+      });
+      assert.equal(ok, true);
+    }
+    assert.ok((await page.locator('#botRefreshNote').textContent()).trim().length > 0);
+    assert.equal((await buttons.count()) + 1, 5);
+    await ctx.close();
+  });
+
+  await test('14 — whitelist: bilinmeyen bot ve kaldırılan eylemler red', async () => {
+    const { ctx, page } = await yeniSayfa();
     const r = await page.evaluate(async () => {
       const bad1 = await window.__ajanda.sendBotControl('bilinmeyen_bot', 'simdi_calistir');
       const bad2 = await window.__ajanda.sendBotControl('ajanda_botu', 'tam_tarama');
       const bad3 = await window.__ajanda.sendBotControl('taraf_gorevi', 'simdi_calistir');
-      const wl = window.__ajanda.BOT_WHITELIST;
-      return { bad1, bad2, bad3, wlKeys: Object.keys(wl), wl };
+      return { bad1, bad2, bad3, wl: window.__ajanda.BOT_WHITELIST };
     });
     assert.equal(r.bad1.ok, false);
     assert.equal(r.bad2.ok, false);
     assert.equal(r.bad3.ok, false);
-    assert.deepEqual(r.wlKeys.sort(), ['ajanda_botu', 'ses_notu_botu']);
-    for (const k of r.wlKeys) assert.ok(!r.wl[k].eylemler.includes('tam_tarama'));
+    assert.deepEqual(Object.keys(r.wl).sort(), ['ajanda_botu', 'ses_notu_botu']);
+    for (const k of Object.keys(r.wl)) assert.ok(!r.wl[k].eylemler.includes('tam_tarama'));
+    await ctx.close();
   });
 
-  console.log(`\nToplam ${passed} Paket B Playwright testi başarıyla geçti.`);
+  console.log(`\nToplam ${passed} Bot paneli testi başarıyla geçti.`);
 } finally {
   await browser.close();
 }

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -66,10 +66,41 @@ IZINLI_DEJURE_DURUMLARI: frozenset[str] = frozenset(
 BOT_DURUM_DOSYASI = "bot-durum.json"
 BOT_ISTEK_DESENI = "bot-istek-*.json"
 
+# Paket B madde 8: gözetmen ilk kurulduğunda klasörde biriken istekler art
+# arda çalıştırılmaz. İstek damgası (`olusturma` / legacy `ts`) ve dosyanın
+# klasöre düşüş zamanı birlikte 2 saatten eskiyse istek atlanır; gecikmeli
+# senkron nedeniyle eski damgalı ama yeni düşen dosyalar normal işlenir.
+ISTEK_YAS_SINIRI = timedelta(hours=2)
+ESKI_ISTEK_MESAJI = "İstek 2 saatten eski olduğu için atlandı"
+
 
 def _simdi_iso() -> str:
     """UTC ISO-8601 zaman damgası üretir."""
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _zaman_damgasi_oku(deger: Any) -> Optional[datetime]:
+    """ISO-8601 zaman damgasını UTC ``datetime`` olarak okur; geçersizse None döndürür."""
+    if not isinstance(deger, str) or not deger.strip():
+        return None
+    metin = deger.strip()
+    if metin.endswith("Z"):
+        metin = metin[:-1] + "+00:00"
+    try:
+        zaman = datetime.fromisoformat(metin)
+    except ValueError:
+        return None
+    if zaman.tzinfo is None:
+        zaman = zaman.replace(tzinfo=timezone.utc)
+    return zaman.astimezone(timezone.utc)
+
+
+def _istek_olusturma_zamani(istek: Mapping[str, Any]) -> Optional[datetime]:
+    """Tek şema ``olusturma`` alanını, yoksa legacy ``ts`` alanını okur."""
+    ham = istek.get("olusturma")
+    if ham is None:
+        ham = istek.get("ts")
+    return _zaman_damgasi_oku(ham)
 
 
 @dataclass(frozen=True)
@@ -574,6 +605,36 @@ class BotGozetmeni:
             self.durumu_kaydet()
             return sonuc
 
+    @staticmethod
+    def _biriken_eski_istek_mi(
+        istek: Mapping[str, Any], dosya_yolu: Path, simdi: Optional[datetime] = None
+    ) -> bool:
+        """Madde 8: klasörde 2 saatten fazla bekleyen çalıştırma isteklerini bulur.
+
+        ``duraklat`` / ``devam_et`` yalnızca durum değiştirdiği için eski
+        olsa da normal uygulanır. Zaman damgası okunamayan istekler de eski
+        sayılmaz; mevcut doğrulama akışı bunlara uygulanır.
+        """
+        if istek.get("eylem") not in {"simdi_calistir"}:
+            return False
+
+        olusturma = _istek_olusturma_zamani(istek)
+        if olusturma is None:
+            return False
+
+        an = simdi if simdi is not None else datetime.now(timezone.utc)
+        try:
+            dosya_zamani = datetime.fromtimestamp(
+                dosya_yolu.stat().st_mtime, tz=timezone.utc
+            )
+        except OSError:
+            dosya_zamani = olusturma
+
+        return (
+            an - olusturma > ISTEK_YAS_SINIRI
+            and an - dosya_zamani > ISTEK_YAS_SINIRI
+        )
+
     def istek_dosyasini_isle(self, dosya_yolu: Path) -> dict[str, Any]:
         """Tek bir ``bot-istek-*.json`` dosyasını okur, işler ve güvenli biçimde siler."""
         varsayilan_id = dosya_yolu.stem
@@ -588,6 +649,29 @@ class BotGozetmeni:
                     "",
                     False,
                     f"Bozuk istek dosyası ({dosya_yolu.name}): {exc}",
+                )
+                self.durumu_kaydet()
+            try:
+                dosya_yolu.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return sonuc
+
+        if isinstance(istek, Mapping) and self._biriken_eski_istek_mi(
+            istek, dosya_yolu
+        ):
+            istek_id = (
+                str(istek.get("id"))
+                if istek.get("id")
+                else (varsayilan_id or f"istek-{int(time.time() * 1000)}")
+            )
+            with self._kilit:
+                sonuc = self._istek_sonucu_ekle(
+                    istek_id,
+                    self._istek_bot_adi(istek),
+                    str(istek.get("eylem", "") or ""),
+                    False,
+                    ESKI_ISTEK_MESAJI,
                 )
                 self.durumu_kaydet()
             try:

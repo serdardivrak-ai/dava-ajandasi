@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * Paket B (AJAN-2 İş 1) — Adım Y5 kabul testi (Playwright, eklenti taklidi).
- * `bot-durum.json` yoksa veya `guncelleme` 60 dk'dan eskiyse kırmızı uyarı.
- * İstek gönderilince "İstek gönderildi; PC alınca çalışacak" + kartta "Bekliyor".
+ * `bot-durum.json` yoksa veya `guncelleme` 60 dk'dan eskiyse pasiflik nedeni yazılır.
+ * İstek gönderilince "İstek PC'ye bırakıldı" + kartta "İstek bekliyor".
  * Sonuç gelince "Tamamlandı / Hata: …". Tek şema + dosya adı (noktasız, yyyyMMddHHmmss).
  * Sentetik veri; gerçek müvekkil verisi yok.
  */
@@ -37,8 +37,8 @@ try {
       await new Promise(r => setTimeout(r, 50));
     }, content);
     const txt = await page.locator('#botGozetmeniUyari').textContent();
-    assert.match(txt, /PC gözetmeni çalışmıyor/);
-    assert.match(txt, /ADA-HUKUK açık mı\?/);
+    assert.match(txt, /yanıt vermiyor/);
+    assert.match(txt, /ADA-HUKUK kapalı olabilir/);
     assert.equal(await page.locator('#botGozetmeniUyari').evaluate(el => el.style.display !== 'none'), true);
   });
 
@@ -53,7 +53,7 @@ try {
       await new Promise(r => setTimeout(r, 50));
     });
     const txt = await page.locator('#botGozetmeniUyari').textContent();
-    assert.match(txt, /PC gözetmeni çalışmıyor/);
+    assert.match(txt, /PC gözetmeni hiç çalışmamış/);
   });
 
   await test('taz guncelleme → uyarı yok', async () => {
@@ -71,7 +71,7 @@ try {
     assert.equal(visible, false);
   });
 
-  await test('istek → "İstek gönderildi; PC alınca çalışacak" + kartta Bekliyor + tek şema + noktasız ad; sonuç → Tamamlandı', async () => {
+  await test('istek → "İstek PC\'ye bırakıldı" + kartta "İstek bekliyor" + tek şema + noktasız ad; sonuç → Tamamlandı', async () => {
     const result = await page.evaluate(async () => {
       const folderFiles = new Map();
       const written = new Map();
@@ -114,8 +114,8 @@ try {
     assert.equal(result.payload.kaynak, 'mobil-uygulama');
     assert.equal(result.payload.eylem, 'simdi_calistir');
     assert.ok(!isNaN(Date.parse(result.payload.olusturma)));
-    assert.match(result.toastText, /İstek gönderildi; PC alınca çalışacak/);
-    assert.match(result.listTextAfterSend, /Bekliyor/);
+    assert.match(result.toastText, /İstek PC'ye bırakıldı/);
+    assert.match(result.listTextAfterSend, /İstek bekliyor/);
     assert.match(result.toastAfterResult, /Tamamlandı/);
   });
 
