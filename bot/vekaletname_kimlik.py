@@ -37,7 +37,8 @@ from aktiflik import ad_anahtar, dosya_aktif_mi, dosya_anahtari, norm_text, tr_l
 
 CIKTI_SUTUNLARI = [
     "muvekkil_ad", "mkod", "tur", "tckn", "vkn", "vergi_dairesi",
-    "vekaletnameler", "kaynak_dosya", "kimlik_durumu", "not",
+    "vekaletnameler", "noter", "noter_no", "tarih", "yevmiye",
+    "avukatlar", "kaynak_dosya", "kimlik_durumu", "not",
 ]
 
 # İndeks satırında vekâletname sayılmayan belge türleri. KIMLIK yalnızca TCKN kaynağıdır.
@@ -303,6 +304,14 @@ def bilgi_cikar(metin: str, ad: str) -> dict:
             noter = re.split(r"noter(?:liği)?\s*[:.]?", satir, maxsplit=1, flags=re.I)[-1].strip(" :-;|")
             if noter:
                 break
+    noter_no = ""
+    for satir in satirlar:
+        low = tr_lower(satir)
+        if any(e in low for e in ("noter no", "noterlik no", "noter numaras", "noterlik numaras")):
+            m = re.search(r"(\d{1,8})", satir.split(":", 1)[-1] if ":" in satir else satir)
+            if m:
+                noter_no = m.group(1)
+                break
     tarih = ""
     for satir in satirlar:
         if "tarih" in tr_lower(satir):
@@ -325,7 +334,8 @@ def bilgi_cikar(metin: str, ad: str) -> dict:
     notlar = [n for n in (tckn_not, vkn_not) if n]
     return {
         "tckn": tckn, "vkn": vkn, "vergi_dairesi": vergi_dairesi,
-        "noter": noter, "tarih": tarih, "yevmiye": yevmiye, "notlar": notlar,
+        "noter": noter, "noter_no": noter_no, "tarih": tarih, "yevmiye": yevmiye,
+        "notlar": notlar,
     }
 
 
@@ -382,11 +392,13 @@ def _kimlik_durumu_ve_degerler(ad: str, klasor: Path, indeks: list[dict]) -> dic
             mkod = mk
             break
 
-    veri = {"tckn": "", "vkn": "", "vergi_dairesi": "", "noter": "", "tarih": "", "yevmiye": ""}
+    veri = {"tckn": "", "vkn": "", "vergi_dairesi": "", "noter": "", "noter_no": "",
+            "tarih": "", "yevmiye": ""}
     durum = "Bulunamadı"
     notlar: list[str] = []
     kaynak_dosya = ""
     dosyalar: list[str] = []
+    avukatlar: list[str] = []
 
     for r in vekaletnameler + kimlikler:
         yol = _pdf_yolu(klasor, r)
@@ -416,9 +428,13 @@ def _kimlik_durumu_ve_degerler(ad: str, klasor: Path, indeks: list[dict]) -> dic
             notlar.append("vekaletname degil")
             continue
         dosyalar.append(yol.name)
-        for k in ("tckn", "vkn", "vergi_dairesi", "noter", "tarih", "yevmiye"):
-            if c[k] and not veri[k]:
+        for k in ("tckn", "vkn", "vergi_dairesi", "noter", "noter_no", "tarih", "yevmiye"):
+            if c.get(k) and not veri[k]:
                 veri[k] = c[k]
+        # Vekâletname indeksindeki "avukatlar" sütunu: kullanıcı dışındaki vekiller.
+        for av in re.split(r"\s*[;,]\s*|\s+ve\s+", _deger(r, "avukatlar")):
+            if av.strip():
+                avukatlar.append(av.strip())
         yetki = _deger(r, "yetki")
         if yetki:
             notlar.append("yetki=" + yetki)
@@ -432,6 +448,7 @@ def _kimlik_durumu_ve_degerler(ad: str, klasor: Path, indeks: list[dict]) -> dic
     return {
         "mkod": mkod, **veri,
         "vekaletnameler": " ; ".join(dict.fromkeys(dosyalar)),
+        "avukatlar": " ; ".join(dict.fromkeys(avukatlar)),
         "kaynak_dosya": kaynak_dosya,
         "kimlik_durumu": durum,
         "not": " ; ".join(dict.fromkeys(notlar)),
@@ -529,13 +546,14 @@ def main(argv: list[str] | None = None) -> int:
             notlar = [b["not"]]
             if kart_not and kart_not != "değişiklik yok":
                 notlar.append(kart_not)
-            # TSV şemasında ayrı sütun yok; noter/tarih/yevmiye `not` alanında taşınır.
-            belge_not = " ; ".join(f"{k}={b[k]}" for k in ("noter", "tarih", "yevmiye") if b.get(k))
+            # Eski tüketiciler için `not` alanında da taşınır; yeni şemada ayrı sütunlar var.
+            belge_not = " ; ".join(f"{k}={b[k]}" for k in ("noter", "noter_no", "tarih", "yevmiye") if b.get(k))
             if belge_not:
                 notlar.append(belge_not)
             satirlar.append([
                 ad, b["mkod"], "Kurum" if b["vkn"] else "Kişi",
                 b["tckn"], b["vkn"], b["vergi_dairesi"], b["vekaletnameler"],
+                b["noter"], b["noter_no"], b["tarih"], b["yevmiye"], b["avukatlar"],
                 b["kaynak_dosya"], durum, " ; ".join(x for x in notlar if x),
             ])
 

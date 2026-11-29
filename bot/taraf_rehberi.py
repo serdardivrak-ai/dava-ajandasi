@@ -38,7 +38,8 @@ ESKI_SUTUNLAR = [
 ]
 YENI_SUTUNLAR = [
     "Aktif", "Mkod", "Kart", "Klasör", "Müvekkil Tür", "Müvekkil TCKN",
-    "Müvekkil VKN", "Vergi Dairesi", "Vekâletname", "Kimlik Durumu",
+    "Müvekkil VKN", "Vergi Dairesi", "Vekâletname", "Noter", "Noter No",
+    "Vekâletname Tarihi", "Yevmiye No", "Diğer Avukatlar", "Kimlik Durumu",
 ]
 SUTUNLAR = ESKI_SUTUNLAR + YENI_SUTUNLAR
 
@@ -147,8 +148,19 @@ def _taraf_metinler(ler: list) -> str:
     return _birlesik(sonuc)
 
 
+def _nottan_deger(not_metin: object, anahtar: str) -> str:
+    """Eski E2 çıktılarında noter/tarih/yevmiye ayrı sütun yoktu; `not` içinde taşınırdı."""
+    for parca in re.split(r"\s*;\s*", str(not_metin or "")):
+        if "=" in parca:
+            k, v = parca.split("=", 1)
+            if k.strip() == anahtar:
+                return v.strip()
+    return ""
+
+
 def _kimlik_degerleri(adlar: list[str], kimlik: dict[str, dict]) -> dict[str, str]:
     tur, tckn, vkn, vergi, vekalet, durum = [], [], [], [], [], []
+    noter, noter_no, tarih, yevmiye, avukatlar = [], [], [], [], []
     for ad in adlar:
         k = kimlik.get(ad_anahtar(ad))
         if not k:
@@ -157,15 +169,20 @@ def _kimlik_degerleri(adlar: list[str], kimlik: dict[str, dict]) -> dict[str, st
         for hedef, kaynak in (
             (tur, "tur"), (tckn, "tckn"), (vkn, "vkn"),
             (vergi, "vergi_dairesi"), (vekalet, "vekaletnameler"),
-            (durum, "kimlik_durumu"),
+            (durum, "kimlik_durumu"), (noter, "noter"), (noter_no, "noter_no"),
+            (tarih, "tarih"), (yevmiye, "yevmiye"), (avukatlar, "avukatlar"),
         ):
             deger = str(k.get(kaynak) or "").strip()
+            if not deger:
+                deger = _nottan_deger(k.get("not"), kaynak)
             if deger:
                 hedef.append(deger)
     return {
         "tur": _birlesik(tur), "tckn": _birlesik(tckn), "vkn": _birlesik(vkn),
         "vergi_dairesi": _birlesik(vergi), "vekaletnameler": _birlesik(vekalet),
-        "kimlik_durumu": _birlesik(durum),
+        "noter": _birlesik(noter), "noter_no": _birlesik(noter_no),
+        "tarih": _birlesik(tarih), "yevmiye": _birlesik(yevmiye),
+        "avukatlar": _birlesik(avukatlar), "kimlik_durumu": _birlesik(durum),
     }
 
 
@@ -229,6 +246,11 @@ def uret(sureler_yolu: Path, arsiv_yolu: Path | None, kimlik_yolu: Path | None,
             kimlik_deger.get("vkn", ""),
             kimlik_deger.get("vergi_dairesi", ""),
             kimlik_deger.get("vekaletnameler", ""),
+            kimlik_deger.get("noter", ""),
+            kimlik_deger.get("noter_no", ""),
+            kimlik_deger.get("tarih", ""),
+            kimlik_deger.get("yevmiye", ""),
+            kimlik_deger.get("avukatlar", ""),
             kimlik_deger.get("kimlik_durumu", ""),
         ]
         satirlar.append(satir)

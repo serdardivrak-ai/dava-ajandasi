@@ -67,9 +67,12 @@ ARSIV_TSV = (
 )
 
 KIMLIK_TSV = (
-    "muvekkil_ad\tmkod\ttur\ttckn\tvkn\tvergi_dairesi\tvekaletnameler\tkaynak_dosya\tkimlik_durumu\tnot\n"
-    "Örnek Müvekkil A.Ş.\tM0001\tKurum\t\t1234567890\tÖrnek Vergi Dairesi\tvek1.pdf\tvek1.pdf\tBulundu\t\n"
-    "Ali Örnek\tM0002\tKişi\t10000000146\t\t\tvek2.pdf\tvek2.pdf\tBulundu\t\n"
+    "muvekkil_ad\tmkod\ttur\ttckn\tvkn\tvergi_dairesi\tvekaletnameler\t"
+    "noter\tnoter_no\ttarih\tyevmiye\tavukatlar\tkaynak_dosya\tkimlik_durumu\tnot\n"
+    "Örnek Müvekkil A.Ş.\tM0001\tKurum\t\t1234567890\tÖrnek Vergi Dairesi\tvek1.pdf\t"
+    "Örnek 1. Noterliği\t123\t2026-01-10\t4567\tÖrnek Avukat B\tvek1.pdf\tBulundu\t\n"
+    "Ali Örnek\tM0002\tKişi\t10000000146\t\t\tvek2.pdf\t\t\t\t\t\tvek2.pdf\tBulundu\t\n"
+    "Veli Örnek\tM0003\tKişi\t\t\t\tvek3.pdf\t\t\t\t\t\tvek3.pdf\tBulunamadı\tnoter=Eski Noter; tarih=2025-12-01; yevmiye=99\n"
 )
 
 
@@ -86,16 +89,25 @@ class TestTarafRehberi(unittest.TestCase):
     def test_sutunlar_ve_satirlar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            sureler, arsiv, _ = self._yaz(d)
-            basliklar, satirlar, ozet = tr.uret(sureler, arsiv, None, bugun=BUGUN)
+            sureler, arsiv, kimlik = self._yaz(d)
+            basliklar, satirlar, ozet = tr.uret(sureler, arsiv, kimlik, bugun=BUGUN)
 
             self.assertEqual(basliklar[:11], tr.ESKI_SUTUNLAR)
-            self.assertEqual(len(basliklar), 21)
+            self.assertEqual(len(basliklar), 26)
             self.assertEqual(basliklar[11:], tr.YENI_SUTUNLAR)
             self.assertEqual(len(satirlar), 4)
             self.assertEqual(ozet, {"satir": 4, "aktif": 2, "arsiv": 2})
 
             by_esas = {r[2]: r for r in satirlar}
+            i = {h: n for n, h in enumerate(basliklar)}
+            self.assertEqual(by_esas["2026/5"][i["Noter"]], "Örnek 1. Noterliği")
+            self.assertEqual(by_esas["2026/5"][i["Noter No"]], "123")
+            self.assertEqual(by_esas["2026/5"][i["Vekâletname Tarihi"]], "2026-01-10")
+            self.assertEqual(by_esas["2026/5"][i["Yevmiye No"]], "4567")
+            self.assertEqual(by_esas["2026/5"][i["Diğer Avukatlar"]], "Örnek Avukat B")
+            # Eski E2 çıktısında ayrı sütun yoksa `not` alanından okunur.
+            self.assertEqual(by_esas["2026/88"][i["Noter"]], "Eski Noter")
+
             # 2026/5: açık dosya, arşiv TSV eşleşmesi (nokta + Mah. kısaltması)
             self.assertEqual(by_esas["2026/5"][0], "M0001-D001")
             self.assertEqual(by_esas["2026/5"][12], "M0001")
@@ -125,12 +137,12 @@ class TestTarafRehberi(unittest.TestCase):
             self.assertEqual(by_esas["2026/5"][15], "Kurum")
             self.assertEqual(by_esas["2026/5"][17], "1234567890")
             self.assertEqual(by_esas["2026/5"][18], "Örnek Vergi Dairesi")
-            self.assertEqual(by_esas["2026/5"][20], "Bulundu")
+            self.assertEqual(by_esas["2026/5"][25], "Bulundu")
             # Aktif ceza dosyasının kimlik kaydı yok: durum "Bulunamadı", numara boş.
-            self.assertEqual(by_esas["2026/88"][20], "Bulunamadı")
+            self.assertEqual(by_esas["2026/88"][25], "Bulunamadı")
             self.assertEqual(by_esas["2026/88"][16], "")
             # Arşiv dosyaya --kimlik verilse bile hiç kimlik sütunu yazılmaz.
-            self.assertEqual(by_esas["2026/77"][20], "")
+            self.assertEqual(by_esas["2026/77"][25], "")
 
     def test_kuru_yazmaz_ve_atomik_cikti(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

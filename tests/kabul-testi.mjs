@@ -2638,6 +2638,74 @@ sayfa.removeListener('pageerror', () => {});
   kontrol("De Jure'dekini kullan: taraflar De Jure'den kurulur", r.parties.length === 1 && r.parties[0].ad === 'Yeni' && r.fark === undefined, JSON.stringify(r));
 }
 
+// 6a) De Jure listesi yerelin tam üst kümesiyse eksik taraflar eklenir
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [{ ad: 'Örnek Müvekkil A', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hazir', kullaniciUnvan: 'Davacı Vekili', muvekkiller: [{ ad: 'Örnek Müvekkil A', sifat: 'Davacı' }, { ad: 'Örnek Müvekkil B', sifat: 'Davacı' }], karsiTaraf: [{ ad: 'Örnek Karşı C', sifat: 'Davalı' }], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    const rep = A.importDejureFiles(data.taraflar, data.uretim);
+    const c = S.cases[ck];
+    return { adlar: c.parties.map(p => p.ad), fark: c.dejureFark, eklendi: rep.taraflarEklendi };
+  });
+  kontrol('De Jure tam üst kümeyse eksik taraflar eklenir, fark kalmaz',
+    r.adlar.length === 3 && r.adlar.includes('Örnek Müvekkil B') && r.adlar.includes('Örnek Karşı C') && !r.fark && r.eklendi === 2, JSON.stringify(r));
+}
+
+// 6b) tarafDurumu='hata': mevcut taraflar korunur, görünür uyarı konur
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [{ ad: 'Örnek Korunan Müvekkil', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hata', kullaniciUnvan: '', muvekkiller: [], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
+    A.importDejureFiles(data.taraflar, data.uretim);
+    const c = S.cases[ck];
+    A.setView('davalar');
+    return { adlar: c.parties.map(p => p.ad), hata: Boolean(c.dejureTarafHata), yok: Boolean(c.dejureTarafYok), kart: (document.querySelector(`[data-case="${ck}"]`) || {}).textContent || '' };
+  });
+  kontrol('De Jure taraf detayı hatalıyken mevcut taraf korunur ve uyarı görünür',
+    r.adlar.length === 1 && r.adlar[0] === 'Örnek Korunan Müvekkil' && r.hata === true && !r.yok && r.kart.includes('eksik/hatalı'), JSON.stringify(r));
+}
+
+// 6c) Aynı dosya için mükerrer De Jure kaydı: dolu kayıt boş kaydı gölgelemez
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    const taraflar = [
+      { mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hazir', kullaniciUnvan: 'Vekil', muvekkiller: [{ ad: 'Örnek Dolu Müvekkil', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık' },
+      { mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'bos', kullaniciUnvan: '', muvekkiller: [], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık' }
+    ];
+    const rep = A.importDejureFiles(taraflar, '2026-11-28T10:00:00.000Z');
+    const c = S.cases[ck];
+    return { adlar: c.parties.map(p => p.ad), yok: Boolean(c.dejureTarafYok), dosya: rep.dosya };
+  });
+  kontrol('Mükerrer De Jure kaydında dolu olan kazanır', r.adlar.length === 1 && r.adlar[0] === 'Örnek Dolu Müvekkil' && !r.yok && r.dosya === 1, JSON.stringify(r));
+}
+
+// 6d) Tüzel kişi unvan varyantı yanlış "De Jure ile farklı" üretmez
+{
+  const r = await sayfa.evaluate(() => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    const ck = A.caseKey('M', '2026/1');
+    S.cases[ck] = { court: 'M', no: '2026/1', parties: [{ ad: 'Örnek Ticaret A.Ş.', rol: 'davacı', muvekkil: true }], otherParties: [], actions: [], client: '', opponent: '', vekalet: '', code: '', subject: '', notes: '', takip: '', uyapStatus: '', source: '' };
+    const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'M', esasNo: '2026/1', tarafDurumu: 'hazir', kullaniciUnvan: 'Vekil', muvekkiller: [{ ad: 'Örnek Ticaret Anonim Şirketi', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık' }] };
+    A.importDejureFiles(data.taraflar, data.uretim);
+    return { fark: S.cases[ck].dejureFark, ad: S.cases[ck].parties[0].ad };
+  });
+  kontrol('Unvan varyantı De Jure farkı sayılmaz', !r.fark && r.ad === 'Örnek Ticaret A.Ş.', JSON.stringify(r));
+}
+
 // 7) Kapsam dışı: dokunulmamış otomatik kayıt kaldırılır
 {
   const r = await sayfa.evaluate(() => {
