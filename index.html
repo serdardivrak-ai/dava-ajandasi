@@ -975,14 +975,15 @@ function applyKimlikFromCsvEntry(entry){
   const splitMulti=v=>String(v||'').split(/\s*;\s*/).map(x=>x.trim()).filter(Boolean);
   const vergiList=splitMulti(vergiSrc);const mkodList=splitMulti(mkodSrc);const turList=splitMulti(turSrc);const kdList=splitMulti(kimlikDurumuSrc);
   // Çok müvekkilli satırda tek numara (ayırıcı yoksa) hiçbirine yazılmaz; teyit bekliyor.
-  const ambiguous=names.length>1&&(
+  // Numara sayısı (boş parçalar dahil) müvekkil sayısına eşit değilse de hiçbirine yazılmaz;
+  // tek müvekkilli satırda iki numara ("A ; B") da buna dahildir.
+  const ambiguous=(names.length>1&&(
     (tcknList.length>0&&!hasSep(entry.muvekkilTckn))||
     (vknList.length>0&&!hasSep(entry.muvekkilVkn))||
-    (vergiList.length>0&&!hasSep(entry.vergiDairesi))||
-    // Fazla numara: boş parçalar dahil müvekkil sayısına eşit olmalı.
+    (vergiList.length>0&&!hasSep(entry.vergiDairesi))
+  ))||
     (tcknParca>0&&tcknParca!==names.length)||
-    (vknParca>0&&vknParca!==names.length)
-  );
+    (vknParca>0&&vknParca!==names.length);
   if(ambiguous){
     names.forEach(ad=>{
       let cl=findClientByName(ad,S.clients);
@@ -1039,11 +1040,6 @@ function applyKimlikFromCsvEntry(entry){
 // burada yalnız etiketlerin İÇİNDEKİ metin üretilir. Dava/karşı taraf bilgisi YAZILMAZ.
 const REHBER_BLOK_BAS='[Dava Ajandası]';
 const REHBER_BLOK_SON='[/Dava Ajandası]';
-// Ekran gösterimi için eski/yeni blok metnindeki kimlik numaralarını maskeler.
-// Rehbere yazılan blok değişmez; yalnız önizleme çıktısı maskelenir.
-function maskRehberMetin(s){
-  return String(s||'').replace(/(TCKN: |VKN: )(\d+)/g,(_m,p,d)=>p+maskKimlik(d));
-}
 function rehberBlokCikar(not){
   const s=String(not||'');
   const b=s.indexOf(REHBER_BLOK_BAS);if(b<0)return '';
@@ -1126,8 +1122,8 @@ async function rehberOnizleme(){
       })),
       rawContactId:sec?String((sec.raw&&(sec.raw.rawContactId||sec.raw.id))||sec.id||''):'',
       block:rehberBlokOlustur(cl,today),
-      // E1b düzeltme madde 6: önizlemede yalnız maskeli gösterim; rehbere tam blok yazılır.
-      rehberBlok:String(rehberBlokOlustur(cl,today)).replace(/(TCKN: |VKN: )(\d+)/g,(_m,p,d)=>p+maskKimlik(d)),
+      // Kullanıcı kararı (29 Kasım): rehber önizlemesinde numara TAM gösterilir (yalnız avukatın kendisi görür).
+      rehberBlok:String(rehberBlokOlustur(cl,today)),
       oncekiBlok:rehberBlokCikar(oncekiNot),oncekiNot,
       telefonlar:(cl.telefonlar||[]).slice(0,1),epostalar:(cl.epostalar||[]).slice(0,1),
       // Çok eşleşmede hiçbir aday önceden seçili değil; kullanıcı radyo ile seçer.
@@ -1198,7 +1194,7 @@ async function openRehberIsle(){
       <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-rh-sec="${i}" ${r.secili?'checked':''}> ${esc(r.ad)}</label>
       <div class="note">Eşleşme: ${esc(r.eslesme)}${r.rawContactId?' · seçili kişi: '+esc(r.rawContactId):''}</div>
       ${r.eslesme==='cok'?`<div class="note">Bir kişi seçin:</div>${r.adaylar.slice().sort((a,b)=>(String(a.accountType)==='com.google'?0:1)-(String(b.accountType)==='com.google'?0:1)).map(a=>`<label style="flex-direction:row;align-items:center;gap:6px"><input type="radio" name="rh-aday-${i}" value="${esc(a.rawContactId)}"> ${esc(a.ad)}${a.accountType?' · '+esc(a.accountType):''}</label>`).join('')}`:''}
-      <div class="note">Eski blok: ${esc(maskRehberMetin(r.oncekiBlok||'—'))}</div>
+      <div class="note">Eski blok: ${esc(r.oncekiBlok||'—')}</div>
       <div class="note">Eklenecek blok:<br><pre style="white-space:pre-wrap;margin:4px 0">${esc(r.rehberBlok||r.block||'')}</pre></div>
       ${r.eslesme==='yok'?`<label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" data-rh-yeni="${i}"> Yeni kişi oluştur</label><input data-rh-hesap="${i}" placeholder="Google hesabı" value="${esc(r.accountName||'')}">`:''}
     </div>`).join('')}
