@@ -1026,7 +1026,7 @@ function rehberAktifMuvekkiller(){
   return Object.values(S.clients||{}).filter(cl=>{
     if(!cl||cl.archived)return false;
     const cs=casesForClient(cl.id)||[];
-    return !cs.length||cs.some(({c})=>c&&!c.archived&&c.aktif!==false&&(!isDejureCase(c)||davaAktifMi(c)));
+    return !cs.length||cs.some(({k,c})=>c&&!c.archived&&c.aktif!==false&&davaAktifMi(c,k));
   });
 }
 function rehberEslesme(cl,adaylar){
