@@ -187,7 +187,7 @@ def sabit_komut_olustur(
 
     if bot_adi == "ses_notu_botu":
         # Yalnızca var olan bayraklar; `--provider` verilmez (varsayılan
-        # `faster-whisper` kalır; `openai` seçeneğine dokunulmaz).
+        # `faster-whisper` kalır; bulut sağlayıcı yoktur).
         betik = str(bot_dizini / "ses_notu_botu.py")
         return [py, betik, "--veri-klasoru", str(veri_klasoru)]
 

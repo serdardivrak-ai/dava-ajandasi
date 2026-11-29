@@ -257,10 +257,11 @@ class DurumDosyasiTestleri(unittest.TestCase):
             self.assertFalse(sonuclar[0]["ok"])
             self.assertIn("zaten çalışıyor", sonuclar[0]["mesaj"].lower())
 
-    def test_openai_secenegi_korundu(self) -> None:
-        kaynak = (BOT_DIZINI / "ses_notu_botu.py").read_text(encoding="utf-8")
-        self.assertIn("openai", kaynak)
-        self.assertIn('"openai"', kaynak)
+    def test_openai_secenegi_kaldirildi(self) -> None:
+        # Kullanıcı kararı 29 Kasım: ses kaydı buluta gitmez; yalnız yerel sağlayıcı.
+        kaynak = (BOT_DIZINI / "ses_notu_botu.py").read_text(encoding="utf-8").lower()
+        self.assertNotIn("openai", kaynak)
+        self.assertNotIn("api.openai.com", kaynak)
 
 
 class GercekVeriYasakTestleri(unittest.TestCase):

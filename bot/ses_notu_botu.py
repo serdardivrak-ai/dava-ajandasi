@@ -3,7 +3,7 @@
 Dava Ajandası — Sesli Not Transkripsiyon ve Yapılandırma Botu (Adım Y4).
 
 Klasördeki `ses-*.{m4a,ogg,mp3,wav,webm}` dosyalarını (ve varsa yanındaki `.meta.json`
-bağlamını) işler, yapılandırılabilir sağlayıcı (`openai`, `faster-whisper`, `mock`) ile
+bağlamını) işler, yapılandırılabilir sağlayıcı (`faster-whisper`, `mock`) ile
 metne döker, atomik olarak `not-<id>.md` (YAML frontmatter + özet + `- [ ]` görevler +
 `<details>` ham transkript) üretir ve başarıyla işlenen sesi `islenen-sesler/` altına taşır.
 Hata durumunda ses dosyasını ASLA silmez.
@@ -71,38 +71,6 @@ def transcribe_audio(audio_path: Path, provider: str = "faster-whisper", config:
         model = WhisperModel(model_size, device=device)
         segments, _ = model.transcribe(str(audio_path), language="tr")
         return " ".join(seg.text.strip() for seg in segments if seg.text and seg.text.strip()).strip()
-
-    if prov == "openai":
-        api_key = str(cfg.get("openai_api_key") or os.environ.get("OPENAI_API_KEY") or "").strip()
-        if not api_key:
-            raise RuntimeError("OPENAI_API_KEY tanımlı değil")
-        boundary = "----DavaAjandasiBoundary7MA4YWxkTrZu0gW"
-        audio_bytes = audio_path.read_bytes()
-        model_name = str(cfg.get("openai_model") or "whisper-1")
-        parts = [
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\n{model_name}\r\n".encode("utf-8"),
-            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\ntr\r\n".encode("utf-8"),
-            (
-                f"--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{audio_path.name}\"\r\n"
-                f"Content-Type: application/octet-stream\r\n\r\n"
-            ).encode("utf-8")
-            + audio_bytes
-            + b"\r\n",
-            f"--{boundary}--\r\n".encode("utf-8"),
-        ]
-        body = b"".join(parts)
-        req = urllib.request.Request(
-            "https://api.openai.com/v1/audio/transcriptions",
-            data=body,
-            headers={
-                "Authorization": f"Bearer {api_key}",
-                "Content-Type": f"multipart/form-data; boundary={boundary}",
-            },
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=120) as resp:
-            payload = json.loads(resp.read().decode("utf-8"))
-        return str(payload.get("text") or "").strip()
 
     raise ValueError(f"Desteklenmeyen transkripsiyon sağlayıcısı: {provider}")
 
@@ -342,11 +310,11 @@ def bot_durum_duraklatildi_mi(bot_adi: str, klasorler=()) -> bool:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Dava Ajandası Sesli Not Botu")
     parser.add_argument("--veri-klasoru", default=os.environ.get("AJANDA_VERI_KLASORU", "."), help="Veri klasörü")
-    parser.add_argument("--provider", default=os.environ.get("SES_NOTU_PROVIDER", "faster-whisper"), choices=["faster-whisper", "openai", "mock"])
+    parser.add_argument("--provider", default=os.environ.get("SES_NOTU_PROVIDER", "faster-whisper"), choices=["faster-whisper", "mock"])
     args = parser.parse_args(argv)
     # Paket B madde 3: duraklatılmış bot çalışmadan kod 0 ile çıkar.
-    # NOT: `openai` sağlayıcı seçeneği olduğu gibi bırakıldı; gözetmen
-    # `--provider` vermez (varsayılan `faster-whisper` kalır).
+    # NOT: Ses kaydı müvekkil sırrıdır; yalnız yerel (`faster-whisper`) çalışır.
+    # Bulut sağlayıcı 29 Kasım 2026'da kullanıcı kararıyla kaldırıldı.
     veri_klasoru = Path(args.veri_klasoru)
     if bot_durum_duraklatildi_mi(BOT_ADI, [veri_klasoru]):
         print("duraklatıldı")
