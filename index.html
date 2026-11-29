@@ -5261,50 +5261,127 @@ try{backfillPartiesFromDirectory();}catch(e){}
 // ---------- Adım Y5: Botlar & YZ Kontrol Paneli ----------
 const BOT_WHITELIST={
   ajanda_botu:{ad:'UETS / Süre Botu',eylemler:['simdi_calistir','duraklat','devam_et']},
-  taraf_gorevi:{ad:'De Jure Taraf Görevi',eylemler:['simdi_calistir','duraklat','devam_et','tam_tarama']},
   ses_notu_botu:{ad:'Ses Notu Transkripsiyon Botu',eylemler:['simdi_calistir','duraklat','devam_et']}
 };
-const BOT_EYLEM_LABELS={simdi_calistir:'Şimdi Çalıştır',duraklat:'Duraklat',devam_et:'Devam Et',tam_tarama:'Tam Tarama'};
+const BOT_EYLEM_LABELS={simdi_calistir:'Şimdi Çalıştır',duraklat:'Duraklat',devam_et:'Devam Et'};
+// Paket B madde 1/5: tek şema + `guncelleme` alanı; `taraf_gorevi`/`tam_tarama` kaldırıldı.
+const BOT_DURUM_YAS_ESIGI_MS=60*60*1000; // `guncelleme` 60 dk'dan eskiyse PC gözetmeni çalışmıyor
+const BOT_ISTEK_TAMAM_SONUC=20;
 let botStatusCache=null;
+let botSyncing=false;
+let botAppListenerBound=false;
+let botBekleyenIstekler=[]; // [{id,bot}] — sonraki klasör okumasında sonuç beklenir
+function botSonGuncelleme(){
+  if(!botStatusCache)return null;
+  return botStatusCache.guncelleme||botStatusCache.guncellemeZamani||null;
+}
+function botGozetmeniCalisiyorMu(){
+  const son=botSonGuncelleme();
+  if(!son)return false;
+  const t=Date.parse(son);
+  if(isNaN(t))return false;
+  return (Date.now()-t)<=BOT_DURUM_YAS_ESIGI_MS;
+}
 async function syncBotStatusFromFolder(){
   const p=getFolderPlugin();
   if(!p||!S.settings||!S.settings.folderUri||!p.readFile)return {ok:false,reason:'no-folder'};
   try{
     const r=await p.readFile({uri:S.settings.folderUri,fileName:'bot-durum.json'});
-    if(!r||!r.found||!r.content)return {ok:false,reason:'not-found'};
+    if(!r||!r.found||!r.content){botStatusCache=null;return {ok:false,reason:'not-found'};}
     const parsed=JSON.parse(r.content);
     botStatusCache=parsed;
+    // Paket B madde 6: gönderilen istek sonraki klasör okumasında sonuçlanınca bildir.
+    if(botBekleyenIstekler.length){
+      const sonuclar=Array.isArray(parsed.sonIstekSonuclari)?parsed.sonIstekSonuclari.slice(-BOT_ISTEK_TAMAM_SONUC):[];
+      const kalan=[];
+      for(const bekleyen of botBekleyenIstekler){
+        const sonuc=sonuclar.find(s=>s&&String(s.id)===String(bekleyen.id));
+        if(sonuc){
+          if(sonuc.ok)showToast('Tamamlandı'+(sonuc.mesaj?': '+sonuc.mesaj:''));
+          else showToast('Hata: '+(sonuc.mesaj||'Bot isteği başarısız oldu.'));
+        }else{
+          kalan.push(bekleyen);
+        }
+      }
+      botBekleyenIstekler=kalan;
+    }
     return {ok:true,data:parsed};
   }catch(e){return {ok:false,err:String(e.message||e)};}
+}
+function botDosyaZamani(d){
+  const p=n=>String(n).padStart(2,'0');
+  return ''+d.getUTCFullYear()+p(d.getUTCMonth()+1)+p(d.getUTCDate())+p(d.getUTCHours())+p(d.getUTCMinutes())+p(d.getUTCSeconds());
 }
 async function sendBotControl(bot,eylem){
   const spec=BOT_WHITELIST[bot];
   if(!spec)return {ok:false,err:'Bilinmeyen bot: '+bot};
   if(!spec.eylemler.includes(eylem))return {ok:false,err:'İzin verilmeyen eylem: '+eylem};
-  const ts=new Date().toISOString().replace(/[-:T]/g,'').slice(0,15);
+  const ts=botDosyaZamani(new Date()); // <yyyyMMddHHmmss>, noktasız
   const id='istek_'+uid();
   const fileName=`bot-istek-${ts}-${id}.json`;
+  // Paket B madde 1: tek şema {surum:1,id,bot,eylem,kaynak,olusturma}.
   const payload={surum:1,id,bot,eylem,kaynak:'mobil-uygulama',olusturma:new Date().toISOString()};
   const p=getFolderPlugin();
   if(!p||!S.settings||!S.settings.folderUri||!p.writeFile)return {ok:false,reason:'no-folder',payload};
   await p.writeFile({uri:S.settings.folderUri,fileName,content:JSON.stringify(payload,null,2)});
   return {ok:true,fileName,payload};
 }
+async function kickBotSync(force=false){
+  if(botSyncing)return;
+  botSyncing=true;
+  try{await syncBotStatusFromFolder();}finally{botSyncing=false;}
+  renderBotlarFromCache();
+}
 function renderBotlar(){
+  renderBotlarFromCache();
+  // Paket B madde 6: Botlar sekmesi açılınca ve uygulama öne gelince durum
+  // dosyası otomatik okunur (yalnızca "Durumu Yenile" ile sınırlı değil).
+  kickBotSync();
+  if(!botAppListenerBound){
+    botAppListenerBound=true;
+    const app=getAppPlugin();
+    if(app&&app.addListener){
+      try{app.addListener('appStateChange',st=>{if(st&&st.isActive)kickBotSync(true);});}catch(e){}
+    }
+  }
+}
+function renderBotlarFromCache(){
   const listEl=$('#botStatusList');
   const metaEl=$('#botStatusMeta');
   const cmdEl=$('#yzCommandList');
   if(!listEl||!cmdEl)return;
   const botsData=(botStatusCache&&botStatusCache.botlar)||{};
+  // Paket B madde 6: bot-durum.json yoksa veya `guncelleme` 60 dk'dan eskiyse kırmızı uyarı.
+  let uyariEl=$('#botGozetmeniUyari');
+  if(!uyariEl&&listEl.parentNode){
+    uyariEl=document.createElement('div');
+    uyariEl.id='botGozetmeniUyari';
+    uyariEl.setAttribute('role','alert');
+    uyariEl.style.cssText='background:var(--danger);color:#fff;padding:8px 10px;border-radius:8px;margin:8px 0;font-size:13px';
+    listEl.parentNode.insertBefore(uyariEl,listEl);
+  }
+  if(uyariEl){
+    if(!botGozetmeniCalisiyorMu()){
+      const son=botSonGuncelleme();
+      uyariEl.textContent='PC gözetmeni çalışmıyor (son: '+(son||'—')+'). ADA-HUKUK açık mı?';
+      uyariEl.style.display='';
+    }else{
+      uyariEl.textContent='';
+      uyariEl.style.display='none';
+    }
+  }
   if(metaEl){
-    metaEl.textContent=botStatusCache&&botStatusCache.guncelleme
-      ?('Son gözetmen güncellemesi: '+botStatusCache.guncelleme)
+    metaEl.textContent=botSonGuncelleme()
+      ?('Son gözetmen güncellemesi: '+botSonGuncelleme())
       :'Durum dosyası (bot-durum.json) henüz okunmadı.';
   }
   listEl.innerHTML=Object.entries(BOT_WHITELIST).map(([key,spec])=>{
     const st=botsData[key]||{};
     const durum=st.durum||'bilinmiyor';
-    const badge=durum==='calisiyor'?'🟢 Çalışıyor':durum==='duraklatildi'?'⏸️ Duraklatıldı':durum==='hata'?'🔴 Hata':'⚪ Beklemede';
+    // Paket B madde 6: istek gönderildiğinde kartta "Bekliyor" rozeti.
+    const bekliyor=botBekleyenIstekler.some(b=>b.bot===key);
+    const badge=bekliyor?'🕓 Bekliyor'
+      :durum==='calisiyor'?'🟢 Çalışıyor':durum==='duraklatildi'?'⏸️ Duraklatıldı':durum==='hata'?'🔴 Hata':'⚪ Beklemede';
     const btns=spec.eylemler.map(ey=>`<button type="button" class="btn ghost sm" data-bot="${key}" data-eylem="${ey}">${BOT_EYLEM_LABELS[ey]||ey}</button>`).join(' ');
     return `<div class="card" style="padding:10px">
       <div class="row" style="justify-content:space-between"><b>${esc(spec.ad)}</b><span>${badge}</span></div>
@@ -5316,7 +5393,12 @@ function renderBotlar(){
   listEl.querySelectorAll('[data-bot]').forEach(btn=>{
     btn.onclick=async()=>{
       const r=await sendBotControl(btn.dataset.bot,btn.dataset.eylem);
-      if(r.ok)showToast('İstek gönderildi: '+btn.dataset.bot+' → '+(BOT_EYLEM_LABELS[btn.dataset.eylem]||btn.dataset.eylem));
+      if(r.ok){
+        // Paket B madde 6: "İstek gönderildi; PC alınca çalışacak" + kartta "Bekliyor" rozeti.
+        botBekleyenIstekler.push({id:(r.payload&&r.payload.id)||'',bot:btn.dataset.bot});
+        showToast('İstek gönderildi; PC alınca çalışacak');
+        renderBotlarFromCache();
+      }
       else alertBox('İstek gönderilemedi: '+(r.err||r.reason||'Drive klasörü bağlı değil'));
     };
   });

@@ -435,6 +435,48 @@ def atomik_yaz(yol: Path, veri: dict):
     os.replace(gecici, yol)
 
 
+BOT_ADI = "ajanda_botu"
+
+
+def bot_durum_duraklatildi_mi(bot_adi: str, klasorler=()) -> bool:
+    """`bot-durum.json` → `botlar.<ad>.duraklatildi` true ise True döndürür.
+
+    Paket B madde 3: bot, herhangi bir kaynaktan çalıştırılsa da duraklatma
+    bayrağını okur. Aday konumlar: veri klasörü, `AJANDA_VERI_KLASORU`, çıktının
+    klasörü, çalışma dizini ve bot klasörü.
+    """
+    aday_yollar = []
+    for klasor in klasorler or ():
+        if klasor:
+            aday_yollar.append(Path(klasor) / "bot-durum.json")
+    env = os.environ.get("AJANDA_VERI_KLASORU")
+    if env:
+        aday_yollar.append(Path(env) / "bot-durum.json")
+    aday_yollar.append(Path.cwd() / "bot-durum.json")
+    aday_yollar.append(BOT / "bot-durum.json")
+    gorulen = set()
+    for yol in aday_yollar:
+        try:
+            anahtar = str(yol.resolve())
+        except OSError:
+            anahtar = str(yol)
+        if anahtar in gorulen:
+            continue
+        gorulen.add(anahtar)
+        try:
+            if not yol.exists():
+                continue
+            veri = json.loads(yol.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        botlar = veri.get("botlar") if isinstance(veri, dict) else None
+        if isinstance(botlar, dict):
+            kayit = botlar.get(bot_adi)
+            if isinstance(kayit, dict) and bool(kayit.get("duraklatildi")):
+                return True
+    return False
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cikti", default=str(VARSAYILAN_CIKTI))
@@ -442,6 +484,11 @@ def main():
     ap.add_argument("--taraf-yok", action="store_true", help="De Jure taraf çekimini atla")
     ap.add_argument("--kuru", action="store_true", help="Taraf önbelleğini diske yazma (deneme)")
     a = ap.parse_args()
+    # Paket B madde 3: duraklatılmış bot çalışmadan kod 0 ile çıkar.
+    cikti_yolu = Path(a.cikti)
+    if bot_durum_duraklatildi_mi(BOT_ADI, [cikti_yolu.parent]):
+        print("duraklatıldı")
+        return 0
     try:
         veri = uret(a)
     except Exception as e:

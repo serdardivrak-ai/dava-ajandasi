@@ -28,6 +28,7 @@ import indeks_olustur  # noqa: E402
 
 AUDIO_EXTS = {".m4a", ".ogg", ".mp3", ".wav", ".webm", ".opus"}
 DONE_DIR_NAME = "islenen-sesler"
+BOT_ADI = "ses_notu_botu"
 
 
 def atomic_write_text(target: Path, text: str) -> None:
@@ -299,12 +300,58 @@ def process_voice_notes(
     }
 
 
+def bot_durum_duraklatildi_mi(bot_adi: str, klasorler=()) -> bool:
+    """`bot-durum.json` → `botlar.<ad>.duraklatildi` true ise True döndürür.
+
+    Paket B madde 3: bot, herhangi bir kaynaktan çalıştırılsa da duraklatma
+    bayrağını okur. Aday konumlar: veri klasörü, `AJANDA_VERI_KLASORU`,
+    çalışma dizini ve bot klasörü.
+    """
+    aday_yollar = []
+    for klasor in klasorler or ():
+        if klasor:
+            aday_yollar.append(Path(klasor) / "bot-durum.json")
+    env = os.environ.get("AJANDA_VERI_KLASORU")
+    if env:
+        aday_yollar.append(Path(env) / "bot-durum.json")
+    aday_yollar.append(Path.cwd() / "bot-durum.json")
+    aday_yollar.append(Path(__file__).resolve().parent / "bot-durum.json")
+    gorulen = set()
+    for yol in aday_yollar:
+        try:
+            anahtar = str(yol.resolve())
+        except OSError:
+            anahtar = str(yol)
+        if anahtar in gorulen:
+            continue
+        gorulen.add(anahtar)
+        try:
+            if not yol.exists():
+                continue
+            veri = json.loads(yol.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        botlar = veri.get("botlar") if isinstance(veri, dict) else None
+        if isinstance(botlar, dict):
+            kayit = botlar.get(bot_adi)
+            if isinstance(kayit, dict) and bool(kayit.get("duraklatildi")):
+                return True
+    return False
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Dava Ajandası Sesli Not Botu")
     parser.add_argument("--veri-klasoru", default=os.environ.get("AJANDA_VERI_KLASORU", "."), help="Veri klasörü")
     parser.add_argument("--provider", default=os.environ.get("SES_NOTU_PROVIDER", "faster-whisper"), choices=["faster-whisper", "openai", "mock"])
     args = parser.parse_args(argv)
-    res = process_voice_notes(Path(args.veri_klasoru), provider=args.provider)
+    # Paket B madde 3: duraklatılmış bot çalışmadan kod 0 ile çıkar.
+    # NOT: `openai` sağlayıcı seçeneği olduğu gibi bırakıldı; gözetmen
+    # `--provider` vermez (varsayılan `faster-whisper` kalır).
+    veri_klasoru = Path(args.veri_klasoru)
+    if bot_durum_duraklatildi_mi(BOT_ADI, [veri_klasoru]):
+        print("duraklatıldı")
+        return 0
+    res = process_voice_notes(veri_klasoru, provider=args.provider)
     print(json.dumps(res, ensure_ascii=False, indent=2))
     return 0 if res["ok"] else 1
 

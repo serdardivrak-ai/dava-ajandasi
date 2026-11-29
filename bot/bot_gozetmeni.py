@@ -23,9 +23,10 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 SURUM = 1
 
+# Paket B tek şema: {surum:1,id,bot,eylem,kaynak,olusturma}. `taraf_gorevi`
+# gerçek karşılığı olmadığı için kaldırıldı. `tam_tarama` eylemi kaldırıldı.
 IZINLI_BOTLAR: dict[str, str] = {
     "ajanda_botu": "Ajanda Botu",
-    "taraf_gorevi": "Taraf Görevi",
     "ses_notu_botu": "Ses Notu Botu",
 }
 
@@ -34,25 +35,29 @@ IZINLI_EYLEMLER: frozenset[str] = frozenset(
         "simdi_calistir",
         "duraklat",
         "devam_et",
-        "tam_tarama",
     }
 )
 
-# İstek JSON dosyasında izin verilen üst düzey alanlar.
-# Bunun dışındaki her alan (örn. args, cmd, shell, parametre) enjeksiyon riski
-# nedeniyle reddedilir.
+# İstek JSON dosyasında izin verilen üst düzey alanlar (tek şema).
+# `botAdi` ve `ts` eski (legacy) alan adları olarak kabul edilir; tek şema
+# alanları `bot` ve `olusturma`. Bunun dışındaki her alan (örn. args, cmd,
+# shell, parametre) enjeksiyon riski nedeniyle reddedilir.
 IZINLI_ISTEK_ALANLARI: frozenset[str] = frozenset(
     {
+        "surum",
         "id",
-        "botAdi",
+        "bot",
         "eylem",
-        "zaman",
-        "olusturmaZamani",
-        "istekZamani",
         "kaynak",
-        "aciklama",
+        "olusturma",
+        # eski alan adları (legacy): kabul edilir, bilinmeyen sayılmaz
+        "botAdi",
+        "ts",
     }
 )
+
+# `surum` alanı verilmişse kabul edilen tek değer.
+DESTEKLENEN_SURUM = 1
 
 IZINLI_DEJURE_DURUMLARI: frozenset[str] = frozenset(
     {"acik", "kapali", "bilinmiyor"}
@@ -99,7 +104,7 @@ def varsayilan_durum_olustur() -> dict[str, Any]:
     """Şemaya uygun başlangıç ``bot-durum.json`` sözlüğünü döndürür."""
     return {
         "surum": SURUM,
-        "guncellemeZamani": _simdi_iso(),
+        "guncelleme": _simdi_iso(),
         "gozetmenDurum": "calisiyor",
         "mutexDurum": "serbest",
         "dejureOturum": "bilinmiyor",
@@ -135,34 +140,25 @@ def sabit_komut_olustur(
     """
     if bot_adi not in IZINLI_BOTLAR:
         raise ValueError(f"İzin verilmeyen bot adı: {bot_adi!r}")
-    if eylem not in {"simdi_calistir", "tam_tarama"}:
+    if eylem not in {"simdi_calistir"}:
         raise ValueError(f"Çalıştırılabilir olmayan eylem: {eylem!r}")
 
     py = sys.executable
     if bot_adi == "ajanda_botu":
+        # Paket B madde 2: `ajanda_botu` "Şimdi çalıştır" =
+        # `bot/run_ajanda_botu.ps1`'in kurduğu aynı komut:
+        #   <python> -I ajanda_botu.py [--cikti <hedef>]
+        # ps1 yalnızca --cikti geçirir (Gmail/taraf çekme atlanmaz; `--kuru`
+        # kullanılmaz). Çıktı `otomatik-sureler.json` için veri klasörüne yazılır.
         betik = str(bot_dizini / "ajanda_botu.py")
-        if eylem == "tam_tarama":
-            return [py, betik, "--once", "--tam-tarama"]
-        return [py, betik, "--once"]
-
-    if bot_adi == "taraf_gorevi":
-        betik = str(bot_dizini / "taraf_gorevi.py")
-        if eylem == "tam_tarama":
-            return [py, betik, "--once", "--tam-tarama"]
-        return [py, betik, "--once"]
+        cikti = str(Path(veri_klasoru) / "otomatik-sureler.json")
+        return [py, "-I", betik, "--cikti", cikti]
 
     if bot_adi == "ses_notu_botu":
+        # Yalnızca var olan bayraklar; `--provider` verilmez (varsayılan
+        # `faster-whisper` kalır; `openai` seçeneğine dokunulmaz).
         betik = str(bot_dizini / "ses_notu_botu.py")
-        if eylem == "tam_tarama":
-            return [
-                py,
-                betik,
-                "--once",
-                "--tam-tarama",
-                "--veri-klasoru",
-                str(veri_klasoru),
-            ]
-        return [py, betik, "--once", "--veri-klasoru", str(veri_klasoru)]
+        return [py, betik, "--veri-klasoru", str(veri_klasoru)]
 
     raise ValueError(f"Desteklenmeyen bot adı: {bot_adi!r}")
 
@@ -183,7 +179,7 @@ def varsayilan_runner(
     zaman_asimi: int = 300,
 ) -> CalistirmaSonucu:
     """Alt süreci kesinlikle ``shell=False`` ve sabit argümanlarla çalıştırır."""
-    if bot_adi not in IZINLI_BOTLAR or eylem not in {"simdi_calistir", "tam_tarama"}:
+    if bot_adi not in IZINLI_BOTLAR or eylem not in {"simdi_calistir"}:
         return CalistirmaSonucu(
             ok=False,
             hata="Beyaz liste doğrulaması başarısız.",
@@ -265,7 +261,7 @@ class BotGozetmeni:
         runner: Optional[RunnerTipi] = None,
         bot_dizini: Optional[Path | str] = None,
         komut_zaman_asimi: int = 300,
-        max_sonuc_sayisi: int = 50,
+        max_sonuc_sayisi: int = 20,
     ) -> None:
         self.veri_klasoru = Path(veri_klasoru)
         self.veri_klasoru.mkdir(parents=True, exist_ok=True)
@@ -287,6 +283,7 @@ class BotGozetmeni:
             )
         )
         self._kilit = threading.Lock()
+        self._calisan_botlar: set[str] = set()
         self.durum = self._durumu_yukle()
 
     def _durumu_yukle(self) -> dict[str, Any]:
@@ -346,8 +343,24 @@ class BotGozetmeni:
 
     def durumu_kaydet(self) -> None:
         self.durum["surum"] = SURUM
-        self.durum["guncellemeZamani"] = _simdi_iso()
+        # Paket B madde 5: `guncelleme` (ISO) — uygulama bu alanı okur.
+        self.durum["guncelleme"] = _simdi_iso()
         atomik_json_yaz(self.durum_dosyasi, self.durum)
+
+    def _ajanda_gercek_son_calisma(self) -> Optional[str]:
+        """`otomatik-sureler.json` `uretim` alanından ajanda botunun gerçek son çalışmasını okur."""
+        yol = self.veri_klasoru / "otomatik-sureler.json"
+        try:
+            with open(yol, "r", encoding="utf-8") as dosya:
+                veri = json.load(dosya)
+        except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+            return None
+        if not isinstance(veri, dict):
+            return None
+        uretim = veri.get("uretim")
+        if isinstance(uretim, str) and uretim.strip():
+            return uretim.strip()
+        return None
 
     def _istek_sonucu_ekle(
         self,
@@ -359,7 +372,7 @@ class BotGozetmeni:
     ) -> dict[str, Any]:
         kayit = {
             "id": str(istek_id),
-            "botAdi": str(bot_adi),
+            "bot": str(bot_adi),
             "eylem": str(eylem),
             "ok": bool(ok),
             "mesaj": str(mesaj),
@@ -383,7 +396,14 @@ class BotGozetmeni:
                 f"Reddedildi: izin verilmeyen ek alan/parametre tespit edildi ({', '.join(ekstra_alanlar)}).",
             )
 
-        bot_adi = istek.get("botAdi")
+        # `surum` verilmişse yalnız desteklenen sürüm kabul edilir.
+        if "surum" in istek and istek.get("surum") != DESTEKLENEN_SURUM:
+            return False, f"Reddedildi: desteklenmeyen surum ({istek.get('surum')!r})."
+
+        # Tek şema `bot`; eski `botAdi` alanı da kabul edilir.
+        bot_adi = istek.get("bot")
+        if bot_adi is None:
+            bot_adi = istek.get("botAdi")
         if not isinstance(bot_adi, str) or bot_adi not in IZINLI_BOTLAR:
             return False, f"Reddedildi: izin verilmeyen bot adı ({bot_adi!r})."
 
@@ -393,6 +413,14 @@ class BotGozetmeni:
 
         return True, ""
 
+    @staticmethod
+    def _istek_bot_adi(istek: Mapping[str, Any]) -> str:
+        """İstekten bot adını okur (tek şema `bot`; eski `botAdi` kabul)."""
+        ham = istek.get("bot")
+        if ham is None:
+            ham = istek.get("botAdi")
+        return str(ham or "")
+
     def istegi_uygula(self, istek: Any, varsayilan_id: str = "") -> dict[str, Any]:
         """Doğrulanmış tek bir bot kontrol isteğini uygular ve durumu kaydeder."""
         with self._kilit:
@@ -401,11 +429,7 @@ class BotGozetmeni:
                 if isinstance(istek, dict) and istek.get("id")
                 else (varsayilan_id or f"istek-{int(time.time() * 1000)}")
             )
-            ham_bot = (
-                str(istek.get("botAdi", ""))
-                if isinstance(istek, dict) and istek.get("botAdi") is not None
-                else ""
-            )
+            ham_bot = self._istek_bot_adi(istek) if isinstance(istek, Mapping) else ""
             ham_eylem = (
                 str(istek.get("eylem", ""))
                 if isinstance(istek, dict) and istek.get("eylem") is not None
@@ -420,7 +444,7 @@ class BotGozetmeni:
                 self.durumu_kaydet()
                 return sonuc
 
-            bot_adi = istek["botAdi"]
+            bot_adi = self._istek_bot_adi(istek)
             eylem = istek["eylem"]
             bot_kaydi = self.durum["botlar"][bot_adi]
 
@@ -452,7 +476,7 @@ class BotGozetmeni:
                 self.durumu_kaydet()
                 return sonuc
 
-            # simdi_calistir veya tam_tarama
+            # simdi_calistir
             if bot_kaydi.get("duraklatildi"):
                 bot_kaydi["durum"] = "duraklatildi"
                 sonuc = self._istek_sonucu_ekle(
@@ -465,10 +489,26 @@ class BotGozetmeni:
                 self.durumu_kaydet()
                 return sonuc
 
+            # Paket B madde 4: Aynı bot zaten çalışıyorsa ikinci kez başlatma;
+            # isteği "zaten çalışıyor" sonucuyla kapat. Gözetmen mevcut ortak
+            # kilidi (Global\ADA-HUKUK-DEJURE-PIPELINE-LOCK) aşmaz ve ikinci
+            # kilit almaz; kilit yalnızca bot tarafında alınır.
+            if bot_adi in self._calisan_botlar or bot_kaydi.get("durum") == "calisiyor":
+                sonuc = self._istek_sonucu_ekle(
+                    istek_id,
+                    bot_adi,
+                    eylem,
+                    False,
+                    f"{bot_kaydi['ad']} zaten çalışıyor.",
+                )
+                self.durumu_kaydet()
+                return sonuc
+
             komut = sabit_komut_olustur(
                 bot_adi, eylem, self.bot_dizini, self.veri_klasoru
             )
 
+            self._calisan_botlar.add(bot_adi)
             self.durum["mutexDurum"] = "mesgul"
             bot_kaydi["durum"] = "calisiyor"
             self.durumu_kaydet()
@@ -485,8 +525,16 @@ class BotGozetmeni:
                 )
             finally:
                 self.durum["mutexDurum"] = "serbest"
+                self._calisan_botlar.discard(bot_adi)
 
             bot_kaydi["sonCalisma"] = calisma_zamani
+            if bot_adi == "ajanda_botu":
+                # Paket B madde 5: Ajanda botunun gerçek son çalışması
+                # `otomatik-sureler.json` `uretim` alanından okunur; gözetmen
+                # dışında çalışan zamanlanmış görev de görünsün.
+                gercek = self._ajanda_gercek_son_calisma()
+                if gercek:
+                    bot_kaydi["sonCalisma"] = gercek
             if calisma.dejure_oturum in IZINLI_DEJURE_DURUMLARI:
                 self.durum["dejureOturum"] = calisma.dejure_oturum
 
@@ -565,9 +613,9 @@ class BotGozetmeni:
                 continue
             sonuclar.append(self.istek_dosyasini_isle(dosya_yolu))
 
-        if not istek_dosyalari or not self.durum_dosyasi.exists():
-            with self._kilit:
-                self.durumu_kaydet()
+        # Paket B madde 5: gözetmen her turda `bot-durum.json`'u yazar.
+        with self._kilit:
+            self.durumu_kaydet()
 
         return sonuclar
 

@@ -90,3 +90,103 @@ powershell -NoProfile -ExecutionPolicy Bypass -File bot\run_ajanda_botu.ps1 -Cik
 Gereken: Python 3.14 (yalnız standart kütüphane), Node (motor köprüsü), açık ve oturumlu De Jure Desktop.
 Çıkış kodu: 0 başarılı, 1 kısmi (hatalar alanında), 2 hata (çıktı değiştirilmedi).
 Günlükler `bot/logs/` altındadır (depoya girmez).
+
+---
+
+# PC Bot Gözetmeni (Adım Y5 / Paket B) — `bot_gozetmeni.py`
+
+Telefon (uygulama) ve MCP, Drive **"Ajanda verisi"** klasörüne `bot-istek-*.json`
+yazar; gözetmen bunları işler, `bot-durum.json`'u günceller ve **işlenen her
+istek dosyasını siler** (kabul ya da ret). Başka yeni dosya türü eklenmez.
+
+## Tek şema
+
+```json
+{"surum":1,"id":"istek_...","bot":"ajanda_botu","eylem":"simdi_calistir","kaynak":"mobil-uygulama","olusturma":"2026-11-29T06:23:00Z"}
+```
+
+- **Botlar:** `ajanda_botu`, `ses_notu_botu`. (`taraf_gorevi` gerçek karşılığı olmadığı için kaldırıldı.)
+- **Eylemler:** `simdi_calistir`, `duraklat`, `devam_et`. (`tam_tarama` kaldırıldı.)
+- **Eski alanlar:** `botAdi` (bot adı) ve `ts` (zaman) kabul edilir. Bilinmeyen başka alan **reddedilir**.
+- **Dosya adı:** `bot-istek-<yyyyMMddHHmmss>-<id>.json` (noktasız).
+- İstek içeriğinden hiçbir metin komut argümanı olarak eklenmez; komutlar sabit + beyaz liste.
+
+## Gerçek komutlar (yalnız var olan bayraklar)
+
+- `ajanda_botu` / `simdi_calistir` =
+  `bot/run_ajanda_botu.ps1` ile aynı komut: `<python> -I bot\ajanda_botu.py --cikti <veri klasörü>\otomatik-sureler.json`.
+  (`run_ajanda_botu.ps1` okunup aynı komut kurulur; `--once`, `--tam-tarama`, `--provider` gibi **olmayan bayrak kullanılmaz**.)
+- `ses_notu_botu` / `simdi_calistir` =
+  `<python> bot\ses_notu_botu.py --veri-klasoru <veri klasörü>`.
+  **`--provider` verilmez** (varsayılan `faster-whisper` kalır).
+- **`openai` seçeneği olduğu gibi bırakıldı** (`bot/ses_notu_botu.py` içindeki `openai` seçeneğine dokunulmadı; kaldırma kullanıcı kararı).
+- Alt süreç `shell=False` ile çalışır.
+
+## Duraklat / Devam (gerçek)
+
+`duraklat` / `devam_et` `bot-durum.json`'daki `botlar.<ad>.duraklatildi`
+alanını yazar. Ayrıca `ajanda_botu.py` ve `ses_notu_botu.py` **başında**
+`bot-durum.json` okur: `botlar.<ad>.duraklatildi` `true` ise **çalışmadan,
+kod 0 ile ve günlüğe "duraklatıldı" yazarak çıkar**. Gözetmen duraklatılmış
+botu çalıştırmaz.
+
+## De Jure kilidi + çakışma
+
+Gözetmen botu çalıştırırken mevcut ortak kilidi
+(`Global\ADA-HUKUK-DEJURE-PIPELINE-LOCK`) **aşmaz**; bot zaten kilit
+alıyorsa gözetmen **ikinci kilit almaz**. Aynı bot zaten çalışıyorsa ikinci
+kez **başlatmaz**, isteği **"zaten çalışıyor"** sonucuyla kapatır.
+
+## `bot-durum.json` (her turda yazılır, atomik, tek dosya, üzerine yazılır)
+
+```json
+{
+  "surum": 1,
+  "guncelleme": "2026-11-29T06:23:00+00:00",
+  "botlar": {
+    "ajanda_botu": {"durum": "beklemede", "sonCalisma": "...", "sonOzet": "...", "sonHata": "", "duraklatildi": false},
+    "ses_notu_botu": {"durum": "beklemede", "sonCalisma": null, "sonOzet": "", "sonHata": "", "duraklatildi": false}
+  },
+  "sonIstekSonuclari": []
+}
+```
+
+- `guncelleme` (ISO). Uygulama `guncelleme`'yi okur.
+- `botlar.<ad>`: `durum`, `sonCalisma`, `sonOzet`, `sonHata`, `duraklatildi`.
+- `sonIstekSonuclari`: son **20** istek sonucu `{id,bot,eylem,ok,mesaj,zaman}`.
+- Ajanda botunun gerçek son çalışması `otomatik-sureler.json` `uretim` alanından
+  okunur; gözetmen **dışında** çalışan zamanlanmış görev de görünür.
+- `bot-durum.json` yoksa veya `guncelleme` **60 dk'dan eski**yse uygulama kırmızı:
+  *"PC gözetmeni çalışmıyor (son: …). ADA-HUKUK açık mı?"*
+
+## Kurulum — zamanlanmış görev (KULLANICI kaydeder; ajan kaydetmez)
+
+`bot/run_bot_gozetmeni.ps1` (`bot/run_ajanda_botu.ps1` örnek alınarak). PowerShell, **admin**:
+
+```powershell
+Register-ScheduledTask `
+  -TaskName 'ADA-HUKUK-BOT-GOZETMENI-5DK' `
+  -Trigger (New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) `
+              -RepetitionInterval (New-TimeSpan -Minutes 5) `
+              -RepetitionDuration ([TimeSpan]::MaxValue)) `
+  -Action (New-ScheduledTaskAction -Execute 'powershell.exe' `
+             -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\run_bot_gozetmeni.ps1`" -VeriKlasoru `"<Drive 'Ajanda verisi' klasörü>`"") `
+  -User 'ADA-HUKUK\ADA-HUKUK' `
+  -RunLevel Highest
+```
+
+veya `schtasks`:
+
+```cmd
+schtasks /Create /F /SC MINUTE /MO 5 ^
+  /TN ADA-HUKUK-BOT-GOZETMENI-5DK ^
+  /TR "powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"C:\...\bot\run_bot_gozetmeni.ps1\" -VeriKlasoru \"<Drive 'Ajanda verisi' klasörü>\"" ^
+  /RU "ADA-HUKUK\ADA-HUKUK" /RP *
+```
+
+- **Ad:** `ADA-HUKUK-BOT-GOZETMENI-5DK`; **her 5 dakika**; **`-User 'ADA-HUKUK\ADA-HUKUK'`**
+  (yalnız `ADA-HUKUK` hata veriyor). Kullanıcı adını kendi PC'nize göre düzeltin.
+- Veri klasörü (`-VeriKlasoru`) veya `AJANDA_VERI_KLASORU` = Drive "Ajanda verisi" klasörü.
+- Ayrıca var olan **ajanda botu** zamanlanmış görevini (`run_ajanda_botu.ps1`) kayıtlı tutun;
+  gözetmen onun son `uretim`ını `bot-durum.json`'a yansıtır.
+- **Görev kaydı kullanıcı tarafından yapılır; ajan görev kaydetmez.**

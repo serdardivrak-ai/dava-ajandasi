@@ -461,8 +461,7 @@ await test('syncBotStatusFromFolder bot-durum.json okur ve sendBotControl beyaz 
     guncelleme: '2026-05-10T09:00:00Z',
     botlar: {
       ajanda_botu: { durum: 'beklemede', sonCalisma: '2026-05-10T08:30:00Z', sonOzet: '0 yeni tebligat' },
-      taraf_gorevi: { durum: 'duraklatildi', sonCalisma: '2026-05-09T18:00:00Z' },
-      ses_notu_botu: { durum: 'calisiyor', sonCalisma: '2026-05-10T08:55:00Z' },
+      ses_notu_botu: { durum: 'duraklatildi', sonCalisma: '2026-05-09T18:00:00Z' },
     },
   }));
   window.Capacitor = {
@@ -483,9 +482,9 @@ await test('syncBotStatusFromFolder bot-durum.json okur ve sendBotControl beyaz 
 
   const st = await ajanda.syncBotStatusFromFolder();
   assert.equal(st.ok, true);
-  assert.equal(st.data.botlar.taraf_gorevi.durum, 'duraklatildi');
+  assert.equal(st.data.botlar.ses_notu_botu.durum, 'duraklatildi');
 
-  const okReq = await ajanda.sendBotControl('taraf_gorevi', 'tam_tarama');
+  const okReq = await ajanda.sendBotControl('ses_notu_botu', 'simdi_calistir');
   assert.equal(okReq.ok, true);
   assert.ok(okReq.fileName.startsWith('bot-istek-'));
   assert.ok(folderFiles.has(okReq.fileName));
