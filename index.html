@@ -469,13 +469,13 @@ function scheduleAutoBackup(){
   if(!getFolderPlugin()||!S.settings||!S.settings.folderUri)return;
   autoBackupTimer=setTimeout(()=>{
     autoBackupTimer=null;
-    backupToFolder({reason:'otomatik değişiklik'}).catch(()=>{});
+    backupToFolder({reason:'otomatik değişiklik'}).catch(err=>hataYakala('Otomatik yedek',err));
   },AUTO_BACKUP_DEBOUNCE_MS);
 }
 function save(opts={}){
   try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}
-  try{syncWidgetSummary();}catch(e){}
-  if(!opts||!opts.skipAutoBackup){try{scheduleAutoBackup();}catch(e){}}
+  try{syncWidgetSummary();}catch(e){hataYakala('Widget özeti',e);}
+  if(!opts||!opts.skipAutoBackup){try{scheduleAutoBackup();}catch(e){hataYakala('Otomatik yedek zamanlayıcı',e);}}
 }
 try{const t=localStorage.getItem(KEY+'.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}
 
@@ -1637,7 +1637,7 @@ function toggleNoteCheckbox(noteId,lineIdx){
   note.icerikMd=next;
   note.updatedAt=new Date().toISOString();
   save();
-  writeNoteToFolder(note).catch(()=>{});
+  writeNoteToFolder(note).catch(err=>hataYakala('Not klasöre yazılamadı',err));
   return true;
 }
 function normalizeNoteObj(n){
@@ -1687,7 +1687,7 @@ function upsertNote(data){
     normalizeNoteObj(note);
   }
   save();
-  writeNoteToFolder(note).catch(()=>{});
+  writeNoteToFolder(note).catch(err=>hataYakala('Not klasöre yazılamadı',err));
   return {note,created};
 }
 function archiveNote(noteId){
@@ -1956,7 +1956,7 @@ function applyCommand(rawCmd){
     lines[idx]=m[1]+(targetCheck?'x':' ')+m[3];
     note.icerikMd=lines.join('\n');
     note.updatedAt=now;
-    writeNoteToFolder(note).catch(()=>{});
+    writeNoteToFolder(note).catch(err=>hataYakala('Not klasöre yazılamadı',err));
     ozet=`Not görevi ${targetCheck?'tamamlandı':'açıldı'}: ${note.baslik}`;
     undoPayload={kind:'restore_note_md',noteId:note.id,prevMd};
     result={noteId:note.id,satir:idx,tamamlandi:targetCheck};
@@ -1994,7 +1994,7 @@ function applyCommand(rawCmd){
   S.commandLog=S.commandLog.slice(0,200);
   pushLog(`YZ komut (${kaynak}): ${ozet}`);
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return {ok:true,id:cmdId,ozet,result};
 }
 function undoCommand(cmdId){
@@ -2026,7 +2026,7 @@ function undoCommand(cmdId){
     if(i>=0)S.notes[i]=u.snapshot;
   }else if(u.kind==='restore_note_md'){
     const n=(S.notes||[]).find(x=>x&&x.id===u.noteId);
-    if(n){n.icerikMd=u.prevMd;n.updatedAt=new Date().toISOString();writeNoteToFolder(n).catch(()=>{});}
+    if(n){n.icerikMd=u.prevMd;n.updatedAt=new Date().toISOString();writeNoteToFolder(n).catch(err=>hataYakala('Not klasöre yazılamadı',err));}
   }else if(u.kind==='restore_archive'){
     if(u.hedefTur==='note'){const n=(S.notes||[]).find(x=>x&&x.id===u.hedefId);if(n)n.archived=Boolean(u.prev);}
     else if(u.hedefTur==='client'){const cl=S.clients&&S.clients[u.hedefId];if(cl)cl.archived=Boolean(u.prev);}
@@ -2036,7 +2036,7 @@ function undoCommand(cmdId){
   entry.undoneAt=new Date().toISOString();
   pushLog(`YZ komut geri alındı: ${entry.ozet}`);
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   render();
   return {ok:true,id:cmdId,ozet:entry.ozet};
 }
@@ -2095,7 +2095,7 @@ async function syncCommandsFromFolder(){
         failed+=batch.errors.length;
         pushLog(`Uyarı: ${f.name} içinde ${batch.errors.length} komut hata verdi`);
       }else if(folder.deleteFile){
-        await folder.deleteFile({uri,fileName:f.name}).catch(()=>{});
+        await folder.deleteFile({uri,fileName:f.name}).catch(err=>hataYakala('Eski not dosyası silinemedi',err));
       }
     }
     if(applied){render();showToastWithUndo(`${applied} YZ işlemi uygulandı`,appliedIds);}
@@ -2381,7 +2381,7 @@ function importDirectoryRows(rows,opts={}){
   }
   S.directory.items=[...dirMap.values()];
   S.directory.lastImport=new Date().toISOString();
-  try{backfillPartiesFromDirectory();}catch(e){}
+  try{backfillPartiesFromDirectory();}catch(e){hataYakala('Taraf rehberi eşlemesi',e);}
   const prefix=opts.logPrefix||'Taraf rehberi';
   let msg=`${prefix}: ${rep.filled} kart dolduruldu, ${rep.directoryOnly} dosya rehbere alındı`;
   if(rep.conflicts.length)msg+=`, ${rep.conflicts.length} farklı bilgi`;
@@ -2429,7 +2429,7 @@ function recordAction({itemId,caseKey:ckArg,date,channel,desc}){
     it.actions.push(action);
   }
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return action;
 }
 
@@ -2446,7 +2446,7 @@ function undoDoneItem(itemId){
   if(it.caseKey&&S.cases[it.caseKey])mark(S.cases[it.caseKey].actions);
   mark(it.actions);
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return true;
 }
 
@@ -2594,7 +2594,7 @@ function importRows(rows,opts={}){
   if(opts.sourceLabel)logMsg=`${opts.sourceLabel}: ${logMsg}`;
   S.lastSync=new Date().toISOString();
   S.log.unshift({at:S.lastSync,msg:logMsg});
-  S.log=S.log.slice(0,30);save();syncNotifications({askPermission:false}).catch(()=>{});return rep;
+  S.log=S.log.slice(0,30);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));return rep;
 }
 
 /* ---------- Çakışmalar ---------- */
@@ -2624,7 +2624,7 @@ function confirmAutoItem(itemId){
   it.confirmed=true;
   it.confirmedAt=new Date().toISOString();
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return true;
 }
 
@@ -2921,7 +2921,7 @@ function completeTurBelirsiz(it,{evrakTuru,tebligTarihi,sure,birim,rejim,kaynakR
   it.notes=String(it.notes||'')+(it.notes?' ':'')+ekNot.trim();
   it.key=itemKey(it);
   it.caseKey=ck||it.caseKey||null;
-  save();syncNotifications({askPermission:false}).catch(()=>{});
+  save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return it;
 }
 
@@ -3353,9 +3353,9 @@ function editItem(id){
     }
     Object.assign(tgt,n);if($('#eDone'))tgt.done=$('#eDone').checked;
     tgt.key=itemKey(tgt);tgt.caseKey=ensureCase(tgt.court,tgt.no);
-    if(!id)S.items.push(tgt);save();syncNotifications({askPermission:false}).catch(()=>{});dlg.close();render();
+    if(!id)S.items.push(tgt);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));dlg.close();render();
   };
-  if($('#eDel'))$('#eDel').onclick=()=>confirmBox('Bu kayıt silinsin mi?',()=>{S.items=S.items.filter(i=>i.id!==id);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+  if($('#eDel'))$('#eDel').onclick=()=>confirmBox('Bu kayıt silinsin mi?',()=>{S.items=S.items.filter(i=>i.id!==id);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));render();});
   if($('#eCase'))$('#eCase').onclick=()=>openCase(it.caseKey);
 }
 function openActionDialog({itemId=null,caseKey:ckArg=null,onDone=null}={}){
@@ -3565,7 +3565,7 @@ function openCase(k,editIdx=-1){
   if(!(c.clientEmail||'').trim()&&!c.clientEmailUserSet&&primaryClientName(c)&&!Array.isArray(cachedContacts)&&!contactsPermDenied&&getContactsPlugin()){
     loadEmailContacts({askPermission:true}).then(r=>{
       if(r&&r.ok&&dlg.open&&$('#cClientEmail'))renderClientEmailSection();
-    }).catch(()=>{});
+    }).catch(err=>hataYakala('E-posta kişileri okunamadı',err));
   }
   $('#pAdd').onclick=()=>{
     readMeta();
@@ -3590,12 +3590,12 @@ function openCase(k,editIdx=-1){
   $('#cDoAction').onclick=()=>{readMeta();save();openActionDialog({caseKey:k,onDone:()=>openCase(k)});};
   $('#cSave').onclick=()=>{readMeta();save();dlg.close();render();};
   $('#cAdd').onclick=()=>{readMeta();save();editItem(null);$('#eCourt').value=c.court;$('#eNo').value=c.no;};
-  $('#cDel').onclick=()=>confirmBox('Dosya ve içindeki '+its.length+' kayıt silinsin mi?',()=>{delete S.cases[k];S.items=S.items.filter(i=>i.caseKey!==k);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+  $('#cDel').onclick=()=>confirmBox('Dosya ve içindeki '+its.length+' kayıt silinsin mi?',()=>{delete S.cases[k];S.items=S.items.filter(i=>i.caseKey!==k);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));render();});
   // PAKET D: elle durum seçimi sonraki içe almalarda korunur.
   const setDavaDurum=(aktif)=>{try{readMeta();}catch(e){}c.durumKaynak='elle';c.aktif=Boolean(aktif);save();dlg.close();render();};
   if($('#cDurumAktif'))$('#cDurumAktif').onclick=()=>setDavaDurum(true);
   if($('#cDurumArsiv'))$('#cDurumArsiv').onclick=()=>setDavaDurum(false);
-  if($('#cDejureUse'))$('#cDejureUse').onclick=()=>confirmBox('De Jure taraf listesi uygulansın mı?',()=>{try{readMeta();}catch(e){}
+  if($('#cDejureUse'))$('#cDejureUse').onclick=()=>confirmBox('De Jure taraf listesi uygulansın mı?',()=>{try{readMeta();}catch(e){hataYakala('Form okuma',e);}
     const dj=c.dejure&&c.dejure.parties?c.dejure.parties:{};
     const parties=[];
     for(const m of (dj.muvekkiller||[]))if(m&&m.ad)parties.push({ad:String(m.ad).normalize('NFC').trim(),rol:normalizeRole(m.sifat||''),muvekkil:true});
@@ -4335,7 +4335,7 @@ function renderEmailSection(boxEl,{getItem,getCase,onAfterSend}={}){
 async function openContactsMultiPicker({title='Kişilerden seç',preselectedEmails=[],confirmLabel='Gönder',onSelect,onCancel}={}){
   const res=await loadEmailContacts({askPermission:true});
   if(!res.ok){
-    const msg=res.denied?'Kişiler okuma izni verilmedi. Uygulama normal çalışmaya devam eder.':(res.unavailable?'Kişi seçimi Android uygulamasında çalışır.':'Kişiler okunamadı.');
+    const msg=res.denied?('Kişiler okuma izni verilmedi. '+IZIN_YOLU):(res.unavailable?'Kişi seçimi Android uygulamasında çalışır.':'Kişiler okunamadı.');
     $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2><div class="warn">${esc(msg)}</div><div class="row mt"><button class="btn" id="cpClose">Tamam</button></div>`;
     if(!dlg.open)dlg.showModal();
     $('#cpClose').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
@@ -4377,7 +4377,7 @@ async function openContactsMultiPicker({title='Kişilerden seç',preselectedEmai
 async function openContactsSinglePicker({title='Kişi seç',onSelect,onCancel}={}){
   const res=await loadEmailContacts({askPermission:true});
   if(!res.ok){
-    const msg=res.denied?'Kişiler okuma izni verilmedi. Adresi müvekkil e-postası kutusuna elle yazabilirsiniz.':(res.unavailable?'Kişiler Android uygulamasında çalışır; adresi elle yazabilirsiniz.':'Kişiler okunamadı.');
+    const msg=res.denied?('Kişiler okuma izni verilmedi. '+IZIN_YOLU+' Adresi müvekkil e-postası kutusuna elle yazabilirsiniz.'):(res.unavailable?'Kişiler Android uygulamasında çalışır; adresi elle yazabilirsiniz.':'Kişiler okunamadı.');
     $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(title)}</h2><div class="warn">${esc(msg)}</div><div class="row mt"><button class="btn" id="spClose">Tamam</button></div>`;
     if(!dlg.open)dlg.showModal();
     $('#spClose').onclick=()=>{if(onCancel)onCancel();else dlg.close();};
@@ -4520,6 +4520,39 @@ function pushLog(msg){
   S.log=S.log.slice(0,30);
 }
 
+/* PAKET C — kalan düzeltme kuralları: sessiz hata, klasör/izin yönlendirmesi,
+   uzun işlemde çift tıklama koruması. */
+const IZIN_YOLU='Ayarlar > Uygulamalar > Dava Ajandası > İzinler’den açın.';
+const KLASOR_YOLU='Önce Veri sekmesinden Ajanda verisi klasörünü bağlayın.';
+function hataYakala(baglam,err){
+  const msg=baglam+': '+((err&&err.message)||String(err||'bilinmeyen hata'));
+  pushLog('Hata: '+msg);
+  try{save({skipAutoBackup:true});}catch(e){}
+  // Otomatik/arka plan çağrıları sayfa ilklenmeden önce de tetiklenebilir.
+  setTimeout(()=>{try{showToast('İşlem hatası: '+baglam);}catch(e){}},0);
+  return {err:msg};
+}
+function klasorBaglantiUyarisi(){
+  pushLog('Uyarı: '+KLASOR_YOLU);
+  try{save({skipAutoBackup:true});}catch(e){}
+  $('#dlgBody').innerHTML=`<p>${esc(KLASOR_YOLU)}</p><div class="row"><button type="button" class="btn" id="folderGuideBtn">Veri sekmesine git</button><button type="button" class="btn ghost" data-close>Tamam</button></div>`;
+  if(!dlg.open)dlg.showModal();
+  $('#folderGuideBtn').onclick=()=>{dlg.close();setView('veri');};
+  return {err:KLASOR_YOLU};
+}
+function tekTikla(btn,islem){
+  if(!btn||(btn.dataset&&btn.dataset.busy==='1'))return;
+  const etiket=btn.textContent;
+  if(btn.dataset)btn.dataset.busy='1';
+  btn.disabled=true;btn.textContent='Çalışıyor…';
+  Promise.resolve().then(islem)
+    .catch(err=>hataYakala(btn.id||'İşlem',err))
+    .finally(()=>{
+      if(btn.dataset)btn.dataset.busy='';
+      btn.disabled=false;btn.textContent=etiket;
+    });
+}
+
 function buildWidgetSummary(items,now=new Date()){
   const today=ymd(now),limit=ymd(addDays(now,7));
   const picked=(items||[]).filter(it=>{
@@ -4658,7 +4691,7 @@ async function syncNotifications({askPermission=false}={}){
       st=await ln.requestPermissions();
     }
     if(!st||st.display!=='granted'){
-      if($('#notifStatus'))$('#notifStatus').textContent='Bildirim izni verilmedi.';
+      if($('#notifStatus'))$('#notifStatus').textContent='Bildirim izni verilmedi. '+IZIN_YOLU;
       return {scheduled:0,denied:true};
     }
     if(ln.createChannel){
@@ -4701,6 +4734,7 @@ async function syncNotifications({askPermission=false}={}){
     return {scheduled:notifications.length,morningCount:morning.length};
   }catch(err){
     if($('#notifStatus'))$('#notifStatus').textContent='Bildirim planlama hatası.';
+    hataYakala('Bildirim planlama',err);
     return {scheduled:0,error:String(err&&err.message||err)};
   }
 }
@@ -4738,7 +4772,7 @@ async function loadCalendars({interactive=true}={}){
   if(!cal)return [];
   const ok=await ensureCalendarPermission(interactive);
   if(!ok){
-    if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi.';
+    if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi. '+IZIN_YOLU;
     return [];
   }
   const res=await cal.listCalendars();
@@ -4766,11 +4800,11 @@ async function syncFromCalendar({reason='elle',interactive=true,nowMs=Date.now()
   if(!cal)return {err:'Telefon takvimi yalnızca Android uygulamasında okunabilir.'};
   const ok=await ensureCalendarPermission(interactive);
   if(!ok){
-    const msg='Telefon takvimi: Takvim okuma izni verilmedi.';
+    const msg='Telefon takvimi: Takvim okuma izni verilmedi. '+IZIN_YOLU;
     pushLog(msg);save();
-    if($('#calStatus'))$('#calStatus').textContent='Takvim okuma izni verilmedi.';
+    if($('#calStatus'))$('#calStatus').textContent=msg;
     render();
-    return {err:'Takvim okuma izni verilmedi.'};
+    return {err:msg};
   }
   if(!cachedCalendars.length||!S.settings||!S.settings.calendarIds.length){
     await loadCalendars({interactive});
@@ -4869,7 +4903,7 @@ async function syncDirectoryFromFolder({reason='otomatik'}={}){
     S.settings.dirFileName=res.name||'';
     save();
     renderDirectoryReport(rep);
-    try{backfillPartiesFromDirectory();}catch(e){}
+    try{backfillPartiesFromDirectory();}catch(e){hataYakala('Taraf rehberi eşlemesi',e);}
     render();
     return {updated:true,hash,fileName:res.name||'',rep};
   }catch(err){
@@ -5297,7 +5331,7 @@ function importAutoDeadlines(input,opts={}){
     pushLog(`De Jure: ${dj.dosya} dosya · yeni kart ${dj.yeni} · güncellenen ${dj.guncellenen} · aktif ${dj.aktif} · arşiv ${dj.arsiv} · müvekkil aktif ${dj.muvekkilAktif} / arşiv ${dj.muvekkilArsiv}`);
   }
   save();
-  syncNotifications({askPermission:false}).catch(()=>{});
+  syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
   return rep;
 }
 
@@ -5479,7 +5513,7 @@ async function initNative(){
   if(appPlugin&&appPlugin.addListener&&appPlugin!==boundAppPlugin){
     boundAppPlugin=appPlugin;
     appPlugin.addListener('appStateChange',st=>{
-      if(st&&st.isActive)handleAppResume().catch(()=>{});
+      if(st&&st.isActive)handleAppResume().catch(err=>hataYakala('Komut kuyruğu',err));
     });
   }
   if(!getCalPlugin()&&!getNotifPlugin()&&!getFolderPlugin()&&!getContactsPlugin())return;
@@ -5587,7 +5621,7 @@ document.addEventListener('click',e=>{
       p.resolved='removed';
       S.log.unshift({at:new Date().toISOString(),msg:`Olası erteleme: eski kayıt kaldırıldı (${p.court} ${p.no}, ${p.oldDate})`});
       S.log=S.log.slice(0,30);
-      save();syncNotifications({askPermission:false}).catch(()=>{});renderImportReport(lastReport);render();
+      save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));renderImportReport(lastReport);render();
     }
     return;
   }
@@ -5820,12 +5854,20 @@ $('#sAdd').onclick=()=>{const nRaw=String($('#sN').value||'').trim();const n=+nR
     S.pendingShare=null;
     shareSeed=null;
   }
-  it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();syncNotifications({askPermission:false}).catch(()=>{});$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
+  it.key=itemKey(it);it.caseKey=k||null;S.items.push(it);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));$('#sTitle').value='';render();alertBox('Süre eklendi: '+trDate(r.end));};
 $('#addBtn').onclick=()=>editItem(null);
-$('#syncNowBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
-$('#calSyncBtn').onclick=()=>syncFromCalendar({reason:'elle',interactive:true});
-$('#calListBtn').onclick=()=>loadCalendars({interactive:true});
-$('#notifRefreshBtn').onclick=()=>syncNotifications({askPermission:true});
+for(const btnId of ['syncNowBtn','calSyncBtn']){
+  const btn=$('#'+btnId);
+  if(btn)btn.onclick=()=>tekTikla(btn,async()=>{
+    const r=await syncFromCalendar({reason:'elle',interactive:true});
+    if(r&&r.err)alertBox(r.err);
+  });
+}
+if($('#calListBtn'))$('#calListBtn').onclick=()=>tekTikla($('#calListBtn'),async()=>{
+  const c=await loadCalendars({interactive:true});
+  if(!c.length&&!getCalPlugin())alertBox('Takvim listesi yalnızca Android uygulamasında kullanılabilir.');
+});
+if($('#notifRefreshBtn'))$('#notifRefreshBtn').onclick=()=>tekTikla($('#notifRefreshBtn'),()=>syncNotifications({askPermission:true}));
 $('#calPicker').onchange=e=>{
   if(!e.target.matches('[data-cal-id]'))return;
   if(!S.settings)S.settings={calendarIds:[]};
@@ -5837,19 +5879,42 @@ $('#csvFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
   lastReport=rep;renderImportReport(rep);render();};
 $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const txt=await f.text();await backupToFolder({reason:'taraf csv içe aktarma öncesi'});const rep=importDirectoryRows(parseCSV(txt));e.target.value='';
   renderDirectoryReport(rep);render();};
-if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
+if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>tekTikla($('#bindFolderBtn'),async()=>{
+  const r=await bindDocumentFolder();
+  if(r&&r.err)alertBox(r.err);
+});
 if($('#pickTeamBtn'))$('#pickTeamBtn').onclick=()=>openTeamPicker({firstRun:false});
-if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncCommandsFromFolder();await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await syncNotesWithFolder();await refreshFolderInfo();};
-if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
-if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
-if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=()=>tekTikla($('#scanFolderBtn'),async()=>{
+  ensureSettingsDefaults(S);
+  if(!getFolderPlugin()||!S.settings.folderUri){klasorBaglantiUyarisi();return;}
+  await syncCommandsFromFolder();await syncDirectoryFromFolder({reason:'elle'});
+  await syncAutoDeadlinesFromFolder({reason:'elle'});await syncNotesWithFolder();await refreshFolderInfo();
+});
+if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>tekTikla($('#backupNowBtn'),async()=>{
+  ensureSettingsDefaults(S);
+  if(!getFolderPlugin()||!S.settings.folderUri){klasorBaglantiUyarisi();return;}
+  const r=await backupToFolder({reason:'elle'});
+  if(r&&(r.err||r.blocked))alertBox(r.err||r.backupWarning||'Yedek alınamadı.');
+});
+if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>tekTikla($('#restoreFromFolderBtn'),async()=>{
+  ensureSettingsDefaults(S);
+  if(!getFolderPlugin()||!S.settings.folderUri){klasorBaglantiUyarisi();return;}
+  const r=await restoreFromFolder();
+  if(r&&r.err)alertBox(r.err);
+});
+if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>tekTikla($('#forceBackupBtn'),async()=>{
+  ensureSettingsDefaults(S);
+  if(!getFolderPlugin()||!S.settings.folderUri){klasorBaglantiUyarisi();return;}
+  const r=await backupToFolder({force:true,reason:'elle (onaylı)'});
+  if(r&&r.err)alertBox(r.err);
+});
 const saveMorningPrefs=()=>{
   ensureSettingsDefaults(S);
   S.settings.morningSummary={
     enabled:Boolean($('#morningEnabled')&&$('#morningEnabled').checked),
     time:($('#morningTime')&&$('#morningTime').value)||'08:00'
   };
-  save();refreshNativeUI();syncNotifications({askPermission:false}).catch(()=>{});
+  save();refreshNativeUI();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));
 };
 if($('#morningEnabled'))$('#morningEnabled').onchange=saveMorningPrefs;
 if($('#morningTime'))$('#morningTime').onchange=saveMorningPrefs;
@@ -5930,14 +5995,14 @@ function applyBackupPayload(d){
   S.schemaVersion=d.schemaVersion||1;
   migrateState(S);
   lastReport=null;renderImportReport(null);renderDirectoryReport(null);
-  save();syncNotifications({askPermission:false}).catch(()=>{});render();
+  save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));render();
 }
 
 async function restoreFromFolder({interactive=true}={}){
   const folder=getFolderPlugin();
   ensureSettingsDefaults(S);
   const uri=S.settings.folderUri;
-  if(!folder||!folder.readFile||!uri)return {err:'Önce klasörü bağlayın.'};
+  if(!folder||!folder.readFile||!uri)return klasorBaglantiUyarisi();
   try{
     const res=await folder.readFile({uri,fileName:BACKUP_FILE_NAME});
     if(!res||!res.found||!res.content){
@@ -5959,11 +6024,11 @@ async function restoreFromFolder({interactive=true}={}){
 
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
   confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>applyBackupPayload(d));}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
-$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],commandLog:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+$('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));render();});};
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],commandLog:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(err=>hataYakala('Bildirim eşitleme',err));render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
-$('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
+$('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){hataYakala('Tema kaydı',x);}};
 
 document.addEventListener('click',async e=>{
   const btn=e.target&&e.target.closest?e.target.closest('button[data-src]'):null;
@@ -5988,7 +6053,7 @@ if(statsEl)statsEl.addEventListener('click',e=>{
   if(btn.dataset.davaTab)davaTab=btn.dataset.davaTab;
   setView(btn.dataset.view);
 });
-try{backfillPartiesFromDirectory();}catch(e){}
+try{backfillPartiesFromDirectory();}catch(e){hataYakala('Taraf rehberi eşlemesi',e);}
 // ---------- Adım Y5: Botlar & YZ Kontrol Paneli ----------
 const BOT_WHITELIST={
   ajanda_botu:{ad:'UETS / Süre Botu',eylemler:['simdi_calistir','duraklat','devam_et']},
@@ -6435,7 +6500,7 @@ function sesNotuIliskilendir(noteId,opts={}){
 
 render();
 initNative();
-window.__ajanda={mod10,tcknGecerli,vknGecerli,maskKimlik,normalizeVekaletname,applyKimlikFromCsvEntry,KIMLIK_CELISKILI_ROZET,TCKN_GECERSIZ_UYARI,VKN_GECERSIZ_UYARI,rehberBlokOlustur,rehberBlokCikar,rehberAktifMuvekkiller,rehberEslesme,rehberIzinAl,rehberOnizleme,rehberIsele,rehberGeriAl,openRehberIsle,REHBER_BLOK_BAS,REHBER_BLOK_SON,caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,importDejureFiles,davaAktifMi,aktifDavaSayisi,arsivDavaSayisi,dejureDurumSinifi,isDejureCase,dejureAcikKayitVar,renderDavalar,renderMuvekkiller,setDavaTab:(t)=>{davaTab=t==='arsiv'?'arsiv':'aktif';davaLimit=DAVA_SAYFA;renderDavalar();},setDavaDurum:(k,aktif)=>{const c=S.cases[k];if(!c||!isDejureCase(c))return false;c.durumKaynak='elle';c.aktif=Boolean(aktif);save();render();return true;},confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={mod10,tcknGecerli,vknGecerli,maskKimlik,normalizeVekaletname,applyKimlikFromCsvEntry,KIMLIK_CELISKILI_ROZET,TCKN_GECERSIZ_UYARI,VKN_GECERSIZ_UYARI,rehberBlokOlustur,rehberBlokCikar,rehberAktifMuvekkiller,rehberEslesme,rehberIzinAl,rehberOnizleme,rehberIsele,rehberGeriAl,openRehberIsle,REHBER_BLOK_BAS,REHBER_BLOK_SON,caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,importDejureFiles,davaAktifMi,aktifDavaSayisi,arsivDavaSayisi,dejureDurumSinifi,isDejureCase,dejureAcikKayitVar,renderDavalar,renderMuvekkiller,setDavaTab:(t)=>{davaTab=t==='arsiv'?'arsiv':'aktif';davaLimit=DAVA_SAYFA;renderDavalar();},setDavaDurum:(k,aktif)=>{const c=S.cases[k];if(!c||!isDejureCase(c))return false;c.durumKaynak='elle';c.aktif=Boolean(aktif);save();render();return true;},confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges,openContactsMultiPicker,hataYakala,tekTikla};
 })();
 </script>
 </body>
