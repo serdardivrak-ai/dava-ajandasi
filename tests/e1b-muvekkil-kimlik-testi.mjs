@@ -382,6 +382,43 @@ try {
   kontrol('madde 4: seçilen rawContactId\'ye yazılır', duzeltme.seciliOk === true && duzeltme.raw301Yazildi === true && duzeltme.raw300Yazilmadi === true);
   kontrol('madde 5: davası olmayan müvekkil önizlemede yok', duzeltme.davsizVar === false);
   kontrol('madde 6: önizleme maskeli, rehbere giden blok tam', duzeltme.onizlemeMaskeli === true && duzeltme.gidenBlok.includes(FAKE_TCKN));
+
+  // --- küçük düzeltme 1: "Eski blok" maskeli gösterim ---
+  const eskiBlok = await page.evaluate(async ([FAKE_TCKN]) => {
+    const A = window.__ajanda; const S = A.S;
+    S.clients = {}; S.cases = {}; S.items = [];
+    const ck = A.caseKey('Örnek 1. Asliye Hukuk Mahkemesi','2026/401');
+    S.cases[ck] = { court:'Örnek 1. Asliye Hukuk Mahkemesi', no:'2026/401', parties:[{ad:'Örnek Eski Blok',rol:'davacı',muvekkil:true}], otherParties:[], actions:[] };
+    const cl = A.upsertClient({ ad:'Örnek Eski Blok', tckn:FAKE_TCKN, mkod:'M200', tur:'Kişi', kimlikKaynak:'elle' }).client;
+    const eskiNot = 'KULLANICI NOTU\n' + A.REHBER_BLOK_BAS + '\nTCKN: ' + FAKE_TCKN + '\n' + A.REHBER_BLOK_SON;
+    window.Capacitor = { Plugins: { ContactsReader: {
+      checkPermissions: async () => ({ contacts:'granted', contactsYazma:'granted' }),
+      findContacts: async () => ({ contacts:[{ rawContactId:'401', ad:'Örnek Eski Blok', accountType:'com.google', not:eskiNot, email:'' }] }),
+      upsertAjandaBlock: async () => ({ oncekiNot:eskiNot, yeniNot:eskiNot })
+    } } };
+    await A.openRehberIsle();
+    const txt = (document.getElementById('dlgBody')||{}).textContent || '';
+    const dlg = document.getElementById('dlg'); if (dlg && dlg.close) dlg.close();
+    return { tamYok: !txt.includes(FAKE_TCKN), maskeliVar: txt.includes('*******0146'), eskiBlokVar: txt.includes('Eski blok:') };
+  }, [FAKE_TCKN]);
+  kontrol('küçük düzeltme 1: Eski blok ekranda maskeli (tam TCKN yok)', eskiBlok.tamYok === true && eskiBlok.maskeliVar === true && eskiBlok.eskiBlokVar === true);
+
+  // --- küçük düzeltme 2: fazla numara (2 müvekkil, 3 numara) ---
+  const fazlaNumara = await page.evaluate((FAKE_TCKN) => {
+    const A = window.__ajanda; const S = A.S; S.clients = {};
+    A.applyKimlikFromCsvEntry({
+      aktif:'Evet',
+      parties:[{muvekkil:true,ad:'Örnek Fazla A'},{muvekkil:true,ad:'Örnek Fazla B'}],
+      muvekkilTckn:FAKE_TCKN+' ; '+FAKE_TCKN+' ; '+FAKE_TCKN,
+      muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi', kimlikDurumu:''
+    });
+    const a = A.findClientByName('Örnek Fazla A', S.clients);
+    const b = A.findClientByName('Örnek Fazla B', S.clients);
+    return { aBos: !a||!a.tckn, bBos: !b||!b.tckn, aDurum: a&&a.kimlikDurumu, bDurum: b&&b.kimlikDurumu };
+  }, FAKE_TCKN);
+  kontrol('küçük düzeltme 2: 2 müvekkil + 3 numara → kimlik yazılmaz, Teyit bekliyor',
+    fazlaNumara.aBos === true && fazlaNumara.bBos === true &&
+    fazlaNumara.aDurum === 'Teyit bekliyor' && fazlaNumara.bDurum === 'Teyit bekliyor');
 } finally { await browser.close(); }
 
 console.log(hata ? `\nKALDI: ${hata}` : `\nTüm E1b kontrolleri geçti. (sahte TCKN=10000000146, sahte VKN=1234567890)`);
