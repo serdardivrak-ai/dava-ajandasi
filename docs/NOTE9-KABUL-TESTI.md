@@ -7,15 +7,33 @@ Kurallar: Her madde **adım → beklenen**. Sonuç: **[ ] geçti** veya **[ ] ka
 
 ---
 
+## 0. Betik (note9-kontrol)
+
+Mac:
+- `bash scripts/note9-kontrol.sh` (bilgi modu)
+- `bash scripts/note9-kontrol.sh --maske-testi`
+- `bash scripts/note9-kontrol.sh --log 5`
+- `bash scripts/note9-kontrol.sh --kur <apk>`
+
+Windows:
+- `scripts\\note9-kontrol.ps1` (bilgi modu)
+- `scripts\\note9-kontrol.ps1 -MaskeTesti`
+- `scripts\\note9-kontrol.ps1 -Log 5`
+- `scripts\\note9-kontrol.ps1 -Kur <apk>`
+
+Uyarı: log dosyasını paylaşmadan önce gözle kontrol edin; kişi adları maskelenmez (yalnız TCKN/VKN/e-posta/esas no maskelenir).
+
+---
+
 ## 1. Kurulum
 1. Eski sürüm kurulu Note 9'a yeni APK'yı `adb install -r` (veya dosya yöneticisi) ile kur → Beklenen: kurulum hatasız, uygulama ikonu aynı kalır. `[ ] geçti / [ ] kaldı` — not: ____
 2. Kurulumdan önce ve sonra Davalar sekmesindeki "dava dosyası" sayısı ile Süreler sekmesindeki açık süre sayısı not al; kurulumdan sonra aynı olmalı → Beklenen: veri kaybı yok (localStorage anahtarı `davaAjandasi.v1` korunur). `[ ] geçti / [ ] kaldı`
-3. Özet sekmesinde sürüm/şema: Veri sekmesinde "Son yedek"/geri yükleme ve tarayıcı konsolunda `window.__ajanda.S.schemaVersion` = 5; yedek JSON'da `"schemaVersion":5` → Beklenen: şema numarası görünür. `[ ] geçti / [ ] kaldı`
+3. Özet sekmesinde sürüm/şema: Veri sekmesinde "Son yedek"/geri yükleme ve tarayıcı konsolunda `window.__ajanda.S.schemaVersion` = `index.html` içindeki `SCHEMA_VERSION` değeri (yeni sürümde artabilir; yedek JSON'daki `schemaVersion` ile aynı olmalı) → Beklenen: şema numarası görünür ve yedekle eşleşir. `[ ] geçti / [ ] kaldı`
 
 ## 2. İzinler (reddetme senaryosu dahil)
 4. İlk açılışta takvim izni istenir → Reddedince: uygulama çökmez, "Takvim izni gerekli; Ayarlar'dan açın" benzeri mesaj + Veri sekmesine yönlendirme. `[ ] geçti / [ ] kaldı`
 5. Kişiler izni (okuma; E1 sonrası yazma) reddedilince: müvekkil eşleştirme devre dışı mesajı, uygulama çalışmaya devam eder. `[ ] geçti / [ ] kaldı`  *(Paket E1 birleşince yazma izni de test edilir)*
-6. Bildirim izni (POST_NOTIFICATIONS) reddedilince: 08:00 özeti ve süre bildirimleri sessizce atlanır, çökme yok. `[ ] geçti / [ ] kaldı`
+6. Bildirim izni: Android 10'da bildirim izni sorulmaz. Ayarlar > Uygulamalar > Dava Ajandası > Bildirimler kapatılınca: uygulama çökmez, 08:00 özeti gelmez, Veri sekmesinde "Bildirimler kapalı" benzeri uyarı görünür (yoksa 'kaldı' işaretle ve not düş). `[ ] geçti / [ ] kaldı`
 7. Klasör (SAF) bağlantısı reddedilince/iptal edilince: "Klasör seçilemedi" mesajı, Veri sekmesi açık kalır. `[ ] geçti / [ ] kaldı`
 
 ## 3. Ana sayfa / Özet

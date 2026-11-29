@@ -1,5 +1,5 @@
 # Note 9 kontrol betiği — Windows (adb). Yalnız okur; kurulum (-Kur) dışında telefonda hiçbir şey değiştirmez.
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Continue"
 
 $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $RepoRoot = Split-Path -Parent $ScriptDir
@@ -13,7 +13,7 @@ if (Test-Path $BuildGradle) {
     }
 }
 
-# Argüman ayrıştırma (-- ve - destekli)
+# Argüman ayrıştırma
 $Kur = ""
 $Log = 0
 $MaskeTesti = $false
@@ -31,34 +31,64 @@ while ($i -lt $argv.Count) {
     $i++
 }
 
-function Maskele {
+# esas/karar no maskeleme
+function Maskele2 {
     param([string]$Metin)
-    $Metin = [regex]::Replace($Metin, '\d{11}', '***********')
     $Metin = [regex]::Replace($Metin, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '***@***')
-    $Metin = [regex]::Replace($Metin, '\d{4}/\d+', '****/***')
+    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{11}([^0-9]|$)', '${1}***********${2}')
+    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{10}([^0-9]|$)', '${1}**********${2}')
+    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{4}/[0-9]+([^0-9]|$)', '${1}****/***${2}')
     return $Metin
+}
+
+# Use Maskele2 as the real one
+Set-Alias -Name MaskeleReal -Value Maskele2 2>$null | Out-Null
+
+function DoMaskele {
+    param([string]$Metin)
+    return (Maskele2 $Metin)
+}
+
+# --maske-testi: adb'den ÖNCE
+if ($MaskeTesti) {
+    $inLines = @(
+        'TCKN 12345678901 müvekkil',
+        'VKN 1234567890',
+        'Vergi No: 1234567890',
+        'sayi 123456789012 korunsun',
+        'mail: foo.bar@example.com',
+        'rakamli a1b2@c3.com',
+        'esas 2026/1234 E.',
+        'Karar 2025/77',
+        'tel 05321234567'
+    )
+    $exLines = @(
+        'TCKN *********** müvekkil',
+        'VKN **********',
+        'Vergi No: **********',
+        'sayi 123456789012 korunsun',
+        'mail: ***@***',
+        'rakamli ***@***',
+        'esas ****/*** E.',
+        'Karar ****/***',
+        'tel ***********'
+    )
+    $passed = 0
+    $total = $exLines.Count
+    for ($k = 0; $k -lt $total; $k++) {
+        $ac = DoMaskele $inLines[$k]
+        if ($ac -eq $exLines[$k]) { $passed++ }
+        else { Write-Host "KALDI: '$($exLines[$k])' != '$ac'" }
+    }
+    Write-Host "maske testi: $passed/$total"
+    if ($passed -ne $total) { exit 1 }
+    exit 0
 }
 
 # adb kontrolü
 if (-not (Get-Command adb -ErrorAction SilentlyContinue)) {
     Write-Host "adb bulunamadı. Windows için: platform-tools zip'ini indirip PATH'e ekleyin."
     exit 1
-}
-
-# maske-testi cihaz gerektirmez
-if ($MaskeTesti) {
-    $input = "TCKN 12345678901 müvekkil`nmail: foo.bar@example.com`nesas 2024/12345`nkarisik 12345678901 foo@bar.com 2023/99`n"
-    # satır satır karşılaştır
-    $inLines = @('TCKN 12345678901 müvekkil','mail: foo.bar@example.com','esas 2024/12345','karisik 12345678901 foo@bar.com 2023/99')
-    $exLines = @('TCKN *********** müvekkil','mail: ***@***','esas ****/***','karisik *********** ***@*** ****/***')
-    $acLines = $inLines | ForEach-Object { Maskele $_ }
-    $passed = 0
-    $total = $exLines.Count
-    for ($k = 0; $k -lt $total; $k++) {
-        if ($acLines[$k] -eq $exLines[$k]) { $passed++ }
-    }
-    Write-Host "maske testi: $passed/$total"
-    exit 0
 }
 
 # cihaz kontrolü
@@ -68,15 +98,25 @@ if ($state -ne 'device') {
     exit 1
 }
 
-$RequiredPerms = @('READ_CALENDAR','READ_CONTACTS','POST_NOTIFICATIONS')
+$Sdk = 0
+try { $Sdk = [int](adb shell getprop ro.build.version.sdk 2>$null) } catch { $Sdk = 0 }
+
+$RequiredBase = @('READ_CALENDAR','READ_CONTACTS')
 
 function IstinEksik {
     param([string]$Dump)
     $missing = @()
-    foreach ($p in $RequiredPerms) {
-        if ($Dump -notmatch $p) { $missing += $p; continue }
+    foreach ($p in $RequiredBase) {
         $line = ($Dump -split "`n" | Where-Object { $_ -match $p } | Select-Object -First 1)
-        if ($line -match 'granted=false|DENIED') { $missing += $p }
+        if ($line -match 'granted=false|DENIED' -or [string]::IsNullOrEmpty($line)) {
+            if ($line -match 'granted=true|granted: true') { } else { $missing += $p }
+        }
+    }
+    if ($Sdk -ge 33) {
+        $line = ($Dump -split "`n" | Where-Object { $_ -match 'POST_NOTIFICATIONS' } | Select-Object -First 1)
+        if ($line -match 'granted=false|DENIED' -or [string]::IsNullOrEmpty($line)) {
+            if ($line -notmatch 'granted=true|granted: true') { $missing += 'POST_NOTIFICATIONS' }
+        }
     }
     if ($missing.Count -eq 0) { return "yok" }
     return ($missing -join ' ')
@@ -100,20 +140,34 @@ if ($Kur -ne "") {
 # --Log
 if ($Log -gt 0) {
     $out = Join-Path ([Environment]::GetFolderPath('Desktop')) ("note9-kontrol-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".txt")
-    Write-Host "$Log dakika logcat toplanıyor..."
-    $raw = "$out.raw"
-    # timeout via Start-Process? Use a job with sleep
-    $proc = Start-Process -FilePath "adb" -ArgumentList "logcat","-v","threadtime" -RedirectStandardOutput $raw -PassThru -NoNewWindow
+    Write-Host "Zaman aşımı yöntemi: Start-Process + Wait/Stop"
+    $rawOut = "$out.tmp"
+    $proc = Start-Process -FilePath "adb" -ArgumentList "logcat","-v","threadtime" -RedirectStandardOutput $rawOut -PassThru -NoNewWindow
     Start-Sleep -Seconds ($Log * 60)
     Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
-    $filtered = (Get-Content $raw -ErrorAction SilentlyContinue | Where-Object { $_ -match "$Package|chromium|Capacitor|AndroidRuntime" })
-    $masked = $filtered | ForEach-Object { Maskele $_ }
+    if (Test-Path $rawOut) {
+        $size = (Get-Item $rawOut).Length
+        if ($size -eq 0) {
+            Remove-Item $rawOut -ErrorAction SilentlyContinue
+            Write-Host "Log toplanamadı: adb logcat çıktı üretmedi."
+            exit 1
+        }
+    } else {
+        Write-Host "Log toplanamadı: adb logcat çıktı üretmedi."
+        exit 1
+    }
+    $filtered = (Get-Content $rawOut -ErrorAction SilentlyContinue | Where-Object { $_ -match "$Package|chromium|Capacitor|AndroidRuntime" })
+    Remove-Item $rawOut -ErrorAction SilentlyContinue
+    $masked = $filtered | ForEach-Object { DoMaskele $_ }
+    if ($masked.Count -eq 0) {
+        Write-Host "Uygulamaya ait log satırı yok (uygulama açık mıydı?)"
+        exit 0
+    }
     $masked | Set-Content -Path $out -Encoding UTF8
-    Remove-Item $raw -ErrorAction SilentlyContinue
     $crashes = ($masked | Where-Object { $_ -match "Process:.*$Package" }).Count
     $jserrs = ($masked | Where-Object { $_ -match 'chromium.*(error|exception)|Uncaught|JS error' }).Count
     Write-Host "Log kaydedildi: $out"
-    $masked | Select-Object -First 20 | ForEach-Object { Write-Host $_ }
+    $masked | Select-Object -First 10 | ForEach-Object { Write-Host $_ }
     Write-Host "---- özet ----"
     Write-Host "Çöküş: $crashes · JS hatası: $jserrs · (PSS ve izin için argümansız çalıştırın)"
     exit 0
@@ -124,6 +178,7 @@ Write-Host "=== Cihaz Bilgisi ==="
 Write-Host "Seri no: $(adb get-serialno 2>$null)"
 Write-Host "Model: $(adb shell getprop ro.product.model 2>$null)"
 Write-Host "Android sürümü: $(adb shell getprop ro.build.version.release 2>$null)"
+Write-Host "SDK: $Sdk"
 
 Write-Host "=== WebView / Chrome ==="
 foreach ($pkg in @('com.google.android.webview','com.android.chrome')) {
@@ -143,6 +198,9 @@ Write-Host "versionCode: $vc"
 Write-Host "Verilen izinler:"
 $dump -split "`n" | Where-Object { $_ -match 'android\.permission\.' } | ForEach-Object { Write-Host "  $_" }
 $missing = IstinEksik $dump
+if ($Sdk -lt 33) {
+    Write-Host "POST_NOTIFICATIONS: bu Android sürümünde yok (bildirim izni gerekmez)"
+}
 Write-Host "İzin eksik: $missing"
 
 Write-Host "=== Bellek (PSS) ==="
