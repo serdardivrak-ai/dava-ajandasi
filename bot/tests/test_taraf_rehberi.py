@@ -258,3 +258,25 @@ class ArsivListesiKucukEksiklikTestleri(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 tr.oku_arsiv_listesi(Path(tmp) / "YOK.tsv")
         self.assertEqual(tr.oku_arsiv_listesi(None), {})
+
+
+class KimlikDosyaYokTestleri(unittest.TestCase):
+    """Küçük eksiklik: `--kimlik` verilen ama dosya yoksa rc=2, çıktı korunur; `oku_kimlik(None)->{}`, yok→FileNotFoundError."""
+
+    def test_kimlik_dosya_yoksa_rc2_ve_onceki_cikti_korunur(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler = d / "otomatik-sureler.json"
+            sureler.write_text(json.dumps(_sureler_fixture(), ensure_ascii=False), encoding="utf-8")
+            cikti = d / "dava-taraflari.csv"
+            cikti.write_text("ONCEKI-ICERIK\n", encoding="utf-8")
+            rc = tr.main(["--sureler", str(sureler), "--cikti", str(cikti),
+                          "--kimlik", str(d / "YOK-kimlik.tsv"), "--tarih", BUGUN])
+            self.assertEqual(rc, 2)
+            self.assertEqual(cikti.read_text(encoding="utf-8"), "ONCEKI-ICERIK\n")
+
+    def test_oku_kimlik_none_ve_yok(self) -> None:
+        self.assertEqual(tr.oku_kimlik(None), {})
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                tr.oku_kimlik(Path(tmp) / "YOK.tsv")
