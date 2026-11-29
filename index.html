@@ -209,6 +209,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
   <div class="row mt" style="margin-bottom:10px">
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="clientShowArsiv"> Arşivi göster</label>
     <span class="note" id="clientDurumOzet"></span>
+    <button class="btn ghost sm" id="rehberIsleBtn" type="button">Rehbere işle</button>
   </div>
   <div class="row" style="margin-bottom:10px">
     <input id="clientQ" placeholder="Müvekkil adı, telefon, e-posta, vekâletname ara" style="flex:1;min-width:200px">
@@ -448,6 +449,7 @@ function ensureSettingsDefaults(s){
   }
   if(!Array.isArray(s.settings.calendarIds))s.settings.calendarIds=[];
   if(!Array.isArray(s.settings.team))s.settings.team=[];
+  if(!Array.isArray(s.settings.rehberGunlugu))s.settings.rehberGunlugu=[]; // E1b madde 9: geri alma günlüğü (yedeğe dahil)
   s.settings.team=s.settings.team
     .filter(m=>m&&String(m.email||'').trim())
     .map(m=>({name:String(m.name||m.email||'').trim(),email:String(m.email||'').trim()}));
@@ -5608,6 +5610,7 @@ if(typeof window.addEventListener==='function')window.addEventListener('scroll',
   }
 },{passive:true});
 if($('#clientAddBtn'))$('#clientAddBtn').onclick=()=>openClient(null);
+if($('#rehberIsleBtn'))$('#rehberIsleBtn').onclick=()=>openRehberIsle();
 if($('#noteQ'))$('#noteQ').oninput=renderNotlar;
 function voiceAudioExt(mime,fileName){
   const fn=String(fileName||'').toLowerCase();
