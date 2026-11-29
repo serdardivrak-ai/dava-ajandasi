@@ -22,8 +22,9 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Yerel köprü eklentisi: kurulu uygulamaları paket adıyla açar, etiketini okur ve yalnız https
- * adreslerini dış tarayıcıda açar. Ağ isteği yapmaz; yeni üçüncü taraf bağımlılık eklemez.
+ * Yerel köprü eklentisi: kurulu uygulamaları paket adıyla açar, etiketini okur, https adreslerini
+ * uygulama içi görüntüleyicide (openSource) veya gerektiğinde dış tarayıcıda (openUrl) açar.
+ * Ağ isteği yapmaz; yeni üçüncü taraf bağımlılık eklemez.
  */
 @CapacitorPlugin(name = "AppLauncher")
 public class AppLauncherPlugin extends Plugin {
@@ -100,6 +101,29 @@ public class AppLauncherPlugin extends Plugin {
             call.resolve(ret);
         } catch (ActivityNotFoundException ex) {
             call.reject("Uygulama açılamadı.", ex);
+        }
+    }
+
+    /** Uygulama içi güvenli görüntüleyicide https bağlantısı açar; ana ekran kapanmaz. */
+    @PluginMethod
+    public void openSource(PluginCall call) {
+        String url = call.getString("url", "");
+        String clean = url == null ? "" : url.trim();
+        Uri uri = clean.isEmpty() ? null : Uri.parse(clean);
+        if (uri == null || !"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getHost().isEmpty()) {
+            call.reject("Yalnız https:// adresleri açılabilir.");
+            return;
+        }
+        try {
+            Intent intent = new Intent(getActivity(), SourceViewerActivity.class);
+            intent.putExtra(SourceViewerActivity.EXTRA_URL, clean);
+            getActivity().startActivity(intent);
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("yerel", true);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Bağlantı uygulama içinde açılamadı.", ex);
         }
     }
 

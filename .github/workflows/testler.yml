@@ -36,7 +36,7 @@ jobs:
         run: python -I -m unittest discover -s bot/tests
       - name: Ek testler (dosya varsa)
         run: |
-          for f in tests/kontrast-testi.mjs tests/dugme-taramasi.mjs tests/rehber-eklentisi-testi.mjs; do
+          for f in tests/kontrast-testi.mjs tests/dugme-taramasi.mjs tests/rehber-eklentisi-testi.mjs tests/bot-paneli-testi.mjs; do
             if [ -f "$f" ]; then
               node "$f"
             fi

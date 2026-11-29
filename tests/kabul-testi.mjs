@@ -2211,6 +2211,32 @@ sayfa.on('pageerror', e => _errs.push(e.message));
   kontrol('Kaynağı aç: dış açıcıya gider, sayfa değişmez', r.hasBtn && r.opened === 'https://mail.google.com/mail/?view=cm' && !r.hrefChanged && r.btnCount === 0, JSON.stringify(r));
 }
 
+// 3b) Yerel açıcı varsa uygulama içi görüntüleyici tercih edilir (dış açıcı çağrılmaz)
+{
+  _errs.length = 0;
+  const r = await sayfa.evaluate(async () => {
+    localStorage.clear();
+    const A = window.__ajanda, S = A.S;
+    S.items.length = 0; for (const k in S.cases) delete S.cases[k];
+    S.cases['ck2'] = { court: 'M', no: '2026/2', parties: [], otherParties: [], actions: [] };
+    const url = 'https://mail.google.com/mail/u/0/#all/örnek';
+    S.items.push({ id: 'i4', type: 'sure', date: '2027-01-02', title: 'T', court: 'M', no: '2026/2', caseKey: 'ck2', otomatik: true, durum: 'hesaplandi', kaynakBaglanti: url, done: false });
+    window.__kaynakCagri = { yerel: 0, dis: 0 };
+    window.Capacitor = { Plugins: { AppLauncher: {
+      openSource: async ({ url }) => { window.__kaynakCagri.yerel++; window.__kaynakCagri.url = url; return { ok: true, yerel: true }; },
+      openUrl: async ({ url }) => { window.__kaynakCagri.dis++; return { ok: true }; }
+    } } };
+    A.setView('sureler');
+    const btn = document.querySelector('#sureList button[data-src]');
+    if (btn) btn.click();
+    await new Promise(r => setTimeout(r, 50));
+    return { hasBtn: Boolean(btn), cagri: window.__kaynakCagri };
+  });
+  kontrol('Kaynağı aç: yerel görüntüleyici önce gelir, dış açıcı çağrılmaz',
+    r.hasBtn && r.cagri.yerel === 1 && r.cagri.dis === 0 && r.cagri.url === 'https://mail.google.com/mail/u/0/#all/örnek' && _errs.length === 0,
+    JSON.stringify(r) + ' hata=' + _errs.length);
+}
+
 // 4) 412px: .what sütunu dar kalmaz
 {
   _errs.length = 0;

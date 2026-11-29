@@ -389,12 +389,26 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
         <div class="note" id="botRefreshNote">Bilgisayardaki botların son durumunu Ajanda verisi klasöründen okur.</div>
       </div>
     </div>
+    <details class="mt" id="botSetupYardim">
+      <summary>Nasıl çalışır / kurulum</summary>
+      <div class="note mt">Telefondaki düğmeler Ajanda verisi klasörüne bir istek dosyası yazar; PC'deki gözetmen dosyayı okur ve sonucu <code>bot-durum.json</code> içine yazar.</div>
+      <div class="note">1) Veri sekmesinden Ajanda verisi klasörünü bağlayın. 2) PC'de <code>ADA-HUKUK-BOT-GOZETMENI-5DK</code> görevini kurulu tutun. 3) Buradan durumu okuyun; istekler 5 dk içinde işlenir.</div>
+      <div class="note">Dosyalar: <code>bot-istek-*.json</code> (isteğiniz), <code>bot-durum.json</code> (PC'nin yanıtı).</div>
+    </details>
     <div class="grid mt" id="botStatusList"></div>
   </div>
   <div class="card mt">
     <div class="row" style="justify-content:space-between;align-items:center">
-      <div><b>🧠 Son YZ Komutları (Geri Alınabilir)</b><div class="note">YZ'nin (sesli asistan, Claude, ses notu eşleştirme) ajandada yaptığı değişiklikler. Geri Al, o değişikliği siler veya eski hâline döndürür.</div></div>
+      <div>
+        <b>🧠 Son YZ Komutları (Geri Alınabilir)</b>
+        <div class="note" id="yzCommandMeta">Henüz kayıt yok.</div>
+      </div>
+      <div class="row" style="gap:6px">
+        <button type="button" class="btn ghost sm" data-cmd-filter="all">Tümü</button>
+        <button type="button" class="btn ghost sm" data-cmd-filter="undo">Geri alınabilir</button>
+      </div>
     </div>
+    <div class="note mt">YZ'nin (sesli asistan, Claude, ses notu eşleştirme) ajandada yaptığı değişiklikler. Geri Al, o değişikliği siler veya eski hâline döndürür.</div>
     <div class="mt" id="yzCommandList"></div>
   </div>
 </section>
@@ -3941,12 +3955,19 @@ async function copyEsasNo(court,no){
 }
 async function openBridgeUrl(url){
   if(!isHttpsUrl(url))throw new Error('Bağlantı açılamadı');
+  const temiz=String(url).trim();
   const launcher=getLauncherPlugin();
+  // Yerel eklenti varsa bağlantı uygulama içindeki güvenli görüntüleyicide açılır;
+  // bu, harici uygulamaya geçerken ana ekranın kapanmasını önler.
+  if(launcher && typeof launcher.openSource==='function'){
+    try{return await launcher.openSource({url:temiz});}
+    catch(e){/* eski sürüm veya açıcı hatası: dış tarayıcıya düş */}
+  }
   if(launcher && typeof launcher.openUrl==='function'){
-    try{return await launcher.openUrl({url:String(url).trim()});}
+    try{return await launcher.openUrl({url:temiz});}
     catch(e){throw new Error('Bağlantı açılamadı');}
   }
-  try{window.open(String(url).trim(),'_blank','noopener');return {ok:true};}
+  try{window.open(temiz,'_blank','noopener');return {ok:true};}
   catch(e){throw new Error('Bağlantı açılamadı');}
 }
 async function launchBridge(key,court,no){
@@ -6180,6 +6201,7 @@ const BOT_ISTEK_ZAMAN_ASIMI_MS=15*60*1000;
 const BOT_ISTEK_TAMAM_SONUC=20;
 let botStatusCache=null;
 let botStatusReason='no-folder';
+let botCmdFilter='all';
 let botSyncing=false;
 let botAppListenerBound=false;
 let botAppActive=true;
@@ -6229,11 +6251,11 @@ function botGoreliSure(deger){
   return Math.floor(st/24)+' gün önce';
 }
 function botPasifNedeni(){
-  if(!botFolderBagliMi())return {tip:'klasor-yok',metin:'Ajanda verisi klasörü bağlı değil.'};
-  if(botStatusReason==='bad-json')return {tip:'bozuk',metin:'Durum dosyası bozuk, PC bir sonraki turda yeniden yazacak.'};
-  if(!botStatusCache)return {tip:'dosya-yok',metin:"PC gözetmeni hiç çalışmamış: istek bırakılsa da işlenmez. Bilgisayarda 'ADA-HUKUK-BOT-GOZETMENI-5DK' görevinin kurulu olması gerekir."};
+  if(!botFolderBagliMi())return {tip:'klasor-yok',kisa:'Klasör bağlı değil.',metin:'Ajanda verisi klasörü bağlı değil.'};
+  if(botStatusReason==='bad-json')return {tip:'bozuk',kisa:'Durum dosyası bozuk.',metin:'Durum dosyası bozuk, PC bir sonraki turda yeniden yazacak.'};
+  if(!botStatusCache)return {tip:'dosya-yok',kisa:'Gözetmen durumu yok.',metin:"PC gözetmeni hiç çalışmamış: istek bırakılsa da işlenmez. Bilgisayarda 'ADA-HUKUK-BOT-GOZETMENI-5DK' görevinin kurulu olması gerekir."};
   if(!botGozetmeniCalisiyorMu()){
-    return {tip:'eski',metin:'PC '+botSaat(botSonGuncelleme())+'\'den beri yanıt vermiyor (ADA-HUKUK kapalı olabilir). İstek bırakılsa da PC açılana kadar işlenmez.'};
+    return {tip:'eski',kisa:'PC yanıt vermiyor.',metin:'PC '+botSaat(botSonGuncelleme())+'\'den beri yanıt vermiyor (ADA-HUKUK kapalı olabilir). İstek bırakılsa da PC açılana kadar işlenmez.'};
   }
   return null;
 }
@@ -6377,8 +6399,9 @@ function botEylemHtml(key,ey,spec,pasif,paused){
   else if(ey==='duraklat')not=spec.pauseNot;
   else not='Botu yeniden otomatik çalışmaya alır.';
   const bekleyen=botBekleyenIstekler.find(b=>b.bot===key&&b.eylem===ey&&!b.timedOut);
-  const disabled=Boolean(pasif||bekleyen);
-  const neden=bekleyen?('İstek bekliyor ('+botSaat(bekleyen.zaman)+'\'de bırakıldı).'):(pasif?pasif.metin:'');
+  // Klasör bağlıysa istek bırakılabilir; PC yanıt vermiyorsa uyarı gösterilir ama düğme kilitlenmez.
+  const disabled=Boolean(pasif&&pasif.tip==='klasor-yok')||Boolean(bekleyen);
+  const neden=bekleyen?('İstek bekliyor ('+botSaat(bekleyen.zaman)+'\'de bırakıldı).'):(pasif?pasif.kisa:'');
   return '<div class="bot-action"><button type="button" class="btn ghost sm" data-bot="'+key+'" data-eylem="'+ey+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>'
     +'<div class="note">'+esc(not)+'</div>'
     +(neden?'<div class="note">'+esc(neden)+'</div>':'')
@@ -6434,7 +6457,11 @@ function renderBotlarFromCache(){
   if(eskiEl)eskiEl.innerHTML=botEskiIstekHtml();
   if(metaEl){
     const son=botSonGuncelleme();
-    metaEl.textContent=son?('Son gözetmen güncellemesi: '+son):'Durum dosyası (bot-durum.json) henüz okunmadı.';
+    if(pasif&&pasif.tip==='klasor-yok')metaEl.textContent='🔴 Ajanda verisi klasörü bağlı değil — botlar kullanılamaz.';
+    else if(pasif&&pasif.tip==='dosya-yok')metaEl.textContent='🟠 Kurulum gerekli — PC gözetmeni bu klasöre durum yazmadı.';
+    else if(pasif&&pasif.tip==='bozuk')metaEl.textContent='🟠 Durum dosyası bozuk — PC bir sonraki turda düzeltecek.';
+    else if(pasif&&pasif.tip==='eski')metaEl.textContent='🟠 PC yanıt vermiyor — son durum '+botSaat(son)+'. İstek yine bırakabilirsiniz.';
+    else metaEl.textContent='🟢 PC bağlı · son durum '+botSaat(son);
   }
   listEl.innerHTML=Object.entries(BOT_WHITELIST).map(([key,spec])=>{
     const st=botsData[key]||{};
@@ -6443,7 +6470,9 @@ function renderBotlarFromCache(){
     const paused=st.duraklatildi===true||st.durum==='duraklatildi';
     const badge=bekleyen?'🕓 İstek bekliyor':zamanAsimi?'⌛ İstek zaman aşımı'
       :paused?'⏸ Duraklatıldı':st.durum==='hata'?'🔴 Son çalışma hatalı'
-      :st.durum==='calisiyor'?'🟢 Çalışıyor':'⚪ Boşta';
+      :st.durum==='calisiyor'?'🟢 Çalışıyor'
+      :pasif&&pasif.tip==='klasor-yok'?'🔴 Klasör yok'
+      :pasif?'🟠 PC yanıt vermiyor':'⚪ Boşta';
     const sonCalisma=st.sonCalisma?botKisaTarih(st.sonCalisma)+' ('+botGoreliSure(st.sonCalisma)+')':'bilinmiyor';
     const sr=botIstekSonuclari[key];
     const sonSatir=sr
@@ -6455,6 +6484,7 @@ function renderBotlarFromCache(){
       +'<div class="row" style="justify-content:space-between"><b>'+esc(spec.ad)+'</b><span>'+esc(badge)+'</span></div>'
       +'<div class="note mt">'+esc(spec.neYapar)+'</div>'
       +'<div class="note">Son çalışma: '+esc(sonCalisma)+'</div>'
+      +(pasif?'<div class="note">'+esc(pasif.metin)+'</div>':'')
       +(paused?'<div class="note" style="color:#a86600">⏸ Duraklatıldı</div>':'')
       +(st.sonOzet?'<div class="note">'+esc(st.sonOzet)+'</div>':'')
       +(st.sonHata?'<div class="note" style="color:var(--red)">Son hata: '+esc(st.sonHata)+'</div>':'')
@@ -6472,7 +6502,8 @@ function renderBotlarFromCache(){
       if(r.ok){
         botBekleyenIstekler.push({id:String((r.payload&&r.payload.id)||''),bot:key,eylem:ey,dosya:r.fileName,zaman:(r.payload&&r.payload.olusturma)||new Date().toISOString()});
         botBekleyenKaydet();
-        showToast('İstek PC\'ye bırakıldı. PC 5 dk içinde alacak.');
+        const uyar=botPasifNedeni();
+        showToast('İstek PC\'ye bırakıldı. PC 5 dk içinde alacak.'+(uyar?' Not: '+uyar.kisa:''));
         baslatBotPolling();
       }else{
         const mesaj='İstek bırakılamadı: '+r.err;
@@ -6512,18 +6543,28 @@ function renderBotlarFromCache(){
       });
     };
   });
-  const log=Array.isArray(S.commandLog)?S.commandLog.slice(0,50):[];
-  if(!log.length){
-    cmdEl.innerHTML='<div class="note">Henüz işlenmiş YZ komutu yok.</div>';
+  const log=(Array.isArray(S.commandLog)?S.commandLog:[]).slice(0,50);
+  const geriAlinabilir=entry=>Boolean(entry&&entry.undoPayload&&entry.undoPayload.kind)&&!entry.undone;
+  const sayi=log.filter(geriAlinabilir).length;
+  const cmdMeta=$('#yzCommandMeta');
+  if(cmdMeta)cmdMeta.textContent=log.length?(log.length+' komut · '+sayi+' geri alınabilir'):'Henüz kayıt yok — sesli asistan veya Claude ile yapılan değişiklikler burada görünür.';
+  document.querySelectorAll('[data-cmd-filter]').forEach(btn=>{
+    btn.onclick=()=>{botCmdFilter=btn.dataset.cmdFilter==='undo'?'undo':'all';renderBotlarFromCache();};
+  });
+  const gosterilecek=botCmdFilter==='undo'?log.filter(geriAlinabilir):log;
+  if(!gosterilecek.length){
+    cmdEl.innerHTML='<div class="note">'+esc(botCmdFilter==='undo'?'Geri alınabilir komut yok.':'Henüz işlenmiş YZ komutu yok.')+'</div>'
+      +'<button type="button" class="btn ghost sm mt" data-yz-notlar-git>Notlara git</button>';
+    const git=cmdEl.querySelector('[data-yz-notlar-git]');
+    if(git)git.onclick=()=>setView('notlar');
   }else{
-    cmdEl.innerHTML=log.map(entry=>{
+    cmdEl.innerHTML=gosterilecek.map(entry=>{
       const ozet=String(entry.ozet||BOT_ISLEM_LABELS[entry.islem]||entry.islem||'komut');
       const kaynak=BOT_KAYNAK_LABELS[entry.kaynak]||String(entry.kaynak||'—');
       const tarih=botKisaTarih(entry.ts||entry.appliedAt||'');
-      const geriAlinabilir=Boolean(entry.undoPayload&&entry.undoPayload.kind)&&!entry.undone;
       return '<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">'
         +'<div><b>'+esc(ozet)+'</b> <span class="note">('+esc(kaynak)+' · '+esc(tarih)+')</span>'+(entry.undone?' <span class="note">[Geri alındı]</span>':'')+'</div>'
-        +(geriAlinabilir?'<button type="button" class="btn ghost sm" data-undo-cmd="'+esc(entry.id)+'">Geri Al</button>':'')
+        +(geriAlinabilir(entry)?'<button type="button" class="btn ghost sm" data-undo-cmd="'+esc(entry.id)+'">Geri Al</button>':'')
         +'</div>';
     }).join('');
     cmdEl.querySelectorAll('[data-undo-cmd]').forEach(b=>{
