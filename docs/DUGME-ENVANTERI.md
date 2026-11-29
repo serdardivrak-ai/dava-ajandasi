@@ -4,27 +4,27 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 
 Ölçüt: görünür/etkin her `button`, tıklanabilir `[data-*]` öğesi, `a.btn` ve `summary` tıklandıktan sonra 1,5 sn içinde DOM değişimi, toast, pencere açılıp kapanması, taklit eklenti çağrısı, form `change` olayı veya intent olmalı; konsol hatası / yakalanmamış Promise reddi BOZUK sayılır. Yıkıcı düğmelerde onay penceresi doğrulanıp onaylanır.
 
-**Özet:** 380 tıklama, 380 ÇALIŞIYOR, 0 BOZUK.
+**Özet:** 362 tıklama, 362 ÇALIŞIYOR, 0 BOZUK.
 
-## Senaryo A — bütün eklentiler bağlı ve izinli — 135 öğe, 0 BOZUK
+## Senaryo A — bütün eklentiler bağlı ve izinli — 129 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
-| ozet | 4dava dosyası | `button[data-view="davalar"]` | A | ÇALIŞIYOR | - |
+| ozet | 4dava dosyası | `button[data-dava-tab="aktif"]` | A | ÇALIŞIYOR | - |
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | A | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | A | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | A | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx1zqci70ij5v"]` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zqci7vquk5"]` | A | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx22z070w79g6"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx22z070x0wqb"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zqci70ij5v"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx22z070w79g6"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zqci7z8fmu"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx22z0707rm80"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | A | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zqci7v6gxs"]` | A | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx22z070v5e5a"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | A | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zqci72m2gd"]` | A | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx22z070m2zoa"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | A | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | A | ÇALIŞIYOR | - |
@@ -71,31 +71,25 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | takvim | 4Bilirkişi raporuna itiraz | `div[data-day="2026-12-04"]` | A | ÇALIŞIYOR | - |
 | takvim | 5 | `div[data-day="2026-12-05"]` | A | ÇALIŞIYOR | - |
 | takvim | 6 | `div[data-day="2026-12-06"]` | A | ÇALIŞIYOR | - |
-| davalar | Örnek 3. Asliye Hukuk Mahkemesi E. 2025/101 · HUKUK Sonraki: 29 Kas Pa | `div[data-case="örnek 3. asliye hukuk mahkemesi\|2025/101"]` | A | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| davalar | Örnek 7. Asliye Ceza Mahkemesi E. 2026/55 · CEZA Sonraki: 1 Ara Sal 09 | `div[data-case="örnek 7. asliye ceza mahkemesi\|2026/55"]` | A | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| davalar | Örnek 2. İş Mahkemesi E. 2026/12 · HUKUK Sonraki: 1 Ara Sal 10:00 Ön i | `div[data-case="örnek 2. iş mahkemesi\|2026/12"]` | A | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| davalar | Örnek 1. Sulh Hukuk Mahkemesi E. 2026/9 · HUKUK Sonraki: 11 Ara Cum 14 | `div[data-case="örnek 1. sulh hukuk mahkemesi\|2026/9"]` | A | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
+| davalar | Aktif (4) | `#caseTabAktif` | A | ÇALIŞIYOR | - |
+| davalar | Arşiv (0) | `#caseTabArsiv` | A | ÇALIŞIYOR | - |
 | muvekkiller | + Yeni müvekkil | `#clientAddBtn` | A | ÇALIŞIYOR | - |
 | muvekkiller / #dlg | Kaydet | `#clSave` | A | ÇALIŞIYOR | - |
 | notlar | + Yeni not (.md) | `#noteAddBtn` | A | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | A | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | A | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | A | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx1zsozz3k33j"]` | A | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx2315q8hr671"]` | A | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | A | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx1zsozz3k33j"]` | A | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx2315q8hr671"]` | A | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | A | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx1zsvzt28sr6"]` | A | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx231cq1d4oh5"]` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | A | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | A | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx1zsvztdrwku"]` | A | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx231cq1d3wea"]` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | A | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | A | ÇALIŞIYOR | - |
@@ -146,25 +140,25 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 
-## Senaryo B — eklentiler var, Ajanda verisi klasörü bağlı değil — 127 öğe, 0 BOZUK
+## Senaryo B — eklentiler var, Ajanda verisi klasörü bağlı değil — 121 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
-| ozet | 4dava dosyası | `button[data-view="davalar"]` | B | ÇALIŞIYOR | - |
+| ozet | 4dava dosyası | `button[data-dava-tab="aktif"]` | B | ÇALIŞIYOR | - |
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | B | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | B | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | B | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx1zur7zrvzx4"]` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zur7zgubn1"]` | B | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx23381fo3q11"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx23381fvzgu3"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zur7zrvzx4"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx23381fo3q11"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zur7z1ljfx"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx23381f50wuz"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | B | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zur7zdjfxp"]` | B | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx23381fz0fdr"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | B | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zur7zhi7nc"]` | B | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx23381f5eec9"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | B | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | B | ÇALIŞIYOR | - |
@@ -211,31 +205,25 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | takvim | 4Bilirkişi raporuna itiraz | `div[data-day="2026-12-04"]` | B | ÇALIŞIYOR | - |
 | takvim | 5 | `div[data-day="2026-12-05"]` | B | ÇALIŞIYOR | - |
 | takvim | 6 | `div[data-day="2026-12-06"]` | B | ÇALIŞIYOR | - |
-| davalar | Örnek 3. Asliye Hukuk Mahkemesi E. 2025/101 · HUKUK Sonraki: 29 Kas Pa | `div[data-case="örnek 3. asliye hukuk mahkemesi\|2025/101"]` | B | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| davalar | Örnek 7. Asliye Ceza Mahkemesi E. 2026/55 · CEZA Sonraki: 1 Ara Sal 09 | `div[data-case="örnek 7. asliye ceza mahkemesi\|2026/55"]` | B | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| davalar | Örnek 2. İş Mahkemesi E. 2026/12 · HUKUK Sonraki: 1 Ara Sal 10:00 Ön i | `div[data-case="örnek 2. iş mahkemesi\|2026/12"]` | B | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| davalar | Örnek 1. Sulh Hukuk Mahkemesi E. 2026/9 · HUKUK Sonraki: 11 Ara Cum 14 | `div[data-case="örnek 1. sulh hukuk mahkemesi\|2026/9"]` | B | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
+| davalar | Aktif (4) | `#caseTabAktif` | B | ÇALIŞIYOR | - |
+| davalar | Arşiv (0) | `#caseTabArsiv` | B | ÇALIŞIYOR | - |
 | muvekkiller | + Yeni müvekkil | `#clientAddBtn` | B | ÇALIŞIYOR | - |
 | muvekkiller / #dlg | Kaydet | `#clSave` | B | ÇALIŞIYOR | - |
 | notlar | + Yeni not (.md) | `#noteAddBtn` | B | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | B | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | B | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | B | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx1zx3wavse9v"]` | B | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx235dklrla0b"]` | B | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | B | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx1zx3wavse9v"]` | B | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx235dklrla0b"]` | B | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | B | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx1zxawmkk3jb"]` | B | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx235kkfpf8kg"]` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | B | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | B | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx1zxawm38xqz"]` | B | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx235kkf985h7"]` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | B | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | B | ÇALIŞIYOR | - |
@@ -278,25 +266,25 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 
-## Senaryo C — düz tarayıcı (yerel eklenti yok) — 118 öğe, 0 BOZUK
+## Senaryo C — düz tarayıcı (yerel eklenti yok) — 112 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
-| ozet | 4dava dosyası | `button[data-view="davalar"]` | C | ÇALIŞIYOR | - |
+| ozet | 4dava dosyası | `button[data-dava-tab="aktif"]` | C | ÇALIŞIYOR | - |
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | C | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | C | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | C | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx1zywzsb4fsw"]` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zywzs92lxf"]` | C | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx2376jo6pq84"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx2376joisw6m"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zywzsb4fsw"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx2376jo6pq84"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx1zywzs0uht7"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx2376jooftsn"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | C | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zywzsmqllb"]` | C | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx2376jo0qk3l"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | C | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx1zywzsjt6c7"]` | C | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx2376jou9yze"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | C | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | C | ÇALIŞIYOR | - |
@@ -343,31 +331,25 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | takvim | 4Bilirkişi raporuna itiraz | `div[data-day="2026-12-04"]` | C | ÇALIŞIYOR | - |
 | takvim | 5 | `div[data-day="2026-12-05"]` | C | ÇALIŞIYOR | - |
 | takvim | 6 | `div[data-day="2026-12-06"]` | C | ÇALIŞIYOR | - |
-| davalar | Örnek 3. Asliye Hukuk Mahkemesi E. 2025/101 · HUKUK Sonraki: 29 Kas Pa | `div[data-case="örnek 3. asliye hukuk mahkemesi\|2025/101"]` | C | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| davalar | Örnek 7. Asliye Ceza Mahkemesi E. 2026/55 · CEZA Sonraki: 1 Ara Sal 09 | `div[data-case="örnek 7. asliye ceza mahkemesi\|2026/55"]` | C | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| davalar | Örnek 2. İş Mahkemesi E. 2026/12 · HUKUK Sonraki: 1 Ara Sal 10:00 Ön i | `div[data-case="örnek 2. iş mahkemesi\|2026/12"]` | C | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| davalar | Örnek 1. Sulh Hukuk Mahkemesi E. 2026/9 · HUKUK Sonraki: 11 Ara Cum 14 | `div[data-case="örnek 1. sulh hukuk mahkemesi\|2026/9"]` | C | ÇALIŞIYOR | - |
-| davalar / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
+| davalar | Aktif (4) | `#caseTabAktif` | C | ÇALIŞIYOR | - |
+| davalar | Arşiv (0) | `#caseTabArsiv` | C | ÇALIŞIYOR | - |
 | muvekkiller | + Yeni müvekkil | `#clientAddBtn` | C | ÇALIŞIYOR | - |
 | muvekkiller / #dlg | Kaydet | `#clSave` | C | ÇALIŞIYOR | - |
 | notlar | + Yeni not (.md) | `#noteAddBtn` | C | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | C | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | C | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | C | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx2019lxghwgy"]` | C | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx239c1lso9d7"]` | C | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | C | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx2019lxghwgy"]` | C | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx239c1lso9d7"]` | C | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | C | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx201glzam5kz"]` | C | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx239j1i9o4g7"]` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | C | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | C | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx201glziol0s"]` | C | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx239j1iw1il0"]` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | veri | İçe aktarma raporu ▸ | `summary` | C | ÇALIŞIYOR | - |
 | veri | İçe aktarma raporu ▾ | `summary` | C | ÇALIŞIYOR | - |
