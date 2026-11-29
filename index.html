@@ -5357,8 +5357,13 @@ function renderBotlarFromCache(){
     uyariEl=document.createElement('div');
     uyariEl.id='botGozetmeniUyari';
     uyariEl.setAttribute('role','alert');
-    uyariEl.style.cssText='background:var(--danger);color:#fff;padding:8px 10px;border-radius:8px;margin:8px 0;font-size:13px';
     listEl.parentNode.insertBefore(uyariEl,listEl);
+  }
+  if(uyariEl){
+    const de=document.documentElement;
+    const attr=de&&typeof de.getAttribute==='function'?de.getAttribute('data-theme'):null;
+    const dark=attr==='dark'||(!attr&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches);
+    uyariEl.style.cssText='background:var(--red);color:'+(dark?'#000':'#fff')+';padding:8px 10px;border-radius:8px;margin:8px 0;font-size:13px';
   }
   if(uyariEl){
     if(!botGozetmeniCalisiyorMu()){
@@ -5386,7 +5391,7 @@ function renderBotlarFromCache(){
     return `<div class="card" style="padding:10px">
       <div class="row" style="justify-content:space-between"><b>${esc(spec.ad)}</b><span>${badge}</span></div>
       <div class="note mt">Son çalışma: ${esc(st.sonCalisma||'—')}${st.sonOzet?' · '+esc(st.sonOzet):''}</div>
-      ${st.sonHata?`<div class="note" style="color:var(--danger)">Hata: ${esc(st.sonHata)}</div>`:''}
+      ${st.sonHata?`<div class="note" style="color:var(--red)">Hata: ${esc(st.sonHata)}</div>`:''}
       <div class="row mt" style="flex-wrap:wrap;gap:6px">${btns}</div>
     </div>`;
   }).join('');
