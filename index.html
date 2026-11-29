@@ -380,14 +380,20 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 <section id="botlar">
   <div class="card">
     <div class="row" style="justify-content:space-between;align-items:center">
-      <div><b>🤖 PC Botları &amp; Canlı Durum</b><div class="note" id="botStatusMeta">Durum henüz okunmadı (Drive klasörü bağlıysa yenileyin)</div></div>
-      <button class="btn ghost sm" id="botRefreshBtn">Durumu Yenile</button>
+      <div>
+        <b>🤖 PC Botları &amp; Canlı Durum</b>
+        <div class="note" id="botStatusMeta">Durum henüz okunmadı (Drive klasörü bağlıysa yenileyin)</div>
+      </div>
+      <div>
+        <button class="btn ghost sm" id="botRefreshBtn">PC'den durumu oku</button>
+        <div class="note" id="botRefreshNote">Bilgisayardaki botların son durumunu Ajanda verisi klasöründen okur.</div>
+      </div>
     </div>
     <div class="grid mt" id="botStatusList"></div>
   </div>
   <div class="card mt">
     <div class="row" style="justify-content:space-between;align-items:center">
-      <div><b>🧠 Son YZ Komutları (Geri Alınabilir)</b><div class="note">Sesli asistan, MCP ve botlardan gelen işlemlerin tam günlüğü</div></div>
+      <div><b>🧠 Son YZ Komutları (Geri Alınabilir)</b><div class="note">YZ'nin (sesli asistan, Claude, ses notu eşleştirme) ajandada yaptığı değişiklikler. Geri Al, o değişikliği siler veya eski hâline döndürür.</div></div>
     </div>
     <div class="mt" id="yzCommandList"></div>
   </div>
@@ -5991,17 +5997,46 @@ if(statsEl)statsEl.addEventListener('click',e=>{
 try{backfillPartiesFromDirectory();}catch(e){}
 // ---------- Adım Y5: Botlar & YZ Kontrol Paneli ----------
 const BOT_WHITELIST={
-  ajanda_botu:{ad:'UETS / Süre Botu',eylemler:['simdi_calistir','duraklat','devam_et']},
-  ses_notu_botu:{ad:'Ses Notu Transkripsiyon Botu',eylemler:['simdi_calistir','duraklat','devam_et']}
+  ajanda_botu:{
+    ad:'UETS / Süre Botu',
+    neYapar:'Gmail’deki UETS tebligatlarını ve De Jure sürelerini okuyup otomatik süreleri günceller.',
+    runNot:'PC\'ye \'hemen tara\' isteği bırakır. PC 5 dk içinde alır; Gmail\'deki UETS tebligatlarını ve De Jure sürelerini okuyup otomatik süreleri günceller. Normalde zaten 30 dk\'da bir kendiliğinden çalışır.',
+    pauseNot:'Botun otomatik çalışmasını durdurur. Duraklatılınca yeni tebligat süreleri gelmez.',
+    eylemler:['simdi_calistir','duraklat','devam_et']
+  },
+  ses_notu_botu:{
+    ad:'Ses Notu Transkripsiyon Botu',
+    neYapar:'Klasöre bıraktığınız ses kayıtlarını yazıya döker ve ajandaya not olarak ekler.',
+    runNot:'Klasöre bıraktığınız ses kayıtlarını PC\'de yazıya döker ve not olarak ajandaya ekler.',
+    pauseNot:'Botun otomatik çalışmasını durdurur. Duraklatılınca yeni ses kayıtları yazıya dökülmez.',
+    eylemler:['simdi_calistir','duraklat','devam_et']
+  }
 };
-const BOT_EYLEM_LABELS={simdi_calistir:'Şimdi Çalıştır',duraklat:'Duraklat',devam_et:'Devam Et'};
-// Paket B madde 1/5: tek şema + `guncelleme` alanı; `taraf_gorevi`/`tam_tarama` kaldırıldı.
-const BOT_DURUM_YAS_ESIGI_MS=60*60*1000; // `guncelleme` 60 dk'dan eskiyse PC gözetmeni çalışmıyor
+const BOT_EYLEM_LABELS={simdi_calistir:'Şimdi çalıştır',duraklat:'Duraklat',devam_et:'Devam Et'};
+const BOT_KAYNAK_LABELS={'sesli-asistan':'Sesli asistan',mcp:'Claude/MCP','ses-iliskilendirme':'Ses notu eşleştirme',yz:'YZ',bot:'Bot'};
+const BOT_ISLEM_LABELS={not_ekle:'Not eklendi',not_guncelle:'Not güncellendi',durusma_ekle:'Duruşma eklendi',sure_ekle:'Süre eklendi',sure_tamamla:'Süre tamamlandi',mstatus_class:'Dava eklendi',mclient:'Müvekkil eklendi'};
+const BOT_BEKLEYEN_KEY='davaAjandasi.botBekleyen';
+const BOT_DURUM_YAS_ESIGI_MS=60*60*1000;
+const BOT_ISTEK_ZAMAN_ASIMI_MS=15*60*1000;
 const BOT_ISTEK_TAMAM_SONUC=20;
 let botStatusCache=null;
+let botStatusReason='no-folder';
 let botSyncing=false;
 let botAppListenerBound=false;
-let botBekleyenIstekler=[]; // [{id,bot}] — sonraki klasör okumasında sonuç beklenir
+let botAppActive=true;
+let botBekleyenIstekler=[];
+let botIstekSonuclari={};
+let botEskiIstekler=[];
+let botPollingTimer=null;
+try{
+  const raw=localStorage.getItem(BOT_BEKLEYEN_KEY);
+  const kayitlar=raw?JSON.parse(raw):[];
+  botBekleyenIstekler=Array.isArray(kayitlar)?kayitlar.filter(x=>x&&x.id&&x.bot):[];
+}catch(e){botBekleyenIstekler=[];}
+function botBekleyenKaydet(){
+  try{localStorage.setItem(BOT_BEKLEYEN_KEY,JSON.stringify(botBekleyenIstekler));}catch(e){}
+}
+function botFolderBagliMi(){return Boolean(getFolderPlugin()&&S.settings&&S.settings.folderUri);}
 function botSonGuncelleme(){
   if(!botStatusCache)return null;
   return botStatusCache.guncelleme||botStatusCache.guncellemeZamani||null;
@@ -6013,31 +6048,81 @@ function botGozetmeniCalisiyorMu(){
   if(isNaN(t))return false;
   return (Date.now()-t)<=BOT_DURUM_YAS_ESIGI_MS;
 }
+function botSaat(deger){
+  const d=new Date(deger);
+  if(isNaN(d.getTime()))return '—';
+  return d.toLocaleTimeString('tr-TR',{hour:'2-digit',minute:'2-digit'});
+}
+function botKisaTarih(deger){
+  const d=new Date(deger);
+  if(isNaN(d.getTime()))return '—';
+  const p=n=>String(n).padStart(2,'0');
+  return p(d.getDate())+'.'+p(d.getMonth()+1)+' '+p(d.getHours())+':'+p(d.getMinutes());
+}
+function botGoreliSure(deger){
+  const t=Date.parse(deger);
+  if(isNaN(t))return '';
+  const dk=Math.max(0,Math.floor((Date.now()-t)/60000));
+  if(dk<1)return 'az önce';
+  if(dk<60)return dk+' dk önce';
+  const st=Math.floor(dk/60);
+  if(st<24)return st+' saat önce';
+  return Math.floor(st/24)+' gün önce';
+}
+function botPasifNedeni(){
+  if(!botFolderBagliMi())return {tip:'klasor-yok',metin:'Ajanda verisi klasörü bağlı değil.'};
+  if(botStatusReason==='bad-json')return {tip:'bozuk',metin:'Durum dosyası bozuk, PC bir sonraki turda yeniden yazacak.'};
+  if(!botStatusCache)return {tip:'dosya-yok',metin:"PC gözetmeni hiç çalışmamış: istek bırakılsa da işlenmez. Bilgisayarda 'ADA-HUKUK-BOT-GOZETMENI-5DK' görevinin kurulu olması gerekir."};
+  if(!botGozetmeniCalisiyorMu()){
+    return {tip:'eski',metin:'PC '+botSaat(botSonGuncelleme())+'\'den beri yanıt vermiyor (ADA-HUKUK kapalı olabilir). İstek bırakılsa da PC açılana kadar işlenmez.'};
+  }
+  return null;
+}
 async function syncBotStatusFromFolder(){
   const p=getFolderPlugin();
-  if(!p||!S.settings||!S.settings.folderUri||!p.readFile)return {ok:false,reason:'no-folder'};
+  if(!p||!S.settings||!S.settings.folderUri||!p.readFile){
+    botStatusCache=null;botStatusReason='no-folder';
+    if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+    return {ok:false,reason:'no-folder'};
+  }
   try{
     const r=await p.readFile({uri:S.settings.folderUri,fileName:'bot-durum.json'});
-    if(!r||!r.found||!r.content){botStatusCache=null;return {ok:false,reason:'not-found'};}
-    const parsed=JSON.parse(r.content);
-    botStatusCache=parsed;
-    // Paket B madde 6: gönderilen istek sonraki klasör okumasında sonuçlanınca bildir.
+    if(!r||!r.found||!r.content){
+      botStatusCache=null;botStatusReason='not-found';
+      if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+      return {ok:false,reason:'not-found'};
+    }
+    let parsed=null;
+    try{parsed=(typeof r.content==='string')?JSON.parse(r.content):r.content;}catch(e){parsed=null;}
+    if(!parsed||typeof parsed!=='object'){
+      botStatusCache=null;botStatusReason='bad-json';
+      if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+      return {ok:false,reason:'bad-json'};
+    }
+    botStatusCache=parsed;botStatusReason=null;
+    const sonuclar=Array.isArray(parsed.sonIstekSonuclari)?parsed.sonIstekSonuclari.slice(-BOT_ISTEK_TAMAM_SONUC):[];
     if(botBekleyenIstekler.length){
-      const sonuclar=Array.isArray(parsed.sonIstekSonuclari)?parsed.sonIstekSonuclari.slice(-BOT_ISTEK_TAMAM_SONUC):[];
       const kalan=[];
       for(const bekleyen of botBekleyenIstekler){
         const sonuc=sonuclar.find(s=>s&&String(s.id)===String(bekleyen.id));
         if(sonuc){
-          if(sonuc.ok)showToast('Tamamlandı'+(sonuc.mesaj?': '+sonuc.mesaj:''));
-          else showToast('Hata: '+(sonuc.mesaj||'Bot isteği başarısız oldu.'));
+          const mesaj=String(sonuc.mesaj||(sonuc.ok?'Tamamlandı':'Bot isteği başarısız oldu.'));
+          botIstekSonuclari[bekleyen.bot]={ok:Boolean(sonuc.ok),mesaj,zaman:new Date().toISOString()};
+          showToast((sonuc.ok?'Tamamlandı':'Hata')+': '+mesaj);
         }else{
           kalan.push(bekleyen);
         }
       }
       botBekleyenIstekler=kalan;
+      botBekleyenKaydet();
     }
+    if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
     return {ok:true,data:parsed};
-  }catch(e){return {ok:false,err:String(e.message||e)};}
+  }catch(e){
+    botStatusReason='bad-json';
+    if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+    return {ok:false,reason:'read-error',err:String(e&&e.message||e)};
+  }
 }
 function botDosyaZamani(d){
   const p=n=>String(n).padStart(2,'0');
@@ -6045,34 +6130,117 @@ function botDosyaZamani(d){
 }
 async function sendBotControl(bot,eylem){
   const spec=BOT_WHITELIST[bot];
-  if(!spec)return {ok:false,err:'Bilinmeyen bot: '+bot};
-  if(!spec.eylemler.includes(eylem))return {ok:false,err:'İzin verilmeyen eylem: '+eylem};
-  const ts=botDosyaZamani(new Date()); // <yyyyMMddHHmmss>, noktasız
-  const id='istek_'+uid();
-  const fileName=`bot-istek-${ts}-${id}.json`;
-  // Paket B madde 1: tek şema {surum:1,id,bot,eylem,kaynak,olusturma}.
-  const payload={surum:1,id,bot,eylem,kaynak:'mobil-uygulama',olusturma:new Date().toISOString()};
-  const p=getFolderPlugin();
-  if(!p||!S.settings||!S.settings.folderUri||!p.writeFile)return {ok:false,reason:'no-folder',payload};
-  await p.writeFile({uri:S.settings.folderUri,fileName,content:JSON.stringify(payload,null,2)});
-  return {ok:true,fileName,payload};
+  if(!spec)return {ok:false,reason:'whitelist',err:'Bilinmeyen bot.'};
+  if(!spec.eylemler.includes(eylem))return {ok:false,reason:'whitelist',err:'İzin verilmeyen eylem.'};
+  try{
+    const p=getFolderPlugin();
+    if(!p||!S.settings||!S.settings.folderUri||!p.writeFile){
+      return {ok:false,reason:'no-folder',err:'Ajanda verisi klasörü bağlı değil. Veri sekmesinden bağlayın.'};
+    }
+    const ts=botDosyaZamani(new Date());
+    const id='istek_'+uid();
+    const fileName='bot-istek-'+ts+'-'+id+'.json';
+    const payload={surum:1,id,bot,eylem,kaynak:'mobil-uygulama',olusturma:new Date().toISOString()};
+    await p.writeFile({uri:S.settings.folderUri,fileName,content:JSON.stringify(payload,null,2)});
+    return {ok:true,fileName,payload};
+  }catch(e){
+    const m=String(e&&e.message||e);
+    const tr=/permission|eacces|denied|izn/i.test(m)
+      ?'Klasör izni düşmüş; Veri sekmesinden klasörü yeniden seçin.'
+      :'İstek dosyası yazılamadı.';
+    return {ok:false,reason:'write-error',err:tr};
+  }
+}
+function botZamanAsimiKontrol(){
+  let degisti=false;
+  const simdi=Date.now();
+  for(const b of botBekleyenIstekler){
+    if(b.timedOut)continue;
+    const t=Date.parse(b.zaman||'');
+    if(!isNaN(t)&&(simdi-t)>=BOT_ISTEK_ZAMAN_ASIMI_MS){b.timedOut=true;degisti=true;}
+  }
+  if(degisti){
+    botBekleyenKaydet();
+    if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+  }
+}
+function durdurBotPolling(){
+  if(botPollingTimer&&typeof clearInterval==='function')clearInterval(botPollingTimer);
+  botPollingTimer=null;
+}
+function baslatBotPolling(){
+  if(botPollingTimer||typeof setInterval!=='function')return;
+  botPollingTimer=setInterval(()=>{
+    if(typeof view!=='undefined'&&view!=='botlar'){durdurBotPolling();return;}
+    if(!botAppActive||document.hidden)return;
+    botZamanAsimiKontrol();
+    if(!botBekleyenIstekler.length){durdurBotPolling();return;}
+    if(!botSyncing)kickBotSync();
+  },60000);
 }
 async function kickBotSync(force=false){
   if(botSyncing)return;
   botSyncing=true;
   try{await syncBotStatusFromFolder();}finally{botSyncing=false;}
-  renderBotlarFromCache();
+  if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+}
+async function botEskiIstekleriYukle(){
+  botEskiIstekler=[];
+  if(!botFolderBagliMi())return;
+  const p=getFolderPlugin();
+  if(!p||!p.listFiles)return;
+  try{
+    const r=await p.listFiles({uri:S.settings.folderUri,pattern:'bot-istek-*.json'});
+    const dosyalar=(r&&(r.files||r.items))||[];
+    botEskiIstekler=dosyalar.map(f=>typeof f==='string'?{name:f}:(f||{}))
+      .map(f=>({name:String(f.name||f.fileName||'')}))
+      .filter(f=>/^bot-istek-.*\.json$/.test(f.name)&&!botBekleyenIstekler.some(b=>b.dosya===f.name))
+      .sort((a,b)=>a.name.localeCompare(b.name));
+  }catch(e){botEskiIstekler=[];}
+  if(typeof view==='undefined'||view==='botlar')renderBotlarFromCache();
+}
+function botEskiIstekHtml(){
+  if(!botEskiIstekler.length)return '';
+  const ilk=botEskiIstekler[0].name.match(/bot-istek-(\d{14})/);
+  let tarih='—';
+  if(ilk){
+    const d=ilk[1].replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/,'$1-$2-$3T$4:$5:$6');
+    tarih=botKisaTarih(d);
+  }
+  return '<div class="note" id="botEskiIstekUyari" style="color:var(--text)">Klasörde işlenmemiş '+botEskiIstekler.length+' eski istek var (en eskisi '+esc(tarih)+'). <button type="button" class="btn ghost sm" data-bot-eski-sil>Eski istekleri sil</button></div>';
+}
+function botEylemHtml(key,ey,spec,pasif,paused){
+  let label=BOT_EYLEM_LABELS[ey]||ey;
+  if(ey==='duraklat'&&paused)return '';
+  if(ey==='devam_et'&&!paused)return '';
+  let not='';
+  if(ey==='simdi_calistir')not=spec.runNot;
+  else if(ey==='duraklat')not=spec.pauseNot;
+  else not='Botu yeniden otomatik çalışmaya alır.';
+  const bekleyen=botBekleyenIstekler.find(b=>b.bot===key&&b.eylem===ey&&!b.timedOut);
+  const disabled=Boolean(pasif||bekleyen);
+  const neden=bekleyen?('İstek bekliyor ('+botSaat(bekleyen.zaman)+'\'de bırakıldı).'):(pasif?pasif.metin:'');
+  return '<div class="bot-action"><button type="button" class="btn ghost sm" data-bot="'+key+'" data-eylem="'+ey+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>'
+    +'<div class="note">'+esc(not)+'</div>'
+    +(neden?'<div class="note" style="color:#777">'+esc(neden)+'</div>':'')
+    +(bekleyen?'<button type="button" class="btn ghost sm" data-bot-iptal="'+esc(bekleyen.id)+'">İsteği iptal et</button>':'')
+    +'</div>';
 }
 function renderBotlar(){
   renderBotlarFromCache();
-  // Paket B madde 6: Botlar sekmesi açılınca ve uygulama öne gelince durum
-  // dosyası otomatik okunur (yalnızca "Durumu Yenile" ile sınırlı değil).
+  botZamanAsimiKontrol();
+  baslatBotPolling();
+  botEskiIstekleriYukle();
   kickBotSync();
   if(!botAppListenerBound){
     botAppListenerBound=true;
     const app=getAppPlugin();
     if(app&&app.addListener){
-      try{app.addListener('appStateChange',st=>{if(st&&st.isActive)kickBotSync(true);});}catch(e){}
+      try{app.addListener('appStateChange',st=>{
+        botAppActive=Boolean(st&&st.isActive);
+        if(botAppActive){kickBotSync(true);baslatBotPolling();}
+        else durdurBotPolling();
+      });}catch(e){}
     }
   }
 }
@@ -6082,7 +6250,7 @@ function renderBotlarFromCache(){
   const cmdEl=$('#yzCommandList');
   if(!listEl||!cmdEl)return;
   const botsData=(botStatusCache&&botStatusCache.botlar)||{};
-  // Paket B madde 6: bot-durum.json yoksa veya `guncelleme` 60 dk'dan eskiyse kırmızı uyarı.
+  const pasif=botPasifNedeni();
   let uyariEl=$('#botGozetmeniUyari');
   if(!uyariEl&&listEl.parentNode){
     uyariEl=document.createElement('div');
@@ -6090,71 +6258,143 @@ function renderBotlarFromCache(){
     uyariEl.setAttribute('role','alert');
     listEl.parentNode.insertBefore(uyariEl,listEl);
   }
+  let eskiEl=$('#botEskiIstekUyari');
+  if(!eskiEl&&listEl.parentNode){
+    eskiEl=document.createElement('div');
+    eskiEl.id='botEskiIstekUyari';
+    listEl.parentNode.insertBefore(eskiEl,listEl);
+  }
   if(uyariEl){
     const de=document.documentElement;
     const attr=de&&typeof de.getAttribute==='function'?de.getAttribute('data-theme'):null;
     const dark=attr==='dark'||(!attr&&typeof window.matchMedia==='function'&&window.matchMedia('(prefers-color-scheme: dark)').matches);
     uyariEl.style.cssText='background:var(--red);color:'+(dark?'#000':'#fff')+';padding:8px 10px;border-radius:8px;margin:8px 0;font-size:13px';
+    uyariEl.textContent=pasif?pasif.metin:'';
+    uyariEl.style.display=pasif?'':'none';
   }
-  if(uyariEl){
-    if(!botGozetmeniCalisiyorMu()){
-      const son=botSonGuncelleme();
-      uyariEl.textContent='PC gözetmeni çalışmıyor (son: '+(son||'—')+'). ADA-HUKUK açık mı?';
-      uyariEl.style.display='';
-    }else{
-      uyariEl.textContent='';
-      uyariEl.style.display='none';
-    }
-  }
+  if(eskiEl)eskiEl.innerHTML=botEskiIstekHtml();
   if(metaEl){
-    metaEl.textContent=botSonGuncelleme()
-      ?('Son gözetmen güncellemesi: '+botSonGuncelleme())
-      :'Durum dosyası (bot-durum.json) henüz okunmadı.';
+    const son=botSonGuncelleme();
+    metaEl.textContent=son?('Son gözetmen güncellemesi: '+son):'Durum dosyası (bot-durum.json) henüz okunmadı.';
   }
   listEl.innerHTML=Object.entries(BOT_WHITELIST).map(([key,spec])=>{
     const st=botsData[key]||{};
-    const durum=st.durum||'bilinmiyor';
-    // Paket B madde 6: istek gönderildiğinde kartta "Bekliyor" rozeti.
-    const bekliyor=botBekleyenIstekler.some(b=>b.bot===key);
-    const badge=bekliyor?'🕓 Bekliyor'
-      :durum==='calisiyor'?'🟢 Çalışıyor':durum==='duraklatildi'?'⏸️ Duraklatıldı':durum==='hata'?'🔴 Hata':'⚪ Beklemede';
-    const btns=spec.eylemler.map(ey=>`<button type="button" class="btn ghost sm" data-bot="${key}" data-eylem="${ey}">${BOT_EYLEM_LABELS[ey]||ey}</button>`).join(' ');
-    return `<div class="card" style="padding:10px">
-      <div class="row" style="justify-content:space-between"><b>${esc(spec.ad)}</b><span>${badge}</span></div>
-      <div class="note mt">Son çalışma: ${esc(st.sonCalisma||'—')}${st.sonOzet?' · '+esc(st.sonOzet):''}</div>
-      ${st.sonHata?`<div class="note" style="color:var(--red)">Hata: ${esc(st.sonHata)}</div>`:''}
-      <div class="row mt" style="flex-wrap:wrap;gap:6px">${btns}</div>
-    </div>`;
+    const bekleyen=botBekleyenIstekler.find(b=>b.bot===key&&!b.timedOut);
+    const zamanAsimi=botBekleyenIstekler.find(b=>b.bot===key&&b.timedOut);
+    const paused=st.duraklatildi===true||st.durum==='duraklatildi';
+    const badge=bekleyen?'🕓 İstek bekliyor':zamanAsimi?'⌛ İstek zaman aşımı'
+      :paused?'⏸ Duraklatıldı':st.durum==='hata'?'🔴 Son çalışma hatalı'
+      :st.durum==='calisiyor'?'🟢 Çalışıyor':'⚪ Boşta';
+    const sonCalisma=st.sonCalisma?botKisaTarih(st.sonCalisma)+' ('+botGoreliSure(st.sonCalisma)+')':'bilinmiyor';
+    const sr=botIstekSonuclari[key];
+    const sonSatir=sr
+      ?'<div class="note">'+(sr.ok?'✓':'✗')+' '+botSaat(sr.zaman)+' '+(sr.ok?'Tamamlandı':'Hata')+': '+esc(sr.mesaj)+'</div>'
+      :(zamanAsimi?'<div class="note">⌛ 15 dk geçti, PC isteği almadı. PC açık mı?</div>':'');
+    const btns=spec.eylemler.map(ey=>botEylemHtml(key,ey,spec,pasif,paused)).join('');
+    const veriButonu=pasif&&pasif.tip==='klasor-yok'?'<div class="note">Ajanda verisi klasörü bağlı değil.</div><button type="button" class="btn ghost sm" data-bot-veri-git>Veri sekmesine git</button>':'';
+    return '<div class="card" style="padding:10px" data-bot-kart="'+key+'">'
+      +'<div class="row" style="justify-content:space-between"><b>'+esc(spec.ad)+'</b><span>'+esc(badge)+'</span></div>'
+      +'<div class="note mt">'+esc(spec.neYapar)+'</div>'
+      +'<div class="note">Son çalışma: '+esc(sonCalisma)+'</div>'
+      +(paused?'<div class="note" style="color:#a86600">⏸ Duraklatıldı</div>':'')
+      +(st.sonOzet?'<div class="note">'+esc(st.sonOzet)+'</div>':'')
+      +(st.sonHata?'<div class="note" style="color:var(--red)">Son hata: '+esc(st.sonHata)+'</div>':'')
+      +veriButonu
+      +'<div class="row mt" style="flex-wrap:wrap;gap:6px">'+btns+'</div>'
+      +sonSatir
+      +'</div>';
   }).join('');
   listEl.querySelectorAll('[data-bot]').forEach(btn=>{
     btn.onclick=async()=>{
-      const r=await sendBotControl(btn.dataset.bot,btn.dataset.eylem);
+      const key=btn.dataset.bot,ey=btn.dataset.eylem;
+      btn.disabled=true;btn.textContent='Gönderiliyor…';
+      let r;
+      try{r=await sendBotControl(key,ey);}catch(e){r={ok:false,reason:'write-error',err:'İstek dosyası yazılamadı.'};}
       if(r.ok){
-        // Paket B madde 6: "İstek gönderildi; PC alınca çalışacak" + kartta "Bekliyor" rozeti.
-        botBekleyenIstekler.push({id:(r.payload&&r.payload.id)||'',bot:btn.dataset.bot});
-        showToast('İstek gönderildi; PC alınca çalışacak');
-        renderBotlarFromCache();
+        botBekleyenIstekler.push({id:String((r.payload&&r.payload.id)||''),bot:key,eylem:ey,dosya:r.fileName,zaman:(r.payload&&r.payload.olusturma)||new Date().toISOString()});
+        botBekleyenKaydet();
+        showToast('İstek PC\'ye bırakıldı. PC 5 dk içinde alacak.');
+        baslatBotPolling();
+      }else{
+        const mesaj='İstek bırakılamadı: '+r.err;
+        botIstekSonuclari[key]={ok:false,mesaj,zaman:new Date().toISOString()};
+        showToast(mesaj);
       }
-      else alertBox('İstek gönderilemedi: '+(r.err||r.reason||'Drive klasörü bağlı değil'));
+      renderBotlarFromCache();
+    };
+  });
+  listEl.querySelectorAll('[data-bot-iptal]').forEach(btn=>{
+    btn.onclick=async()=>{
+      const bek=botBekleyenIstekler.find(b=>b.id===btn.dataset.botIptal);
+      if(!bek)return;
+      try{
+        if(bek.dosya&&botFolderBagliMi())await getFolderPlugin().deleteFile({uri:S.settings.folderUri,fileName:bek.dosya});
+      }catch(e){}
+      botBekleyenIstekler=botBekleyenIstekler.filter(b=>b.id!==bek.id);
+      botBekleyenKaydet();
+      renderBotlarFromCache();
+      showToast('İstek iptal edildi.');
+    };
+  });
+  listEl.querySelectorAll('[data-bot-veri-git]').forEach(btn=>{btn.onclick=()=>{durdurBotPolling();setView('veri');};});
+  (eskiEl||document).querySelectorAll('[data-bot-eski-sil]').forEach(btn=>{
+    btn.onclick=()=>{
+      const dosyalar=botEskiIstekler.map(x=>x.name);
+      confirmBox('Klasördeki '+dosyalar.length+' eski istek silinsin mi?',async()=>{
+        let silinen=0;
+        if(botFolderBagliMi()){
+          for(const fileName of dosyalar){
+            try{await getFolderPlugin().deleteFile({uri:S.settings.folderUri,fileName});silinen++;}catch(e){}
+          }
+        }
+        botEskiIstekler=[];
+        renderBotlarFromCache();
+        showToast(silinen+' eski istek silindi.');
+      });
     };
   });
   const log=Array.isArray(S.commandLog)?S.commandLog.slice(0,50):[];
   if(!log.length){
     cmdEl.innerHTML='<div class="note">Henüz işlenmiş YZ komutu yok.</div>';
   }else{
-    cmdEl.innerHTML=log.map(entry=>`<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">
-      <div><b>${esc(entry.islem||'komut')}</b> <span class="note">(${esc(entry.kaynak||'—')} · ${esc((entry.appliedAt||'').slice(0,16).replace('T',' '))})</span>${entry.undone?' <span class="note">[Geri alındı]</span>':''}</div>
-      ${entry.undone?'':`<button type="button" class="btn ghost sm" data-undo-cmd="${esc(entry.id)}">Geri Al</button>`}
-    </div>`).join('');
+    cmdEl.innerHTML=log.map(entry=>{
+      const ozet=String(entry.ozet||BOT_ISLEM_LABELS[entry.islem]||entry.islem||'komut');
+      const kaynak=BOT_KAYNAK_LABELS[entry.kaynak]||String(entry.kaynak||'—');
+      const tarih=botKisaTarih(entry.ts||entry.appliedAt||'');
+      const geriAlinabilir=Boolean(entry.undoPayload&&entry.undoPayload.kind)&&!entry.undone;
+      return '<div class="row" style="justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--line)">'
+        +'<div><b>'+esc(ozet)+'</b> <span class="note">('+esc(kaynak)+' · '+esc(tarih)+')</span>'+(entry.undone?' <span class="note">[Geri alındı]</span>':'')+'</div>'
+        +(geriAlinabilir?'<button type="button" class="btn ghost sm" data-undo-cmd="'+esc(entry.id)+'">Geri Al</button>':'')
+        +'</div>';
+    }).join('');
     cmdEl.querySelectorAll('[data-undo-cmd]').forEach(b=>{
-      b.onclick=()=>{const u=undoCommand(b.dataset.undoCmd);if(u.ok){render();showToast('Komut geri alındı');}};
+      b.onclick=()=>{
+        const entry=(S.commandLog||[]).find(x=>x&&x.id===b.dataset.undoCmd);
+        const ozet=entry?String(entry.ozet||BOT_ISLEM_LABELS[entry.islem]||entry.islem||'komut'):'işlem';
+        confirmBox('Şu işlem geri alınsın mı? — '+ozet,()=>{
+          const u=undoCommand(b.dataset.undoCmd);
+          if(u.ok){render();showToast('Geri alındı: '+ozet);}
+          else showToast('Geri alınamadı: '+(u.err||'bilinmeyen hata'));
+        });
+      };
     });
   }
 }
+function botRefreshMesaji(r){
+  if(r.ok)return 'Durum okundu: son PC güncellemesi '+botSaat(botSonGuncelleme());
+  if(r.reason==='no-folder')return 'Ajanda verisi klasörü bağlı değil. Veri sekmesinden bağlayın.';
+  if(r.reason==='not-found')return 'PC gözetmeni bu klasöre hiç durum yazmamış. Bilgisayarda Bot Gözetmeni görevi kurulu değil.';
+  if(r.reason==='bad-json')return 'Durum dosyası bozuk, PC bir sonraki turda yeniden yazacak.';
+  return 'Durum okunamadı: '+(r.err||'bilinmeyen hata');
+}
 if($('#botRefreshBtn'))$('#botRefreshBtn').onclick=async()=>{
-  const r=await syncBotStatusFromFolder();
-  renderBotlar();
-  showToast(r.ok?'Bot durumları güncellendi':'bot-durum.json okunamadı');
+  const btn=$('#botRefreshBtn'),eski=btn.textContent;
+  btn.disabled=true;btn.textContent='Okunuyor…';
+  let r;
+  try{r=await syncBotStatusFromFolder();}catch(e){r={ok:false,reason:'bad-json',err:String(e&&e.message||e)};}
+  btn.disabled=false;btn.textContent=eski;
+  renderBotlarFromCache();
+  showToast(botRefreshMesaji(r));
 };
 
 // ---------- Paket S: Sesli not ilişkilendirme ----------

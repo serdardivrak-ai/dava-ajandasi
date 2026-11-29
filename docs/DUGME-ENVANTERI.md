@@ -122,19 +122,8 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri / #dlg | input[data-cp-email="ornek@example.com"] | `input[data-cp-email="ornek@example.com"]` | A | ÇALIŞIYOR | - |
 | veri | Kaydet | `#portalSave` | A | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | A | ÇALIŞIYOR | - |
-| botlar | Durumu Yenile | `#botRefreshBtn` | A | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ajanda_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ajanda_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ajanda_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ses_notu_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ses_notu_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ses_notu_botu"]` | A | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
+| botlar | PC'den durumu oku | `#botRefreshBtn` | A | ÇALIŞIYOR | - |
+| botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | A | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 
@@ -250,19 +239,8 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri / #dlg | input[data-cp-email="ornek@example.com"] | `input[data-cp-email="ornek@example.com"]` | B | ÇALIŞIYOR | - |
 | veri | Kaydet | `#portalSave` | B | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | B | ÇALIŞIYOR | - |
-| botlar | Durumu Yenile | `#botRefreshBtn` | B | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ajanda_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ajanda_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ajanda_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ses_notu_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ses_notu_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ses_notu_botu"]` | B | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
+| botlar | PC'den durumu oku | `#botRefreshBtn` | B | ÇALIŞIYOR | - |
+| botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | B | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 
@@ -373,19 +351,8 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri / #dlg | Tamam | `#cpClose` | C | ÇALIŞIYOR | - |
 | veri | Kaydet | `#portalSave` | C | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | C | ÇALIŞIYOR | - |
-| botlar | Durumu Yenile | `#botRefreshBtn` | C | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ajanda_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ajanda_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ajanda_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
-| botlar | Şimdi Çalıştır | `button[data-bot="ses_notu_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
-| botlar | Duraklat | `button[data-bot="ses_notu_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
-| botlar | Devam Et | `button[data-bot="ses_notu_botu"]` | C | ÇALIŞIYOR | - |
-| botlar / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
+| botlar | PC'den durumu oku | `#botRefreshBtn` | C | ÇALIŞIYOR | - |
+| botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | C | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | C | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | C | ÇALIŞIYOR | - |
 
