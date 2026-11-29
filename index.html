@@ -5539,9 +5539,16 @@ function sesNotuAdaylar(note,opts={}){
 function iletisimCikar(metin){
   const raw=String(metin||'').normalize('NFC');
   const kimlikSayilari=[];
-  const temiz=raw.replace(/\d{10,11}(?!\d)/g,m=>{
-    if(/^05\d{9}$/.test(m))return m;
-    kimlikSayilari.push(m);
+  const temiz=raw.replace(/(?:\+90[\s.\-]?)?\d{10,11}(?!\d)/g,tam=>{
+    const rakam=tam.replace(/^\+90[\s.\-]?/,'');
+    // 0 ile başlayıp ikinci hanesi 2/3/4 olan 11 hane sabit hat, 05 ile başlayan
+    // 11 hane cep telefonudur. +90 ile yazılan karşılıkları da telefon sayılır.
+    if(/^0[2345]\d{9}$/.test(rakam))return tam;
+    if(/^\+90[\s.\-]?/.test(tam))return tam;
+    // TCKN 0 ile başlamaz. 1-9 ile başlayan 11 hane kontrol haneleri tutsa da
+    // tutmasa da kimlik adayıdır; asla telefon alanına yazılmaz (güvenli taraf).
+    // 10 hane (olası VKN) da telefon değildir.
+    kimlikSayilari.push(rakam);
     return ' ';
   });
   const telefonlar=[];
@@ -5549,7 +5556,7 @@ function iletisimCikar(metin){
   let m;
   const mobil=/(^|[^\d])(?:\+90[\s.\-]?)?0?[\s.\-]?(5\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{2})[\s.\-]?(\d{2})(?!\d)/g;
   while((m=mobil.exec(temiz)))telEkle(m[2],m[3],m[4],m[5]);
-  const sabit=/(^|[^\d])0[\s.\-]?(2\d{2}|3\d{2}|4\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{2})[\s.\-]?(\d{2})(?!\d)/g;
+  const sabit=/(^|[^\d])(?:\+90[\s.\-]?0?|0)[\s.\-]?(2\d{2}|3\d{2}|4\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{2})[\s.\-]?(\d{2})(?!\d)/g;
   while((m=sabit.exec(temiz)))telEkle(m[2],m[3],m[4],m[5]);
   const epostalar=[];
   const epostaEkle=ep=>{ep=String(ep||'').trim();if(ep&&!epostalar.some(x=>x.toLowerCase()===ep.toLowerCase()))epostalar.push(ep);};
