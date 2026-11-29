@@ -4,9 +4,9 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 
 Ölçüt: görünür/etkin her `button`, tıklanabilir `[data-*]` öğesi, `a.btn` ve `summary` tıklandıktan sonra 1,5 sn içinde DOM değişimi, toast, pencere açılıp kapanması, taklit eklenti çağrısı, form `change` olayı veya intent olmalı; konsol hatası / yakalanmamış Promise reddi BOZUK sayılır. Yıkıcı düğmelerde onay penceresi doğrulanıp onaylanır.
 
-**Özet:** 353 tıklama, 353 ÇALIŞIYOR, 0 BOZUK.
+**Özet:** 365 tıklama, 365 ÇALIŞIYOR, 0 BOZUK.
 
-## Senaryo A — bütün eklentiler bağlı ve izinli — 126 öğe, 0 BOZUK
+## Senaryo A — bütün eklentiler bağlı ve izinli — 130 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
@@ -14,23 +14,23 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | A | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | A | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | A | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx275h0ia9ea6"]` | A | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx275h0ihdeji"]` | A | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx29l1oyvuye0"]` | A | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29l1oy6i6w7"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx275h0ihdeji"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29l1oy6i6w7"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx275h0ia9ea6"]` | A | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29l1oyvuye0"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx275h0ia9ea6"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29l1oyvuye0"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | A | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx275h0iid7u2"]` | A | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29l1oyzj01l"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | A | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx275h0iid7u2"]` | A | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29l1oyzj01l"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | A | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx275h0ivg6f3"]` | A | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29l1oyzteh2"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | A | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx275h0i5p53z"]` | A | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29l1oyrp011"]` | A | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | A | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | A | ÇALIŞIYOR | - |
@@ -87,17 +87,17 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | notlar / #dlg | Kaydet | `#nSave` | A | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | A | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | A | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx277vx7gdzhu"]` | A | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx29ngj7rpmhv"]` | A | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | A | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx277vx7gdzhu"]` | A | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx29ngj7rpmhv"]` | A | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | A | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | A | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx2782xhcmkft"]` | A | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29nnjb376mo"]` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | A | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | A | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx2782xhygz99"]` | A | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29nnjbfq5bd"]` | A | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | A | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | A | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | A | ÇALIŞIYOR | - |
@@ -133,11 +133,15 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri | Kaydet | `#portalSave` | A | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | A | ÇALIŞIYOR | - |
 | botlar | PC'den durumu oku | `#botRefreshBtn` | A | ÇALIŞIYOR | - |
+| botlar | Nasıl çalışır / kurulum | `summary` | A | ÇALIŞIYOR | - |
 | botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | A | ÇALIŞIYOR | - |
+| botlar | Tümü | `button[data-cmd-filter="all"]` | A | ÇALIŞIYOR | - |
+| botlar | Geri alınabilir | `button[data-cmd-filter="undo"]` | A | ÇALIŞIYOR | - |
+| botlar | Notlara git | `button[data-yz-notlar-git=""]` | A | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | A | ÇALIŞIYOR | - |
 
-## Senaryo B — eklentiler var, Ajanda verisi klasörü bağlı değil — 118 öğe, 0 BOZUK
+## Senaryo B — eklentiler var, Ajanda verisi klasörü bağlı değil — 122 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
@@ -145,23 +149,23 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | B | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | B | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | B | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx279lef8sj02"]` | B | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx279lefbcz78"]` | B | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx29papxkxgvh"]` | B | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29papxd58ix"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx279lefbcz78"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29papxd58ix"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx279lef8sj02"]` | B | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29papxkxgvh"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx279lef8sj02"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29papxkxgvh"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | B | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx279lefaf1hm"]` | B | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29papxbxv3w"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | B | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx279lefaf1hm"]` | B | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29papxbxv3w"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | B | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx279leggu5b2"]` | B | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29papxl0d06"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | B | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx279legythm5"]` | B | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29papx4teyy"]` | B | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | B | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | B | ÇALIŞIYOR | - |
@@ -218,17 +222,17 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | notlar / #dlg | Kaydet | `#nSave` | B | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | B | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | B | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx27c0awdjwrk"]` | B | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx29rpjb38b9b"]` | B | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | B | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx27c0awdjwrk"]` | B | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx29rpjb38b9b"]` | B | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | B | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | B | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx27c7b4p1rt0"]` | B | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29rwj5l1ne7"]` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | B | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | B | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx27c7b4v9w7c"]` | B | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29rwj5vuz2c"]` | B | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | B | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | B | ÇALIŞIYOR | - |
 | veri | Şimdi güncelle | `#calSyncBtn` | B | ÇALIŞIYOR | - |
@@ -256,11 +260,15 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri | Kaydet | `#portalSave` | B | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | B | ÇALIŞIYOR | - |
 | botlar | PC'den durumu oku | `#botRefreshBtn` | B | ÇALIŞIYOR | - |
+| botlar | Nasıl çalışır / kurulum | `summary` | B | ÇALIŞIYOR | - |
 | botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | B | ÇALIŞIYOR | - |
+| botlar | Tümü | `button[data-cmd-filter="all"]` | B | ÇALIŞIYOR | - |
+| botlar | Geri alınabilir | `button[data-cmd-filter="undo"]` | B | ÇALIŞIYOR | - |
+| botlar | Notlara git | `button[data-yz-notlar-git=""]` | B | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | B | ÇALIŞIYOR | - |
 
-## Senaryo C — düz tarayıcı (yerel eklenti yok) — 109 öğe, 0 BOZUK
+## Senaryo C — düz tarayıcı (yerel eklenti yok) — 113 öğe, 0 BOZUK
 
 | Sekme / bölge | Düğme etiketi | Seçici | Senaryo | Sonuç | Düzeltme |
 |---|---|---|---|---|---|
@@ -268,23 +276,23 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | ozet | 4yaklaşan duruşma/işlem | `button[data-view="takvim"]` | C | ÇALIŞIYOR | - |
 | ozet | 1süresi geçmiş kontrol | `button[data-view="sureler"]` | C | ÇALIŞIYOR | - |
 | ozet | 1saat çakışması | `button[data-conflicts=""]` | C | ÇALIŞIYOR | - |
-| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx27dgi1n6arj"]` | C | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx27dgi17scpw"]` | C | ÇALIŞIYOR | - |
+| ozet / #dlg | Örnek 7. Asliye Ceza Mahkemesi (2026/55) · Duruşma | `button[data-conf-item="mx29tadrocane"]` | C | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29tadqd32v0"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx27dgi17scpw"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29tadqd32v0"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx27dgi1n6arj"]` | C | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29tadrocane"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx27dgi1n6arj"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29tadrocane"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Esas noyu kopyala | `button[data-bridge-copy=""]` | C | ÇALIŞIYOR | - |
-| ozet | Dosyayı aç | `button[data-open-file="mx27dgi1xca7n"]` | C | ÇALIŞIYOR | - |
+| ozet | Dosyayı aç | `button[data-open-file="mx29tadrp1y7r"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | ← Celseye dön | `#cBackItem` | C | ÇALIŞIYOR | - |
-| ozet | Düzenle | `button[data-edit="mx27dgi1xca7n"]` | C | ÇALIŞIYOR | - |
+| ozet | Düzenle | `button[data-edit="mx29tadrp1y7r"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kişilerden seç | `button[data-mail-pick="1"]` | C | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx27dgi1e0pla"]` | C | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29tadrzw3gq"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | ozet | 0süresi geçmiş kontrol | `button[data-view="sureler"]` | C | ÇALIŞIYOR | - |
-| ozet | İşlemi yaptım | `button[data-do-action="mx27dgi170c1f"]` | C | ÇALIŞIYOR | - |
+| ozet | İşlemi yaptım | `button[data-do-action="mx29tadrggqbd"]` | C | ÇALIŞIYOR | - |
 | ozet / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | takvim | ‹ | `#prevM` | C | ÇALIŞIYOR | - |
 | takvim | › | `#nextM` | C | ÇALIŞIYOR | - |
@@ -341,17 +349,17 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | notlar / #dlg | Kaydet | `#nSave` | C | ÇALIŞIYOR | - |
 | notlar | 🎙️ Sesli Not | `#noteVoiceBtn` | C | ÇALIŞIYOR | - |
 | notlar / #dlg | Sesi Kaydet | `#vnSaveAudio` | C | ÇALIŞIYOR | - |
-| notlar | Düzenle | `button[data-note-edit="not_mx27fvdhqerlz"]` | C | ÇALIŞIYOR | - |
+| notlar | Düzenle | `button[data-note-edit="not_mx29vp4qn167f"]` | C | ÇALIŞIYOR | - |
 | notlar / #dlg | Kaydet | `#nSave` | C | ÇALIŞIYOR | - |
-| notlar | .md İndir | `button[data-note-export="not_mx27fvdhqerlz"]` | C | ÇALIŞIYOR | - |
+| notlar | .md İndir | `button[data-note-export="not_mx29vp4qn167f"]` | C | ÇALIŞIYOR | - |
 | sureler | Süreyi ajandaya ekle | `#sAdd` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Tamam | `button[data-close=""]` | C | ÇALIŞIYOR | - |
 | sureler | Geçmiş (1) ▾ | `summary` | C | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx27g2d516m57"]` | C | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29vw4qjybl3"]` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | sureler | Geçmiş (0) ▾ | `summary` | C | ÇALIŞIYOR | - |
 | sureler | Bu hafta (1) ▾ | `summary` | C | ÇALIŞIYOR | - |
-| sureler | İşlemi yaptım | `button[data-do-action="mx27g2d5ae4j7"]` | C | ÇALIŞIYOR | - |
+| sureler | İşlemi yaptım | `button[data-do-action="mx29vw4qmqmlj"]` | C | ÇALIŞIYOR | - |
 | sureler / #dlg | Kaydet | `#aSave` | C | ÇALIŞIYOR | - |
 | veri | İçe aktarma raporu ▸ | `summary` | C | ÇALIŞIYOR | - |
 | veri | İçe aktarma raporu ▾ | `summary` | C | ÇALIŞIYOR | - |
@@ -370,7 +378,11 @@ Otomatik tarama: `node tests/dugme-taramasi.mjs`. Veri kaynağı yalnız uydurma
 | veri | Kaydet | `#portalSave` | C | ÇALIŞIYOR | - |
 | veri | Örnek veri yükle | `#demo` | C | ÇALIŞIYOR | - |
 | botlar | PC'den durumu oku | `#botRefreshBtn` | C | ÇALIŞIYOR | - |
+| botlar | Nasıl çalışır / kurulum | `summary` | C | ÇALIŞIYOR | - |
 | botlar | Veri sekmesine git | `button[data-bot-veri-git=""]` | C | ÇALIŞIYOR | - |
+| botlar | Tümü | `button[data-cmd-filter="all"]` | C | ÇALIŞIYOR | - |
+| botlar | Geri alınabilir | `button[data-cmd-filter="undo"]` | C | ÇALIŞIYOR | - |
+| botlar | Notlara git | `button[data-yz-notlar-git=""]` | C | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg | Süre oluştur | `#shCreate` | C | ÇALIŞIYOR | - |
 | paylaşım / #shareDlg / #shareDlg | Süre oluştur | `#shCreate` | C | ÇALIŞIYOR | - |
 

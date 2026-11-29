@@ -115,25 +115,31 @@ try {
     await ctx.close();
   });
 
-  await test('2 — dosya yok: eylemler pasif, "hiç çalışmamış", writeFile çağrılmadı', async () => {
+  await test('2 — dosya yok: eylemler etkin, "hiç çalışmamış" uyarısı ve istek yazılır', async () => {
     const { ctx, page } = await yeniSayfa();
     await mockKur(page, { durum: null });
     await gosterBotlar(page);
+    await toastTemizle(page);
     const buttons = page.locator('#botStatusList button[data-bot]');
-    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isDisabled(), true);
+    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isEnabled(), true);
     assert.match(await page.locator('#botStatusList').innerText(), /PC gözetmeni hiç çalışmamış/);
-    assert.deepEqual(await page.evaluate(() => window.__botMock.writes), []);
+    assert.match(await page.locator('#botStatusMeta').innerText(), /Kurulum gerekli/);
+    await buttons.first().click();
+    await toastBekle(page);
+    assert.match(await page.locator('#toast').textContent(), /İstek PC'ye bırakıldı.*Not: Gözetmen durumu yok/);
+    assert.equal(await page.evaluate(() => window.__botMock.writes.length), 1);
     await ctx.close();
   });
 
-  await test('3 — 61 dk eski durum: eylemler pasif, "yanıt vermiyor"', async () => {
+  await test('3 — 61 dk eski durum: eylemler etkin, "yanıt vermiyor" uyarısı', async () => {
     const { ctx, page } = await yeniSayfa();
     const eski = new Date(Date.now() - 61 * 60 * 1000).toISOString();
     await mockKur(page, { durum: tazeDurum({ guncelleme: eski }) });
     await gosterBotlar(page);
     const buttons = page.locator('#botStatusList button[data-bot]');
-    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isDisabled(), true);
+    for (let i = 0; i < await buttons.count(); i++) assert.equal(await buttons.nth(i).isEnabled(), true);
     assert.match(await page.locator('#botStatusList').innerText(), /yanıt vermiyor \(ADA-HUKUK kapalı olabilir\)/);
+    assert.match(await page.locator('#botStatusMeta').innerText(), /PC yanıt vermiyor/);
     await ctx.close();
   });
 
@@ -375,7 +381,35 @@ try {
     await ctx.close();
   });
 
-  await test('14 — whitelist: bilinmeyen bot ve kaldırılan eylemler red', async () => {
+  await test('14 — kurulum rehberi görünür ve YZ listesi filtrelenir', async () => {
+    const { ctx, page } = await yeniSayfa();
+    await mockKur(page, { durum: tazeDurum() });
+    const yardim = await page.locator('#botSetupYardim').innerText();
+    assert.match(yardim, /ADA-HUKUK-BOT-GOZETMENI-5DK/);
+    assert.match(yardim, /bot-durum\.json/);
+    assert.match(yardim, /bot-istek-\*\.json/);
+
+    await page.evaluate(() => {
+      window.__ajanda.applyCommand({
+        id: 'cmd-filtro-1', islem: 'not_ekle', kaynak: 'sesli-asistan',
+        veri: { baslik: 'Filtrelenebilir not', icerikMd: 'Yalnızca sentetik içerik.' }
+      });
+      window.__ajanda.S.commandLog.unshift({
+        id: 'cmd-filtro-2', ts: new Date().toISOString(), islem: 'not_ekle',
+        kaynak: 'mcp', ozet: 'Geri alınamaz filtre kaydı', undoPayload: null, undone: false
+      });
+      window.__ajanda.setView('botlar');
+    });
+    assert.match(await page.locator('#yzCommandMeta').innerText(), /2 komut · 1 geri alınabilir/);
+    assert.match(await page.locator('#yzCommandList').innerText(), /Geri alınamaz filtre kaydı/);
+    await page.locator('[data-cmd-filter="undo"]').click();
+    const filtreli = await page.locator('#yzCommandList').innerText();
+    assert.match(filtreli, /Filtrelenebilir not/);
+    assert.ok(!filtreli.includes('Geri alınamaz filtre kaydı'));
+    await ctx.close();
+  });
+
+  await test('15 — whitelist: bilinmeyen bot ve kaldırılan eylemler red', async () => {
     const { ctx, page } = await yeniSayfa();
     const r = await page.evaluate(async () => {
       const bad1 = await window.__ajanda.sendBotControl('bilinmeyen_bot', 'simdi_calistir');

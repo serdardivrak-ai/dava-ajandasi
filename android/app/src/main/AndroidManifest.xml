@@ -50,6 +50,14 @@
 
         </activity>
 
+        <!-- Kaynağı aç: harici uygulamaya geçmeden https bağlantısını uygulama içinde gösterir. -->
+        <activity
+            android:name=".SourceViewerActivity"
+            android:label="Kaynak"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
