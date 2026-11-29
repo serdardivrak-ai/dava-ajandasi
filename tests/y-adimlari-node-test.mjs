@@ -451,6 +451,81 @@ await test('consumeShared audio/* paylaşımını ses dosyası + meta.json ve tr
   assert.ok(note.etiketler.includes('sesli-not'));
 });
 
+await test('T4: audioHata=BUYUK ses dosyası/meta.json yazmaz, Türkçe uyarı ve günlük satırı üretir', async () => {
+  const { ajanda, window, els } = createMockEnv();
+  const binFiles = new Map();
+  const txtFiles = new Map();
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        async writeBinaryFile({ fileName, base64, mimeType }) {
+          binFiles.set(fileName, { base64, mimeType });
+          return { ok: true };
+        },
+        async writeFile({ fileName, content }) {
+          txtFiles.set(fileName, content);
+          return { ok: true };
+        },
+      },
+    },
+  };
+  ajanda.S.settings.folderUri = 'content://mock/folder';
+  const notSayisi = ajanda.S.notes.length;
+
+  const res = await ajanda.consumeShared({
+    audioHata: 'BUYUK',
+    audioBase64: '',
+    fileName: 'buyuk-kayit.m4a',
+    mimeType: 'audio/mp4',
+    subject: 'Büyük Kayıt',
+  });
+  const beklenen = `Ses kaydı 10 MB'tan büyük, ajandaya alınamadı. Kaydı bölerek ya da PC'den ekleyin.`;
+  assert.equal(res.ok, false);
+  assert.equal(res.audioHata, 'BUYUK');
+  assert.equal(res.uyari, beklenen);
+  assert.equal(binFiles.size, 0);
+  assert.equal(txtFiles.size, 0);
+  assert.equal(ajanda.S.notes.length, notSayisi);
+  assert.ok(els.get('#dlgBody').innerHTML.includes(beklenen.replace(/'/g, '&#39;')));
+  assert.ok(ajanda.S.log.some((l) => l.msg.includes(beklenen)));
+});
+
+await test('T4: audioHata yokken Y4 davranışı aynen sürer (uyarı ve hata günlüğü yok)', async () => {
+  const { ajanda, window, els } = createMockEnv();
+  const binFiles = new Map();
+  const txtFiles = new Map();
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        async writeBinaryFile({ fileName, base64, mimeType }) {
+          binFiles.set(fileName, { base64, mimeType });
+          return { ok: true };
+        },
+        async writeFile({ fileName, content }) {
+          txtFiles.set(fileName, content);
+          return { ok: true };
+        },
+      },
+    },
+  };
+  ajanda.S.settings.folderUri = 'content://mock/folder';
+
+  const res = await ajanda.consumeShared({
+    audioBase64: 'U0VTX09STkVL',
+    fileName: 'kucuk-kayit.m4a',
+    mimeType: 'audio/mp4',
+    subject: 'Küçük Kayıt',
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.writtenAudio, true);
+  assert.equal(res.uyari, undefined);
+  assert.equal(binFiles.size, 1);
+  assert.ok(txtFiles.has(res.metaName));
+  assert.ok(ajanda.S.notes.some((n) => n.sesDosyasi === res.audioName));
+  assert.equal((els.get('#dlgBody') && els.get('#dlgBody').innerHTML) || '', '');
+  assert.equal(ajanda.S.log.some((l) => l.msg.includes('Ses paylaşımı alınamadı')), false);
+});
+
 console.log('\nAdım Y5 Testleri (Botlar & YZ Kontrol Paneli ve Beyaz Liste):');
 
 await test('syncBotStatusFromFolder bot-durum.json okur ve sendBotControl beyaz listeyi zorlar', async () => {
