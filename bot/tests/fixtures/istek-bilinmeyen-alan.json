@@ -1,0 +1,10 @@
+{
+  "surum": 1,
+  "id": "istek-kotu-1",
+  "bot": "ajanda_botu",
+  "eylem": "simdi_calistir",
+  "kaynak": "mobil-uygulama",
+  "olusturma": "2026-11-29T06:23:00.000Z",
+  "cmd": ["--kuru"],
+  "shell": true
+}
