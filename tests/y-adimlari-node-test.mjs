@@ -160,7 +160,7 @@ await test('Eski şemadan (v4) müvekkil kartları otomatik türetilir (migrateS
     log: [],
   };
   const { ajanda } = createMockEnv({ 'davaAjandasi.v1': JSON.stringify(legacy) });
-  assert.equal(ajanda.S.schemaVersion, 5);
+  assert.equal(ajanda.S.schemaVersion, 6);
   const clients = Object.values(ajanda.S.clients);
   assert.equal(clients.length, 1);
   assert.equal(clients[0].ad, 'Örnek Müvekkil A');

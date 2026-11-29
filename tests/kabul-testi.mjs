@@ -767,7 +767,7 @@ kontrol('Uzamalı süre rawEnd saklar, kartta "Uzamasız son gün" gösterir, ih
   sureMotoru.notifBodies.some(b => b.includes('Uzamasız son gün')) &&
   sureMotoru.tabloDisi2028.outOfHolidayRange === true &&
   sureMotoru.ui2028ErrText.includes('Bu yıl için tatil listesi yok, son günü elle kontrol edin') &&
-  sureMotoru.eskiSureState.schemaVersion === 5 &&
+  sureMotoru.eskiSureState.schemaVersion === 6 &&
   sureMotoru.eskiSureState.items[0].rejim === 'HMK' && sureMotoru.eskiSureState.items[0].date === '2026-09-07' &&
   sureMotoru.eskiSureState.items[1].rejim === 'CMK' && sureMotoru.eskiSureState.items[1].date === '2026-09-03' &&
   sureMotoru.eskiSureState.items[2].rejim === 'YOK' && sureMotoru.eskiSureState.items[2].date === '2026-08-03',
