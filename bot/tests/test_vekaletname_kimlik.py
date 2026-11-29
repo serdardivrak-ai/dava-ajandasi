@@ -83,7 +83,7 @@ class TestVekaletnameKimlik(unittest.TestCase):
 
         _pdf_yaz(klasor / "v1.pdf", [
             "VEKALETNAME", "Muvekkil: Ornek Muvekkil A.S.", f"TCKN: {TCKN1}",
-            "Noter: Ornek Noter", "Tarih: 01.12.2025", "Yevmiye: 12345",
+            "Noter: Ornek Noter", "Noter No: 123", "Tarih: 01.12.2025", "Yevmiye: 12345",
         ])
         _pdf_yaz(klasor / "v2.pdf", [
             "VEKALETNAME", "Muvekkil: Ornek Kurum A.S.", f"Vergi No / VKN: {VKN1}",
@@ -134,6 +134,11 @@ class TestVekaletnameKimlik(unittest.TestCase):
             self.assertEqual(s["tckn"], TCKN1)
             self.assertEqual(s["mkod"], "M0001")
             self.assertEqual(s["kaynak_dosya"], "v1.pdf")
+            self.assertEqual(s["noter"], "Ornek Noter")
+            self.assertEqual(s["noter_no"], "123")
+            self.assertEqual(s["tarih"], "01.12.2025")
+            self.assertEqual(s["yevmiye"], "12345")
+            self.assertEqual(s["avukatlar"], "Av. Ornek")
             self.assertIn("noter=Ornek Noter", s["not"])
             self.assertIn("tarih=01.12.2025", s["not"])
             self.assertIn("yevmiye=12345", s["not"])

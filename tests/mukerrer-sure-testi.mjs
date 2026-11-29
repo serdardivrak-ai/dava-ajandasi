@@ -231,6 +231,68 @@ kontrol('Göç birleştirmesi geri alınabilir',
   geriAl.birlesen === 1 && geriAl.yedekVar === true && geriAl.geriSayi === 2 &&
   geriAl.ids === 'a-geri,k-geri' && geriAl.sürüm === 6, JSON.stringify(geriAl));
 
+// ---------- 10) Şema 6 (güncel) iken oluşan çift de temizlenir ----------
+const guncelSema = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0; S.cases = {}; S.clients = {}; S.notes.length = 0; S.log.length = 0;
+  S.backup = null; S.schemaVersion = 6;
+  const ortak = { type: 'sure', date: '2027-02-10', time: '', title: 'Celse hazırlığı', court: 'Örnekköy 7. Asliye Hukuk Mahkemesi', no: '2026/910', done: false };
+  S.items.push({ ...ortak, id: 'k-guncel', src: 'csv' });
+  S.items.push({ ...ortak, id: 'a-guncel', src: 'otomatik', otomatik: true, autoId: 'OTO-ORNEK-020' });
+  const dondu = A.migrateState(S);
+  return { dondu, sayi: S.items.length, sürüm: S.schemaVersion, yedekVar: Boolean(S.backup) };
+});
+kontrol('Güncel şemada oluşan mükerrer de birleşir',
+  guncelSema.sayi === 1 && guncelSema.sürüm === 6 && guncelSema.yedekVar === true, JSON.stringify(guncelSema));
+
+// ---------- 11) Duruşma çifti de birleşir ----------
+const durusma = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0; S.cases = {}; S.clients = {}; S.notes.length = 0; S.log.length = 0;
+  S.backup = null; S.schemaVersion = 6;
+  const ortak = { type: 'durusma', date: '2027-03-01', time: '10:30', title: 'Duruşma', court: 'Örnekköy 3. Asliye Ceza Mahkemesi', no: '2026/911', done: false };
+  S.items.push({ ...ortak, id: 'h-csv', src: 'csv' });
+  S.items.push({ ...ortak, id: 'h-bot', src: 'otomatik', otomatik: true, autoId: 'OTO-ORNEK-021' });
+  A.migrateState(S);
+  return { sayi: S.items.length, kaynak: S.items[0] && S.items[0].src };
+});
+kontrol('Aynı dosya/gün/saatteki duruşma çifti tek kayda iner',
+  durusma.sayi === 1 && durusma.kaynak === 'csv', JSON.stringify(durusma));
+
+// ---------- 12) Aynı barkod, farklı iş adı: De Jure + Gmail aynı olayı anlar ----------
+const barkod = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0; S.cases = {}; S.clients = {}; S.notes.length = 0; S.log.length = 0;
+  S.backup = null; S.schemaVersion = 6;
+  const ortak = { type: 'sure', date: '2027-04-12', time: '', court: 'Örnekköy 9. Ağır Ceza Mahkemesi', no: '2026/912', done: false };
+  S.items.push({ ...ortak, id: 'k-barkod', title: 'De Jure iş adı', src: 'csv' });
+  S.items.push({ ...ortak, id: 'a-barkod', title: 'Gmail tebligat iş adı', src: 'otomatik', otomatik: true,
+    autoId: 'OTO-ORNEK-022', barkod: 'ORNEK-BARKOD-022', kaynakRef: 'ornek-ref-022' });
+  A.migrateState(S);
+  return { sayi: S.items.length, baslik: S.items[0] && S.items[0].title, isaretli: S.items.some(i => i && i.olasiMukerrer) };
+});
+kontrol('Aynı barkodlu De Jure/Gmail çifti iş adı farklı olsa da birleşir',
+  barkod.sayi === 1 && barkod.isaretli === false, JSON.stringify(barkod));
+
+// ---------- 13) Birleştirilmemiş çift görünümde de tekrar etmez ----------
+const gorunum = await sayfa.evaluate(() => {
+  const A = window.__ajanda, S = A.S;
+  localStorage.clear();
+  S.items.length = 0;
+  const ortak = { type: 'sure', date: '2027-05-20', time: '', court: 'Örnekköy 4. Asliye Ticaret Mahkemesi', no: '2026/913', title: 'Süre', done: false };
+  S.items.push({ ...ortak, id: 'g1', barkod: 'ORNEK-BARKOD-023' });
+  S.items.push({ ...ortak, id: 'g2', barkod: 'ORNEK-BARKOD-023', otomatik: true, autoId: 'OTO-ORNEK-023' });
+  A.setView('takvim');
+  const takvim = document.querySelector('#cal').textContent;
+  A.setView('sureler');
+  return { tekil: A.dedupForDisplay(S.items).length, takvim,
+    sureSatiri: (document.querySelector('#sureList') || {}).textContent || '' };
+});
+kontrol('Görünüm katmanı aynı olayı bir kez gösterir', gorunum.tekil === 1, JSON.stringify(gorunum));
+
 await tarayici.close();
 console.log(`\nH testleri: ${hata ? hata + ' KALDI' : 'tamamı GEÇTİ'}`);
 process.exit(hata ? 1 : 0);

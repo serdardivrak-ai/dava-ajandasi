@@ -257,6 +257,8 @@ public class ContactsReaderPlugin extends Plugin {
                     o.put("accountName", hesap);
                     o.put("displayName", ad);
                     o.put("not", rawNot(resolver, rawId));
+                    o.put("telefonlar", rawTelefonlar(resolver, rawId));
+                    o.put("epostalar", rawEpostalar(resolver, rawId));
                     if ("com.google".equals(tur)) {
                         google.add(o);
                     } else {
@@ -274,6 +276,54 @@ public class ContactsReaderPlugin extends Plugin {
             for (JSObject o : diger) {
                 sonuc.put(o);
             }
+        }
+        return sonuc;
+    }
+
+    private JSArray rawTelefonlar(ContentResolver resolver, String rawContactId) {
+        JSArray sonuc = new JSArray();
+        String[] projection = new String[] { ContactsContract.CommonDataKinds.Phone.NUMBER };
+        String selection = ContactsContract.CommonDataKinds.Phone.RAW_CONTACT_ID + " = ?";
+        try (Cursor cursor = resolver.query(
+            ContactsContract.CommonDataKinds.Phone.CONTENT_URI, projection, selection,
+            new String[] { rawContactId }, null
+        )) {
+            if (cursor != null) {
+                int idx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Phone.NUMBER);
+                Set<String> gorulen = new HashSet<>();
+                while (cursor.moveToNext()) {
+                    String tel = cursor.getString(idx);
+                    if (tel != null && !tel.trim().isEmpty() && gorulen.add(tel.trim())) {
+                        sonuc.put(tel.trim());
+                    }
+                }
+            }
+        } catch (SecurityException ex) {
+            // İzin yoksa iletişim bilgisi eklenmez; uygulama çalışmaya devam eder.
+        }
+        return sonuc;
+    }
+
+    private JSArray rawEpostalar(ContentResolver resolver, String rawContactId) {
+        JSArray sonuc = new JSArray();
+        String[] projection = new String[] { ContactsContract.CommonDataKinds.Email.ADDRESS };
+        String selection = ContactsContract.CommonDataKinds.Email.RAW_CONTACT_ID + " = ?";
+        try (Cursor cursor = resolver.query(
+            ContactsContract.CommonDataKinds.Email.CONTENT_URI, projection, selection,
+            new String[] { rawContactId }, null
+        )) {
+            if (cursor != null) {
+                int idx = cursor.getColumnIndexOrThrow(ContactsContract.CommonDataKinds.Email.ADDRESS);
+                Set<String> gorulen = new HashSet<>();
+                while (cursor.moveToNext()) {
+                    String ep = cursor.getString(idx);
+                    if (ep != null && ep.contains("@") && gorulen.add(ep.trim())) {
+                        sonuc.put(ep.trim());
+                    }
+                }
+            }
+        } catch (SecurityException ex) {
+            // İzin yoksa iletişim bilgisi eklenmez; uygulama çalışmaya devam eder.
         }
         return sonuc;
     }

@@ -35,7 +35,7 @@ try {
 
   // 11 eski sütun + yeni sütunlar; fixture yalnızca sahte kimlik numaraları içerir
   const headerLine = csvText.split(/\r?\n/)[0];
-  assert.match(headerLine, /^Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak,Aktif,Mkod,Kart,Klasör,Müvekkil Tür,Müvekkil TCKN,Müvekkil VKN,Vergi Dairesi,Vekâletname,Kimlik Durumu/);
+  assert.match(headerLine, /^Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak,Aktif,Mkod,Kart,Klasör,Müvekkil Tür,Müvekkil TCKN,Müvekkil VKN,Vergi Dairesi,Vekâletname,Noter,Noter No,Vekâletname Tarihi,Yevmiye No,Diğer Avukatlar,Kimlik Durumu/);
 
   const result = await page.evaluate(async (text) => {
     const rows = window.__ajanda.parseCSV(text);

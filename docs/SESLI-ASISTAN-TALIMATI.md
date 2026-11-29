@@ -25,7 +25,7 @@ DESTEKLENEN İŞLEMLER (`islem`):
 - `sure_tamamla`: { itemId?, esasNo?, baslik?, kanal?: "UYAP"|"fiziki"|"e-posta/KEP", aciklama? }
 - `islem_kaydet`: { mahkeme?, esasNo, tarih?, kanal?, aciklama }
 - `dava_guncelle`: { mahkeme, esasNo, konu?, kod?, vekalet?, notlar? }
-- `muvekkil_ekle` / `muvekkil_guncelle`: { ad, telefon?, eposta?, adres?, iletisimTercihi?, vekaletname?: { noter, tarih, yevmiye }, notMd? }
+- `muvekkil_ekle` / `muvekkil_guncelle`: { ad, telefon?, eposta?, adres?, iletisimTercihi?, vekaletname?: { noter, noterNo?, tarih, yevmiye, kaynakDosya?, vekiller?: [] }, vekiller?: [], vekaletnameler?: [{ noter, noterNo?, tarih, yevmiye, kaynakDosya?, vekiller?: [] }], notMd? }
 - `not_ekle` / `not_guncelle`: { id?, baslik, esasNo?, muvekkil?, etiketler?: [], icerikMd }
 - `not_gorev_isaretle`: { noteId, satir?, metin?, tamamlandi: true|false }
 - `kayit_arsivle`: { hedefTur: "item"|"note"|"client", hedefId }
