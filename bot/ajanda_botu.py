@@ -160,6 +160,12 @@ def taraflari_guncelle(dj, onbellek: dict, hatalar: list, simdi_utc=None) -> dic
         oge = next(o for o in liste if o.get("caseId") == cid)
         try:
             detay = dj.call("get_case_details", caseId=cid, limit=200)
+            for _ in range(5):  # 200'den fazla taraf/vekil: devam sayfaları
+                imlec = ((detay.get("taraflar") or {}).get("sonrakiImlec")
+                         or (detay.get("vekiller") or {}).get("sonrakiImlec"))
+                if not imlec:
+                    break
+                detay = ck.detay_birlestir(detay, dj.call("get_case_details", caseId=cid, limit=200, imlec=imlec))
             dosyalar[cid] = {"sonSenkron": oge.get("sonSenkron"), "cekildi": simdi_utc.isoformat(timespec="seconds"),
                              "kayit": ck.taraf_kaydi(oge, detay)}
         except Exception as e:  # tek dosya hatası diğerlerini durdurmaz

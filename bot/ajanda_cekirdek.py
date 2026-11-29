@@ -434,24 +434,35 @@ def _ad_sifat(t: dict) -> dict:
     return {"ad": str(t.get("adi") or "").strip(), "sifat": str(t.get("sifat") or "").strip()}
 
 
+KARSI_SIFAT = {"davaci": {"davali"}, "davali": {"davaci"}, "alacakli": {"borclu"}, "borclu": {"alacakli"}}
+
+
 def taraf_kaydi(oge: dict, detay: dict) -> dict:
-    """list_cases öğesi + get_case_details yanıtından uygulamaya gidecek taraf kaydını kurar."""
+    """list_cases öğesi + get_case_details yanıtından uygulamaya gidecek taraf kaydını kurar.
+    Karşı taraf: önce De Jure'nin muvekkiller.karsiTaraf listesi (ad eşleşmesi), yoksa müvekkilin kaba
+    sıfatının karşıtı (davacı↔davalı, alacaklı↔borçlu). Ceza dosyalarında karşı taraf ayrımı yapılmaz."""
     d = (detay or {}).get("dosya") or {}
     tr = (detay or {}).get("taraflar") or {}
     mv = (detay or {}).get("muvekkiller") or {}
     vk = (detay or {}).get("vekiller") or {}
     items = tr.get("items") or []
-    karsi_adlar = {tr_lower(x.get("adi")) for x in ((mv.get("karsiTaraf") or {}).get("items") or [])}
-    muvekkil_adlar = {tr_lower(x.get("adi")) for x in (mv.get("items") or [])}
-    muvekkiller, karsi, diger, gorulen = [], [], [], set()
+    karsi_adlar = {ad_norm(x.get("adi")) for x in ((mv.get("karsiTaraf") or {}).get("items") or [])} - {""}
+    muvekkil_adlar = {ad_norm(x.get("adi")) for x in (mv.get("items") or [])} - {""}
+    tekil, gorulen = [], set()
     for t in items:
-        anahtar = (tr_lower(t.get("adi")), tr_lower(t.get("sifat")))
+        anahtar = (ad_norm(t.get("adi")), ad_norm(t.get("sifat")))
         if not anahtar[0] or anahtar in gorulen:
             continue
         gorulen.add(anahtar)
-        if t.get("muvekkil") or anahtar[0] in muvekkil_adlar:
+        tekil.append((anahtar[0], t))
+    muv = [t for a, t in tekil if t.get("muvekkil") or a in muvekkil_adlar]
+    muv_kod = {str(t.get("sifatKodu") or "") for t in muv}
+    karsi_kod = set().union(*(KARSI_SIFAT.get(k, set()) for k in muv_kod)) if muv_kod else set()
+    muvekkiller, karsi, diger = [], [], []
+    for a, t in tekil:
+        if t.get("muvekkil") or a in muvekkil_adlar:
             muvekkiller.append(_ad_sifat(t))
-        elif anahtar[0] in karsi_adlar:
+        elif (karsi_adlar and a in karsi_adlar) or (not karsi_adlar and str(t.get("sifatKodu") or "") in karsi_kod):
             karsi.append(_ad_sifat(t))
         else:
             diger.append(_ad_sifat(t))
@@ -476,8 +487,20 @@ def taraf_kaydi(oge: dict, detay: dict) -> dict:
         "karsiTaraf": karsi,
         "digerTaraflar": diger,
         "vekiller": vekiller,
-        "eksikSayfa": bool(tr.get("devamVar")),
+        "eksikSayfa": bool(tr.get("devamVar") or vk.get("devamVar")),
     }
+
+
+def detay_birlestir(ilk: dict, sonraki: dict) -> dict:
+    """get_case_details devam sayfasındaki taraflar/vekiller öğelerini ilk yanıta ekler."""
+    for ad in ("taraflar", "vekiller"):
+        ek = (sonraki or {}).get(ad) or {}
+        if not ek.get("items"):
+            continue
+        hedef = ilk.setdefault(ad, {})
+        hedef["items"] = list(hedef.get("items") or []) + list(ek["items"])
+        hedef["devamVar"], hedef["sonrakiImlec"] = ek.get("devamVar"), ek.get("sonrakiImlec")
+    return ilk
 
 
 def yenilenecekler(liste: list[dict], onbellek: dict, simdi_utc: datetime, parti: int,

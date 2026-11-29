@@ -244,6 +244,31 @@ class Taraflar(unittest.TestCase):
         self.assertEqual(k["vekiller"][0], {"ad": "DENEME AVUKAT", "buro": True, "temsil": ["ÖRNEK A"]})
         self.assertFalse(k["eksikSayfa"])
 
+    def test_karsi_taraf_sifattan(self):
+        # De Jure karsiTaraf listesi boşsa müvekkilin sıfatının karşıtı karşı taraf sayılır
+        d = dava_detay(
+            [{"adi": "ÖRNEK A", "sifat": "Davalı", "sifatKodu": "davali", "muvekkil": True},
+             {"adi": "ÖRNEK B", "sifat": "Davacı", "sifatKodu": "davaci", "muvekkil": False},
+             {"adi": "ÖRNEK C", "sifat": "Dahili Davalı", "sifatKodu": "davali", "muvekkil": False},
+             {"adi": "ÖRNEK D", "sifat": "Asli Müdahil", "sifatKodu": "mudahil", "muvekkil": False}])
+        k = ck.taraf_kaydi(self.OGE, d)
+        self.assertEqual([t["ad"] for t in k["karsiTaraf"]], ["ÖRNEK B"])
+        self.assertEqual([t["ad"] for t in k["digerTaraflar"]], ["ÖRNEK C", "ÖRNEK D"])
+
+    def test_karsi_taraf_ad_yazim_farki(self):
+        d = dava_detay([{"adi": "ÖRNEK A", "sifat": "Davacı", "muvekkil": True},
+                        {"adi": "Örnek  B Ltd. Şti.", "sifat": "Davalı", "muvekkil": False}],
+                       karsi_adlari=["ÖRNEK B LTD ŞTİ"])
+        self.assertEqual([t["ad"] for t in ck.taraf_kaydi(self.OGE, d)["karsiTaraf"]], ["Örnek  B Ltd. Şti."])
+
+    def test_detay_birlestir(self):
+        ilk = dava_detay([{"adi": "ÖRNEK A", "sifat": "Davacı", "muvekkil": True}], devam=True)
+        ilk["taraflar"]["sonrakiImlec"] = "i2"
+        ek = {"taraflar": {"items": [{"adi": "ÖRNEK B", "sifat": "Davalı"}], "devamVar": False, "sonrakiImlec": None}}
+        k = ck.taraf_kaydi(self.OGE, ck.detay_birlestir(ilk, ek))
+        self.assertFalse(k["eksikSayfa"])
+        self.assertEqual(len(k["muvekkiller"]) + len(k["karsiTaraf"]) + len(k["digerTaraflar"]), 2)
+
     def test_taraf_kaydi_bos(self):
         k = ck.taraf_kaydi(self.OGE, dava_detay([], durum="bos"))
         self.assertEqual(k["tarafDurumu"], "bos")
