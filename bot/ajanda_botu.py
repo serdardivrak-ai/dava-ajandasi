@@ -2,11 +2,12 @@
 
 Tüm kaynaklar SALT OKUNUR:
 - De Jure Desktop yerel MCP (dj_client.py ile; yalnız get_status, list_tebligat, get_tebligat_detail,
-  list_icra_deadlines, list_hearings). Senkron başlatmaz, yazmaz.
+  list_icra_deadlines, list_hearings, list_cases, get_case_details). Senkron başlatmaz, yazmaz.
 - Gmail IMAP: klasör readonly=True ile seçilir, ileti BODY.PEEK[] ile alınır (okundu işareti konmaz);
   STORE/EXPUNGE/COPY/APPEND/SMTP yoktur.
 - Büro Ortak İş Listesi: worklist.sqlite3 mode=ro, gunluk_is_listesi.json yalnız okunur.
 Tek yazılan dosya --cikti ile verilen JSON'dur (aynı klasörde geçici dosya + atomik değiştirme).
+Ayrıca yerel taraf önbelleği bot/durum/taraf-onbellek.json (bu bilgisayarda kalır, Drive'a ve depoya girmez).
 """
 from __future__ import annotations
 
@@ -37,6 +38,12 @@ VARSAYILAN_CIKTI = BOT / "cikti" / "otomatik-sureler.json"
 MUTEX_ADI = "Global\\ADA-HUKUK-DEJURE-PIPELINE-LOCK"
 GUN_PENCERESI = 30
 SURUM = 1
+# Kapsam: De Jure'de bu avukata kayıtlı dosyalar (başka büro kullanıcısında da kayıtlı olsa dahil) + yalnız başka
+# büro kullanıcısına kayıtlı olup müvekkili bu avukatın müvekkili (ya da avukatın kendisi) olan dosyalar.
+# Yalnız başka kullanıcıya kayıtlı, müvekkili ilgisiz dosyaların tebligat/duruşma kayıtları ajandaya gelmez.
+TARAF_AVUKAT = "SERDAR DIVRAK"
+TARAF_PARTI = 120  # bir turda en fazla bu kadar get_case_details; ilk doldurma birkaç turda tamamlanır
+TARAF_ONBELLEK = BOT / "durum" / "taraf-onbellek.json"
 
 
 def simdi():
@@ -119,6 +126,56 @@ def dejure_oku(dj, sinir):
 
 
 # ---------------------------------------------------------------- Gmail (salt okunur IMAP)
+def onbellek_oku(yol: Path = None) -> dict:
+    yol = yol or TARAF_ONBELLEK
+    try:
+        return json.loads(yol.read_text(encoding="utf-8"))
+    except Exception:
+        return {"liste": [], "dosyalar": {}}
+
+
+def taraflari_guncelle(dj, onbellek: dict, hatalar: list, simdi_utc=None) -> dict:
+    """De Jure dosya listesinden kapsamı seçer (avukata kayıtlı dosyalar + müvekkili avukatın müvekkili olan
+    diğer büro dosyaları), hariç dosyaları önbelleğe yazar, kapsamdaki bayat/yeni dosyaların taraflarını çeker.
+    Hata olursa önbellekteki son bilgi korunur; ajanda çıktısı hiçbir durumda bu yüzden durmaz."""
+    simdi_utc = simdi_utc or datetime.now().astimezone()
+    dosyalar = onbellek.setdefault("dosyalar", {})
+    try:
+        liste_tum, _ = sayfala(dj, "list_cases", ust_sinir=10000, sekme="hepsi", limit=200,
+                               alanlar=["caseId", "dosyaNo", "mahkeme", "dosyaTuru", "sonSenkron", "avukatlar",
+                                        "muvekkiller"])
+        liste, haric = ck.kapsam_sec(liste_tum, TARAF_AVUKAT)
+        onbellek["liste"] = [{"caseId": o.get("caseId"), "sonSenkron": o.get("sonSenkron"),
+                              "mahkeme": o.get("mahkeme"), "dosyaNo": o.get("dosyaNo")} for o in liste]
+        dahil_anahtar = {ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in liste}
+        # Aynı mahkeme+esas hem dahil hem hariç görünürse (mükerrer kayıt) dahil sayılır.
+        onbellek["haric"] = sorted({ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) for o in haric} - dahil_anahtar)
+        onbellek["haric_dosyalar"] = sorted(
+            {(o.get("mahkeme") or "", o.get("dosyaNo") or "") for o in haric
+             if ck.dosya_anahtari(o.get("mahkeme"), o.get("dosyaNo")) not in dahil_anahtar})
+    except Exception as e:
+        hatalar.append(f"taraf listesi: {type(e).__name__}: {e}")
+        return onbellek
+    for cid in ck.yenilenecekler(liste, dosyalar, simdi_utc, TARAF_PARTI):
+        oge = next(o for o in liste if o.get("caseId") == cid)
+        try:
+            detay = dj.call("get_case_details", caseId=cid, limit=200)
+            for _ in range(5):  # 200'den fazla taraf/vekil: devam sayfaları
+                imlec = ((detay.get("taraflar") or {}).get("sonrakiImlec")
+                         or (detay.get("vekiller") or {}).get("sonrakiImlec"))
+                if not imlec:
+                    break
+                detay = ck.detay_birlestir(detay, dj.call("get_case_details", caseId=cid, limit=200, imlec=imlec))
+            dosyalar[cid] = {"sonSenkron": oge.get("sonSenkron"), "cekildi": simdi_utc.isoformat(timespec="seconds"),
+                             "kayit": ck.taraf_kaydi(oge, detay)}
+        except Exception as e:  # tek dosya hatası diğerlerini durdurmaz
+            hatalar.append(f"get_case_details {cid[:4]}…: {type(e).__name__}: {e}")
+    gecerli = {o.get("caseId") for o in liste}
+    for cid in [c for c in dosyalar if c not in gecerli]:
+        dosyalar.pop(cid, None)  # artık kapsamda olmayan dosya
+    return onbellek
+
+
 def gmail_sifre():
     sys.path.insert(0, str(BURO / "src"))
     from gunluk_is_listesi_mail import dpapi_unprotect  # 08:30 postacısının çözücüsü
@@ -240,10 +297,19 @@ def uret(args):
         except Exception as e:
             hatalar.append(f"gmail: {type(e).__name__}: {e}")
 
+    onbellek = onbellek_oku()
     with Kilit():
         dj = dj_baglan()
         tebl, detaylar, icra, durusma, h = dejure_oku(dj, sinir)
         hatalar += h
+        if not getattr(args, "taraf_yok", False):
+            onbellek = taraflari_guncelle(dj, onbellek, hatalar)
+    taraflar = ck.taraf_bolumu(onbellek.get("liste") or [], onbellek.get("dosyalar") or {})
+    if not getattr(args, "taraf_yok", False) and not getattr(args, "kuru", False):
+        try:
+            atomik_yaz(TARAF_ONBELLEK, onbellek)
+        except Exception as e:
+            hatalar.append(f"taraf önbelleği: {type(e).__name__}: {e}")
 
     barkod_mail = {m["barkod"]: m for m in mail["uets"]}
     esas_mail = {}
@@ -334,6 +400,10 @@ def uret(args):
             k["is_listesi_gorevleri"] = es
 
     kayitlar = ck.tekillestir(kayitlar)
+    haric = set(onbellek.get("haric") or [])
+    once = len(kayitlar)
+    kayitlar = [k for k in kayitlar if ck.kayit_kapsamda_mi(k, haric)]
+    kapsam_disi = once - len(kayitlar)
 
     sayac = {}
     for k in kayitlar:
@@ -346,9 +416,15 @@ def uret(args):
         "uretim": baslangic.isoformat(timespec="seconds"),
         "ozet": {"kaynak": sayac, "durum": durumlar, "uets_mail": len(mail["uets"]),
                  "uets_mail_dejure_eslesen": len(kullanilan), "adalet_mail": len(mail["adalet"]),
-                 "ayristirilamayan_mail": mail["ayristirilamayan"], "dejure_tebligat": len(tebl)},
+                 "ayristirilamayan_mail": mail["ayristirilamayan"], "dejure_tebligat": len(tebl),
+                 "taraf_dosya": len(onbellek.get("liste") or []), "taraf_kayit": len(taraflar),
+                 "taraf_bos": sum(1 for t in taraflar if t.get("tarafDurumu") != "hazir"),
+                 "kapsam_disi_kayit": kapsam_disi, "kapsam_disi_dosya": len(haric)},
         "hatalar": hatalar,
         "kayitlar": [ck.disa_aktar(k) for k in kayitlar],
+        "taraflar": taraflar,
+        # Uygulama bu dosyaların kendisinin dokunmadığı otomatik kayıtlarını kaldırır (kullanıcı işlemi olanlar kalır).
+        "kapsamDisi": [{"mahkeme": m, "esasNo": e} for m, e in (onbellek.get("haric_dosyalar") or [])],
     }
 
 
@@ -363,14 +439,18 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cikti", default=str(VARSAYILAN_CIKTI))
     ap.add_argument("--gmail-yok", action="store_true", help="Gmail'i okuma (deneme)")
+    ap.add_argument("--taraf-yok", action="store_true", help="De Jure taraf çekimini atla")
+    ap.add_argument("--kuru", action="store_true", help="Taraf önbelleğini diske yazma (deneme)")
     a = ap.parse_args()
     try:
         veri = uret(a)
     except Exception as e:
         print(json.dumps({"name": "AJANDA BOTU", "status": "error", "error": f"{type(e).__name__}: {e}"}, ensure_ascii=False))
         return 2
-    # Dosya şeması: yalnız surum, uretim, kayitlar (uygulamayla kararlaştırıldı); özet ve hatalar günlüğe gider.
-    atomik_yaz(Path(a.cikti), {"surum": veri["surum"], "uretim": veri["uretim"], "kayitlar": veri["kayitlar"]})
+    # Dosya şeması: surum, uretim, kayitlar, taraflar (uygulamayla kararlaştırıldı); özet ve hatalar günlüğe gider.
+    # surum 1 kalır: eski uygulama bilinmeyen "taraflar" anahtarını yok sayar.
+    atomik_yaz(Path(a.cikti), {"surum": veri["surum"], "uretim": veri["uretim"], "kayitlar": veri["kayitlar"],
+                               "taraflar": veri["taraflar"], "kapsamDisi": veri["kapsamDisi"]})
     print(json.dumps({"name": "AJANDA BOTU", "status": "ok" if not veri["hatalar"] else "partial",
                       "cikti": a.cikti, "ozet": veri["ozet"], "hatalar": veri["hatalar"]}, ensure_ascii=False))
     return 0 if not veri["hatalar"] else 1

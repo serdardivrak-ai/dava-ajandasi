@@ -415,3 +415,161 @@ def motor_sonucu_uygula(kayit: dict, sonuc: dict | None) -> dict:
     kayit["notlar"] += [n for n in (sonuc.get("rejimNotu"), *(sonuc.get("notes") or []), *(sonuc.get("warnings") or [])) if n]
     kayit["durum"] = "hesaplandi"
     return kayit
+
+
+# ---------------------------------------------------------------- taraflar (De Jure get_case_details)
+TARAF_TAZELIK_SAAT = 24
+
+
+def avukat_dosyasi_mi(oge: dict, avukat: str) -> bool:
+    """list_cases öğesinde büro kullanıcısı (avukatlar) içinde verilen avukat var mı (Türkçe harfe duyarsız)."""
+    hedef = re.sub(r"\s+", " ", tr_lower(avukat).replace("ı", "i")).strip()
+    for a in oge.get("avukatlar") or []:
+        if re.sub(r"\s+", " ", tr_lower(a).replace("ı", "i")).strip() == hedef:
+            return True
+    return False
+
+
+def _ad_sifat(t: dict) -> dict:
+    return {"ad": str(t.get("adi") or "").strip(), "sifat": str(t.get("sifat") or "").strip()}
+
+
+KARSI_SIFAT = {"davaci": {"davali"}, "davali": {"davaci"}, "alacakli": {"borclu"}, "borclu": {"alacakli"}}
+
+
+def taraf_kaydi(oge: dict, detay: dict) -> dict:
+    """list_cases öğesi + get_case_details yanıtından uygulamaya gidecek taraf kaydını kurar.
+    Karşı taraf: önce De Jure'nin muvekkiller.karsiTaraf listesi (ad eşleşmesi), yoksa müvekkilin kaba
+    sıfatının karşıtı (davacı↔davalı, alacaklı↔borçlu). Ceza dosyalarında karşı taraf ayrımı yapılmaz."""
+    d = (detay or {}).get("dosya") or {}
+    tr = (detay or {}).get("taraflar") or {}
+    mv = (detay or {}).get("muvekkiller") or {}
+    vk = (detay or {}).get("vekiller") or {}
+    items = tr.get("items") or []
+    karsi_adlar = {ad_norm(x.get("adi")) for x in ((mv.get("karsiTaraf") or {}).get("items") or [])} - {""}
+    muvekkil_adlar = {ad_norm(x.get("adi")) for x in (mv.get("items") or [])} - {""}
+    tekil, gorulen = [], set()
+    for t in items:
+        anahtar = (ad_norm(t.get("adi")), ad_norm(t.get("sifat")))
+        if not anahtar[0] or anahtar in gorulen:
+            continue
+        gorulen.add(anahtar)
+        tekil.append((anahtar[0], t))
+    muv = [t for a, t in tekil if t.get("muvekkil") or a in muvekkil_adlar]
+    muv_kod = {str(t.get("sifatKodu") or "") for t in muv}
+    karsi_kod = set().union(*(KARSI_SIFAT.get(k, set()) for k in muv_kod)) if muv_kod else set()
+    muvekkiller, karsi, diger = [], [], []
+    for a, t in tekil:
+        if t.get("muvekkil") or a in muvekkil_adlar:
+            muvekkiller.append(_ad_sifat(t))
+        elif (karsi_adlar and a in karsi_adlar) or (not karsi_adlar and str(t.get("sifatKodu") or "") in karsi_kod):
+            karsi.append(_ad_sifat(t))
+        else:
+            diger.append(_ad_sifat(t))
+    vekiller = []
+    for v in vk.get("items") or []:
+        ad = str(v.get("adi") or "").strip()
+        if not ad:
+            continue
+        vekiller.append({"ad": ad, "buro": bool(v.get("kullanici")),
+                         "temsil": [str(x.get("adi") or "").strip() for x in (v.get("temsilEttigi") or []) if x.get("adi")]})
+    kullanici = (mv.get("kullanici") or [{}])[0] if mv.get("kullanici") else {}
+    durum = tr.get("durum") or ("hazir" if items else "bos")
+    return {
+        "mahkeme": d.get("mahkeme") or oge.get("mahkeme") or "",
+        "esasNo": d.get("dosyaNo") or oge.get("dosyaNo") or "",
+        "dosyaTuru": d.get("dosyaTuru") or oge.get("dosyaTuru") or "",
+        "uyapDurumu": d.get("durum") or "",
+        "sonSenkron": d.get("sonSenkron") or oge.get("sonSenkron") or None,
+        "tarafDurumu": durum if durum in ("hazir", "bos", "hata") else ("hazir" if items else "bos"),
+        "kullaniciUnvan": str(kullanici.get("unvan") or ""),
+        "muvekkiller": muvekkiller,
+        "karsiTaraf": karsi,
+        "digerTaraflar": diger,
+        "vekiller": vekiller,
+        "eksikSayfa": bool(tr.get("devamVar") or vk.get("devamVar")),
+    }
+
+
+def detay_birlestir(ilk: dict, sonraki: dict) -> dict:
+    """get_case_details devam sayfasındaki taraflar/vekiller öğelerini ilk yanıta ekler."""
+    for ad in ("taraflar", "vekiller"):
+        ek = (sonraki or {}).get(ad) or {}
+        if not ek.get("items"):
+            continue
+        hedef = ilk.setdefault(ad, {})
+        hedef["items"] = list(hedef.get("items") or []) + list(ek["items"])
+        hedef["devamVar"], hedef["sonrakiImlec"] = ek.get("devamVar"), ek.get("sonrakiImlec")
+    return ilk
+
+
+def yenilenecekler(liste: list[dict], onbellek: dict, simdi_utc: datetime, parti: int,
+                   tazelik_saat: int = TARAF_TAZELIK_SAAT) -> list[str]:
+    """Bu turda get_case_details çağrılacak caseId'ler. Öncelik: önbellekte hiç yok > UYAP senkronu değişmiş >
+    en eski çekilen (tazelik süresini aşmış). En fazla `parti` kadar."""
+    yok, degisen, bayat = [], [], []
+    for oge in liste:
+        cid = oge.get("caseId")
+        if not cid:
+            continue
+        o = onbellek.get(cid)
+        if not o:
+            yok.append(cid)
+            continue
+        if (oge.get("sonSenkron") or None) != o.get("sonSenkron"):
+            degisen.append(cid)
+            continue
+        try:
+            cekildi = datetime.fromisoformat(o.get("cekildi"))
+        except Exception:
+            bayat.append((datetime.min.replace(tzinfo=timezone.utc), cid))
+            continue
+        if simdi_utc - cekildi >= timedelta(hours=tazelik_saat):
+            bayat.append((cekildi, cid))
+    bayat.sort()
+    return (yok + degisen + [c for _, c in bayat])[:max(0, parti)]
+
+
+def taraf_bolumu(liste: list[dict], onbellek: dict) -> list[dict]:
+    """Güncel listede olan ve önbellekte kaydı bulunan dosyaların taraf kayıtları (mahkeme + esas sırasıyla)."""
+    out = []
+    for oge in liste:
+        o = onbellek.get(oge.get("caseId") or "")
+        if o and o.get("kayit"):
+            out.append(o["kayit"])
+    out.sort(key=lambda k: (tr_lower(k.get("mahkeme")), esas_norm(k.get("esasNo"))))
+    return out
+
+
+# ---------------------------------------------------------------- kapsam (hangi dosyalar ajandaya gelir)
+def ad_norm(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^0-9a-zçğıöşü ]+", " ", tr_lower(s).replace("ı", "i"))).strip()
+
+
+def kapsam_sec(liste_tum: list[dict], avukat: str) -> tuple[list[dict], list[dict]]:
+    """De Jure dosya listesini ikiye ayırır.
+    Dahil: avukata kayıtlı dosyalar + başka büro kullanıcısına kayıtlı olup müvekkili avukatın müvekkillerinden
+    biri (ya da avukatın kendisi) olan dosyalar. Hariç: yalnız başka büro kullanıcısına kayıtlı, müvekkili
+    avukatla ilgisiz dosyalar. Büro kullanıcısı (avukatlar) boş olan dosyalar hiçbir tarafa konmaz (bilinmiyor)."""
+    kendi = [o for o in liste_tum if avukat_dosyasi_mi(o, avukat)]
+    muvekkiller = {ad_norm(avukat)}
+    for o in kendi:
+        muvekkiller.update(ad_norm(m) for m in (o.get("muvekkiller") or []) if ad_norm(m))
+    dahil, haric = list(kendi), []
+    for o in liste_tum:
+        if not o.get("avukatlar") or avukat_dosyasi_mi(o, avukat):
+            continue
+        if any(ad_norm(m) in muvekkiller for m in (o.get("muvekkiller") or [])):
+            dahil.append(o)
+        else:
+            haric.append(o)
+    return dahil, haric
+
+
+def dosya_anahtari(mahkeme: str, esas: str) -> str:
+    return norm_mahkeme(mahkeme) + "|" + esas_norm(esas)
+
+
+def kayit_kapsamda_mi(kayit: dict, haric_anahtarlar: set[str]) -> bool:
+    """Bilinmeyen dosya ajandada kalır; yalnız açıkça hariç tutulan dosyanın kaydı düşer."""
+    return dosya_anahtari(kayit.get("mahkeme"), kayit.get("esas_no") or kayit.get("esasNo")) not in haric_anahtarlar

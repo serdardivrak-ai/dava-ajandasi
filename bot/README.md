@@ -8,7 +8,7 @@ tebligat, icra süresi ve duruşma kayıtlarını okuyup uygulamanın içe alaca
 
 | Kaynak | Nasıl | Güvence |
 |---|---|---|
-| De Jure Desktop | Yerel MCP, mevcut `dj_client.py` (Codex arşiv hattı klasöründen yol ile içe alınır) | Yalnız `get_status`, `list_tebligat`, `get_tebligat_detail`, `list_icra_deadlines`, `list_hearings`. Senkron, yazma yok. Oturum kapalıysa çıktı güncellenmez. |
+| De Jure Desktop | Yerel MCP, mevcut `dj_client.py` (Codex arşiv hattı klasöründen yol ile içe alınır) | Yalnız `get_status`, `list_tebligat`, `get_tebligat_detail`, `list_icra_deadlines`, `list_hearings`, `list_cases`, `get_case_details`. Senkron, yazma yok. Oturum kapalıysa çıktı güncellenmez. |
 | Gmail | IMAP `imap.gmail.com:993`, 08:30 postacısının DPAPI ile saklanan uygulama şifresi | Klasör `readonly=True`, ileti `BODY.PEEK[]`: okundu işareti konmaz. Silme, etiket, bayrak, gönderme yok. Son 30 gün: UETS "Yeni Elektronik Tebligat" ve adalet.gov.tr / UYAP. |
 | Büro Ortak İş Listesi | `worklist.sqlite3` (`mode=ro`), yedek olarak `gunluk_is_listesi.json` | Yalnız aynı dosyada açık görev var mı diye bakılır (`is_listesi_gorevleri`). |
 
@@ -29,7 +29,7 @@ Gizli bilgi (De Jure anahtarı, Gmail şifresi) bu klasöre yazılmaz, yazdırı
 
 ## Çıktı
 
-Uygulamayla kararlaştırılan şema (yalnız `surum`, `uretim`, `kayitlar`; özet ve hatalar günlüğe yazılır):
+Uygulamayla kararlaştırılan şema (`surum`, `uretim`, `kayitlar`, `taraflar`; özet ve hatalar günlüğe yazılır):
 
 ```json
 {"surum":1,"uretim":"2026-11-28T19:46:42+03:00","kayitlar":[
@@ -45,7 +45,35 @@ Uygulamayla kararlaştırılan şema (yalnız `surum`, `uretim`, `kayitlar`; öz
 - Tür belirsizse: `islem: "Tür belirsiz – kontrol et"`, `sure/birim/sonGun: null`, `rejim: ""`, `guven: "dusuk"`.
 - `guven: "yuksek"` yalnız De Jure belge türü eşleşip süre hesaplandığında.
 - Duruşmalar `durum: "durusma"`, `tarih`, `saat` alanlarıyla gelir; `sonGun` null'dır.
-- Dosyada müvekkil/taraf adı ve belge alıntısı yoktur; mahkeme + esas no yeterlidir.
+- `kayitlar` içinde müvekkil/taraf adı ve belge alıntısı yoktur; mahkeme + esas no yeterlidir.
+
+### Kapsam
+
+Ajandaya gelen dosyalar: De Jure'de `TARAF_AVUKAT`'a (Av. Serdar Divrak) kayıtlı dosyalar (başka büro kullanıcısında
+da kayıtlı olsa dahil) + yalnız başka büro kullanıcısına kayıtlı olup müvekkili Av. Divrak'ın müvekkillerinden biri
+ya da kendisi olan dosyalar. Yalnız başka kullanıcıya kayıtlı, müvekkili ilgisiz dosyaların tebligat/duruşma
+kayıtları `kayitlar`a yazılmaz. De Jure'de büro kullanıcısı boş görünen veya listede olmayan dosyanın kaydı kalır.
+
+### Taraflar (`taraflar`)
+
+Kapsamdaki dosyalar için. Kaynak `list_cases` (tek liste, ~6 sayfa) + dosya başına `get_case_details`. Bir turda en fazla `TARAF_PARTI` (120) dosya çekilir: önce hiç çekilmemiş, sonra
+UYAP senkronu değişmiş, sonra 24 saatten eski olanlar. İlk doldurma birkaç turda tamamlanır. Sonuçlar yerel
+`bot/durum/taraf-onbellek.json`'da tutulur (Drive'a ve depoya girmez); De Jure hata verirse son bilgi yazılır,
+ajanda çıktısı durmaz. `surum` 1 kalır; eski uygulama bu anahtarları yok sayar.
+
+`kapsamDisi`: `[{"mahkeme","esasNo"}]`, kapsam dışı kalan dosyalar. Uygulama bu dosyaların kullanıcının dokunmadığı otomatik kayıtlarını kaldırır; kullanıcı işlemi, teyidi, düzenlemesi veya elle kaydı olanlara dokunmaz.
+
+```json
+"taraflar":[{"mahkeme":"Örnekköy 3. Asliye Hukuk Mahkemesi","esasNo":"2099/7","dosyaTuru":"Hukuk Dava Dosyası",
+  "uyapDurumu":"Açık","sonSenkron":"2026-11-28T10:00:00.000Z","tarafDurumu":"hazir|bos|hata",
+  "kullaniciUnvan":"Davacı Vekili",
+  "muvekkiller":[{"ad":"…","sifat":"Davacı"}],"karsiTaraf":[{"ad":"…","sifat":"Davalı"}],
+  "digerTaraflar":[{"ad":"…","sifat":"Asli Müdahil"}],
+  "vekiller":[{"ad":"…","buro":true,"temsil":["…"]}],"eksikSayfa":false}]
+```
+
+`tarafDurumu: "bos"`: De Jure'de taraf kaydı yok (çoğunlukla UYAP senkronu eski, yalnız UYAP listesi kaydı).
+Deneme: `python -I bot\ajanda_botu.py --gmail-yok --kuru --cikti %TEMP%\deneme.json` (önbellek diske yazılmaz).
 
 `id` = barkod (yoksa De Jure tebligat kimliği) + işin adı üzerinden kararlıdır; aynı tebligat her turda aynı kimliği alır. Aynı id'yi alan kayıtlar (De Jure aynı barkodu birden fazla listelerse) dosyaya tek kez yazılır. Aynı barkodun türü belli bir işi varsa türü belirsiz kopyası ("İş belirlenemedi"/işsiz) yazılmaz; türü belli ama son günü hesaplanamayan işler ayrı yükümlülük olabileceği için "<iş> – son gün belirsiz, kontrol et" olarak kalır; hesaplanmış olan, o da birden fazlaysa en erken son gün tutulur. `uzamasizSonGun` her kayıtta vardır, hesap yoksa `null`.
 Dosya aynı klasörde geçici dosyaya yazılıp atomik olarak değiştirilir; tarihli kopya üretilmez.
