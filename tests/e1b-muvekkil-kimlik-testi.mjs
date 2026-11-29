@@ -34,7 +34,8 @@ const kontrol = (ad, kosul, detay = '') => { console.log((kosul ? 'GEÇTİ  ' : 
 kontrol('CSV: başlık satırı var', rows.length >= 2);
 for (const k of ['Mahkeme','Esas No','Müvekkil','Aktif','Mkod','Müvekkil Tür','Müvekkil TCKN','Müvekkil VKN','Vergi Dairesi','Vekâletname','Kimlik Durumu']) kontrol(`CSV: "${k}" sütunu var`, h.includes(k));
 const idxTckn = h.indexOf('Müvekkil TCKN'); const idxVkn = h.indexOf('Müvekkil VKN');
-kontrol('CSV: TCKN değerleri 11 hane', rows.slice(1).map(r=>r[idxTckn].trim()).filter(Boolean).every(t=>/^\d{11}$/.test(t)));
+kontrol('CSV: TCKN değerleri 11 hane (çok müvekkilli satırda " ; " ile ayrılır)',
+  rows.slice(1).map(r=>r[idxTckn].trim()).filter(Boolean).every(t=>t.split(/\s*;\s*/).filter(Boolean).every(x=>/^\d{11}$/.test(x))));
 kontrol('CSV: VKN değerleri 10 hane', rows.slice(1).map(r=>r[idxVkn].trim()).filter(Boolean).every(v=>/^\d{10}$/.test(v)));
 kontrol('CSV: Aktif sütunu Evet/Hayır', rows.slice(1).every(r=>['Evet','Hayır'].includes(r[h.indexOf('Aktif')].trim())));
 kontrol('CSV: Tür Kişi/Kurum', rows.slice(1).every(r=>['Kişi','Kurum'].includes(r[h.indexOf('Müvekkil Tür')].trim())));
@@ -49,7 +50,20 @@ try {
   // --- saf fonksiyonlar ---
   const pure = await page.evaluate(() => {
     const A = window.__ajanda;
+    // madde 1: pozitif mod10 + çalışma anında üretilen odd*7<even geçerli TCKN
+    const mod10 = x => ((x % 10) + 10) % 10;
+    const digits = [1,9,0,9,0,9,0,9,0];
+    const odd = digits[0]+digits[2]+digits[4]+digits[6]+digits[8];
+    const even = digits[1]+digits[3]+digits[5]+digits[7];
+    const d10 = mod10(odd*7-even); const d11 = mod10([...digits,d10].reduce((a,b)=>a+b,0));
+    const uretilen = [...digits,d10,d11].join('');
     return {
+      mod10neg29: A.mod10 ? A.mod10(-29) : mod10(-29),
+      mod10neg9: A.mod10 ? A.mod10(-9) : mod10(-9),
+      mod10pos7: A.mod10 ? A.mod10(7) : mod10(7),
+      uretilenOddLtEven: odd*7 < even,
+      uretilenValid: A.tcknGecerli(uretilen),
+      uretilen: uretilen,
       tcknValid: A.tcknGecerli('10000000146'),
       tcknInvalidCheckDigit: A.tcknGecerli('10000000145'),
       tcknShort: A.tcknGecerli('1000000014'),
@@ -63,6 +77,11 @@ try {
       kimlikRozet: A.KIMLIK_CELISKILI_ROZET,
     };
   });
+  kontrol('madde 1: mod10(-29)===1', pure.mod10neg29 === 1);
+  kontrol('madde 1: mod10(-9)===1', pure.mod10neg9 === 1);
+  kontrol('madde 1: mod10(7)===7', pure.mod10pos7 === 7);
+  kontrol('madde 1: üretilen TCKN odd*7<even', pure.uretilenOddLtEven === true);
+  kontrol('madde 1: üretilen geçerli TCKN kabul edildi', pure.uretilenValid === true, pure.uretilen);
   kontrol('TCKN: 10000000146 geçerli (resmî kontrol hanesi)', pure.tcknValid === true);
   kontrol('TCKN: hatalı kontrol hanesi reddedilir', pure.tcknInvalidCheckDigit === false);
   kontrol('TCKN: 11 hane zorunlu', pure.tcknShort === false);
@@ -110,6 +129,7 @@ try {
     const beforeTckn = cl.tckn;
     // çok müvekkilli ` ; ` + Kimlik Durumu=Çelişkili satırı
     A.applyKimlikFromCsvEntry({
+      aktif:'Evet',
       parties:[{muvekkil:true,ad:'Örnek Müvekkil A'},{muvekkil:true,ad:'Örnek Müvekkil B'}],
       muvekkilTckn: FAKE_TCKN, muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi',
       kimlikDurumu:'Çelişkili', vekaletnameKimlik:''
@@ -120,6 +140,34 @@ try {
   kontrol('dava-taraflari.csv çelişki (Kimlik Durumu=Çelişkili) → karta YAZMA + Kimlik çelişkili', csvApply.kimlikDurumu === 'Çelişkili');
   kontrol('çelişki/elle kart kimlik dolu alanı korur', csvApply.beforeTckn === FAKE_TCKN && csvApply.afterTckn === FAKE_TCKN);
   kontrol('çok müvekkilli ( ; ) satır ayrılır', csvApply.createdB === true);
+
+  // --- madde 2/3: arşiv satırı yazmaz; çok müvekkilli tek numara / ayırıcılı numara ---
+  const kimlikDuzeltme = await page.evaluate((FAKE_TCKN) => {
+    const A = window.__ajanda; const S = A.S;
+    const sonuc = {};
+    // madde 2: Aktif=Hayır
+    S.clients = {};
+    A.applyKimlikFromCsvEntry({ aktif:'Hayır', parties:[{muvekkil:true,ad:'Örnek Arşiv Müvekkil'}], muvekkilTckn:FAKE_TCKN, muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi', kimlikDurumu:'Bulundu' });
+    const arsivCl = A.findClientByName('Örnek Arşiv Müvekkil', S.clients);
+    sonuc.arsivTcknBos = !arsivCl || !arsivCl.tckn;
+    // madde 3a: 2 müvekkil, tek numara, ayırıcı yok → hiçbirine yazılmaz
+    S.clients = {};
+    A.applyKimlikFromCsvEntry({ aktif:'Evet', parties:[{muvekkil:true,ad:'Örnek Müvekkil X'},{muvekkil:true,ad:'Örnek Müvekkil Y'}], muvekkilTckn:FAKE_TCKN, muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi', kimlikDurumu:'' });
+    const x = A.findClientByName('Örnek Müvekkil X', S.clients), y = A.findClientByName('Örnek Müvekkil Y', S.clients);
+    sonuc.tekNumaraIkiKisiBos = (!x||!x.tckn) && (!y||!y.tckn);
+    sonuc.tekNumaraTeyit = Boolean(x && x.kimlikDurumu === 'Teyit bekliyor');
+    // madde 3b: 2 müvekkil, "numara ; " → yalnız birinciye yazılır
+    S.clients = {};
+    A.applyKimlikFromCsvEntry({ aktif:'Evet', parties:[{muvekkil:true,ad:'Örnek Müvekkil P'},{muvekkil:true,ad:'Örnek Müvekkil Q'}], muvekkilTckn:FAKE_TCKN+' ; ', muvekkilVkn:'', vergiDairesi:'', mkod:'', muvekkilTur:'Kişi', kimlikDurumu:'' });
+    const p = A.findClientByName('Örnek Müvekkil P', S.clients), q = A.findClientByName('Örnek Müvekkil Q', S.clients);
+    sonuc.ayiriciliBirinci = Boolean(p && p.tckn === FAKE_TCKN);
+    sonuc.ayiriciliIkinciBos = !q || !q.tckn;
+    return sonuc;
+  }, FAKE_TCKN);
+  kontrol('madde 2: Aktif=Hayır satırı kimlik yazmaz', kimlikDuzeltme.arsivTcknBos === true);
+  kontrol('madde 3a: 2 müvekkil + tek numara → hiçbirine yazılmaz', kimlikDuzeltme.tekNumaraIkiKisiBos === true);
+  kontrol('madde 3a: kimlikDurumu Teyit bekliyor', kimlikDuzeltme.tekNumaraTeyit === true);
+  kontrol('madde 3b: "10000000146 ; " → yalnız birinciye yazılır', kimlikDuzeltme.ayiriciliBirinci === true && kimlikDuzeltme.ayiriciliIkinciBos === true);
 
   // --- GİZLİLİK: TCKN/VKN tam haliyle bildirim / e-posta taslağı / widget / paylaşım / pano / ajanda-paket / komutta ÇIKMAZ ---
   const privacy = await page.evaluate((args) => {
@@ -282,6 +330,58 @@ try {
   kontrol('E1b-10 izin reddinde uygulama çalışmaya devam eder, hiçbir kişi değişmez',
     rehber.redOn.ok === false && rehber.redOn.denied === true &&
     rehber.redYaz.ok === false && rehber.redYaz.denied === true && !rehber.redNot.includes('YAZILMAMALI'));
+
+  // --- madde 4/5/6: çok eşleşme radyo seçimi, davsız müvekkil, önizleme maskeli ---
+  const duzeltme = await page.evaluate(async ([FAKE_TCKN]) => {
+    const A = window.__ajanda; const S = A.S;
+    S.clients = {}; S.cases = {}; S.items = [];
+    const ck = A.caseKey('Örnek 1. Asliye Hukuk Mahkemesi','2026/301');
+    S.cases[ck] = { court:'Örnek 1. Asliye Hukuk Mahkemesi', no:'2026/301', parties:[{ad:'Örnek Çok Eşleşmeli',rol:'davacı',muvekkil:true}], otherParties:[], actions:[] };
+    const cl = A.upsertClient({ ad:'Örnek Çok Eşleşmeli', tckn:FAKE_TCKN, mkod:'M100', tur:'Kişi', kimlikKaynak:'elle' }).client;
+    const davsiz = A.upsertClient({ ad:'Örnek Davsız', tckn:FAKE_TCKN, kimlikKaynak:'elle' }).client;
+    const kayitlar = {
+      '300': { ad:'Örnek Çok Eşleşmeli', accountType:'com.android', not:'', email:'' },
+      '301': { ad:'Örnek Çok Eşleşmeli', accountType:'com.google', not:'', email:'' }
+    };
+    let gidenBlok = '';
+    window.Capacitor = { Plugins: { ContactsReader: {
+      checkPermissions: async () => ({ contacts:'granted', contactsYazma:'granted' }),
+      findContacts: async ({ name }) => ({ contacts: Object.entries(kayitlar).filter(([,v])=>v.ad.includes(name)).map(([id,v])=>({rawContactId:id,ad:v.ad,accountType:v.accountType,not:v.not,email:v.email})) }),
+      upsertAjandaBlock: async ({ rawContactId, block }) => { gidenBlok = String(block); kayitlar[rawContactId].not = block; return { oncekiNot:'', yeniNot:block }; }
+    } } };
+    const on = await A.rehberOnizleme();
+    const satir = on.rows.find(r=>r.clientId===cl.id);
+    // madde 5: davsız müvekkil listede yok
+    const davsizVar = on.rows.some(r=>r.clientId===davsiz.id);
+    // madde 6: önizleme DOM maskeli
+    await A.openRehberIsle();
+    const dlgText = (document.getElementById('dlgBody')||{}).textContent || '';
+    const dlg = document.getElementById('dlg'); if (dlg && dlg.close) dlg.close();
+    const onizlemeMaskeli = !dlgText.includes(FAKE_TCKN) && dlgText.includes('*******0146');
+    const radyoVar = /name="rh-aday-\d+"/.test((document.getElementById('dlgBody')||{}).innerHTML||'');
+    const radyoSecili = Boolean(document.querySelector('input[name^="rh-aday-"]:checked'));
+    // seçim yapılmadan yazım
+    const secimsiz = await A.rehberIsele([{ ...satir, secili:true, eslesme:'cok', rawContactId:'', block:'x' }]);
+    const secimsizMesaj = JSON.stringify(secimsiz).includes('Bir kişi seçin');
+    const cagriOncesi = gidenBlok;
+    // seçim yapıldıktan sonra (com.google = 301)
+    const secili = await A.rehberIsele([{ ...satir, secili:true, eslesme:'cok', rawContactId:'301', block:satir.block }]);
+    return {
+      rows: on.rows.length,
+      eslesme: satir ? satir.eslesme : '',
+      seciliBaslangic: satir ? satir.secili : true,
+      davsizVar, onizlemeMaskeli, radyoVar, radyoSecili,
+      secimsizOk: secimsiz.ok, secimsizMesaj, cagriOncesi,
+      seciliOk: secili.ok, gidenBlok,
+      raw301Yazildi: String(kayitlar['301'].not||'').length > 0,
+      raw300Yazilmadi: String(kayitlar['300'].not||'').length === 0
+    };
+  }, [FAKE_TCKN]);
+  kontrol('madde 4: çok eşleşme hiçbir aday önceden seçili değil', duzeltme.eslesme === 'cok' && duzeltme.seciliBaslangic === false && duzeltme.radyoVar === true && duzeltme.radyoSecili === false, JSON.stringify({rows:duzeltme.rows,eslesme:duzeltme.eslesme,secili:duzeltme.seciliBaslangic,radyoVar:duzeltme.radyoVar,radyoSecili:duzeltme.radyoSecili}));
+  kontrol('madde 4: radyo seçilmeden yazılmaz, "Bir kişi seçin" mesajı', duzeltme.secimsizOk === false && duzeltme.secimsizMesaj === true && duzeltme.cagriOncesi === '');
+  kontrol('madde 4: seçilen rawContactId\'ye yazılır', duzeltme.seciliOk === true && duzeltme.raw301Yazildi === true && duzeltme.raw300Yazilmadi === true);
+  kontrol('madde 5: davası olmayan müvekkil önizlemede yok', duzeltme.davsizVar === false);
+  kontrol('madde 6: önizleme maskeli, rehbere giden blok tam', duzeltme.onizlemeMaskeli === true && duzeltme.gidenBlok.includes(FAKE_TCKN));
 } finally { await browser.close(); }
 
 console.log(hata ? `\nKALDI: ${hata}` : `\nTüm E1b kontrolleri geçti. (sahte TCKN=10000000146, sahte VKN=1234567890)`);
