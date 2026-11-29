@@ -14,10 +14,11 @@ Beş temel mimari ilke:
    Katman 3 (tam `.md` / evrak metni yalnızca dosya bağlantısıyla gerektiğinde okunur).
 5. Artımlı güncelleme (`indeks-durum.json`): SHA-256 + mtime + boyut manifesti ile yalnızca
    değişen/eklenen/silinen dosyalar işlenir (`--tam` ile tam yenileme desteklenir).
-6. İki katmanlı arşiv (`ajanda-indeks.json` = aktif / `ajanda-indeks-arsiv.json` = arşiv):
-   Varsayılan özet ve arama yalnızca aktif katmanı okur; arşiv katmanı ayrı dosyada tutulur ve
-   yalnızca açıkça istendiğinde (MCP `arsiv_ara`) yüklenir. Aktiflik kuralı `bot/aktiflik.py`'den
-   alınır (Paket F); `aktif` / `durumKaynak` dava kartında, `archived` müvekkilde tanımlıdır.
+6. İki katmanlı arşiv, tek dosya: `ajanda-indeks.json` içinde mevcut üst düzey alanlar aktif
+   katmandır; yanına eklenen tek `"arsiv"` anahtarı arşiv katmanıdır. Varsayılan özet ve arama
+   yalnızca üst düzey aktif alanları okur; arşiv bölümüne yalnızca MCP `arsiv_ara` erişir.
+   Aktiflik kuralı `bot/aktiflik.py`'den alınır (Paket F); `aktif` / `durumKaynak` dava kartında,
+   `archived` müvekkilde tanımlıdır. Kimlik numaraları yalnız maskeli olarak yazılır.
 
 Yalnızca Python standart kütüphanesi kullanır; harici paket ve ağ çağrısı yoktur.
 """
@@ -36,7 +37,6 @@ from pathlib import Path
 from typing import Any
 
 INDEKS_DOSYASI = "ajanda-indeks.json"
-ARSIV_INDEKS_DOSYASI = "ajanda-indeks-arsiv.json"
 IS_LISTESI_JSON = "gunluk-is-listesi.json"
 IS_LISTESI_MD = "gunluk-is-listesi.md"
 DURUM_MANIFESTI = "indeks-durum.json"
@@ -156,8 +156,19 @@ def _client_case_keys(client: dict[str, Any], cid: str, cases: dict[str, dict[st
     return keys
 
 
+def _maskele_numara(deger: object) -> str:
+    """Kimlik numarasını yalnız son dört hanesiyle indekse yazılabilir biçime getirir."""
+    parcalar = []
+    for parca in str(deger or "").split(" ; "):
+        s = str(parca).strip()
+        if not s:
+            continue
+        parcalar.append(("*" * max(0, len(s) - 4) + s[-4:]) if len(s) > 4 else ("*" * len(s)))
+    return " ; ".join(parcalar)
+
+
 def _kimlik_alanlari(client: dict[str, Any]) -> dict[str, Any]:
-    """E2/F kimlik alanlarını tek biçime indirger (yalnız arşiv katmanında tutulur)."""
+    """İndekse yalnız maskeli kimlik bilgisi yazar; tam numara asla yazılmaz."""
     kimlik = client.get("kimlik") if isinstance(client.get("kimlik"), dict) else {}
 
     def al(*adlar: str) -> str:
@@ -169,10 +180,9 @@ def _kimlik_alanlari(client: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "tur": al("tur", "mukellefTuru", "müvekkilTuru"),
-        "tckn": al("tckn", "TCKN", "müvekkilTCKN"),
-        "vkn": al("vkn", "VKN", "müvekkilVKN"),
+        "tckn": _maskele_numara(al("tckn", "TCKN", "müvekkilTCKN")),
+        "vkn": _maskele_numara(al("vkn", "VKN", "müvekkilVKN")),
         "vergiDairesi": al("vergiDairesi", "vergi_dairesi"),
-        "vekaletnameler": al("vekaletnameler", "vekaletname"),
         "kimlikDurumu": al("kimlikDurumu", "kimlik_durumu", "identityStatus") or "Doğrulanmadı",
         "kaynakDosya": al("kimlikKaynakDosyasi", "kaynakDosya", "kimlikDosyasi") or "dava-ajandasi-yedek.json",
     }
@@ -401,9 +411,12 @@ def build_index_and_worklist(
 
     manifest_path = veri_klasoru / DURUM_MANIFESTI
     indeks_path = veri_klasoru / INDEKS_DOSYASI
-    arsiv_indeks_path = veri_klasoru / ARSIV_INDEKS_DOSYASI
     is_json_path = veri_klasoru / IS_LISTESI_JSON
     is_md_path = veri_klasoru / IS_LISTESI_MD
+    eski_arsiv_var = bool(list(veri_klasoru.glob("*-indeks-arsiv.json")))
+    eski_arsiv_uyarisi = (
+        "Eski arşiv dosyası artık kullanılmıyor, elle silebilirsiniz" if eski_arsiv_var else ""
+    )
 
     prev_manifest: dict[str, Any] = {}
     if not tam_yenile and manifest_path.exists():
@@ -450,8 +463,7 @@ def build_index_and_worklist(
 
     tarih_degisti = prev_manifest.get("sonTarih") != today_s
     cikti_eksik = not (
-        indeks_path.exists() and arsiv_indeks_path.exists()
-        and is_json_path.exists() and is_md_path.exists()
+        indeks_path.exists() and is_json_path.exists() and is_md_path.exists()
     )
 
     if not tam_yenile and not changed_files and not removed_files and not tarih_degisti and not cikti_eksik:
@@ -461,8 +473,8 @@ def build_index_and_worklist(
             "degisenDosyalar": [],
             "silinenDosyalar": [],
             "indeksYolu": str(indeks_path),
-            "arsivIndeksYolu": str(arsiv_indeks_path),
             "isListesiYolu": str(is_json_path),
+            "uyari": eski_arsiv_uyarisi,
         }
 
     # Yedek verisini oku
@@ -721,12 +733,21 @@ def build_index_and_worklist(
         for nt in sorted(notes_by_id.values(), key=lambda x: str(x.get("updatedAt") or x.get("tarih") or ""), reverse=True)
     ]
 
+    arsiv_payload = build_arsiv_indeks(
+        tum_cases,
+        tum_clients,
+        tum_notlar,
+        aktif_case_keys,
+        durum_kaynaklari,
+        today_s,
+        now_iso,
+    )
+
     indeks_payload = {
         "surum": 1,
         "katman": "aktif",
         "uretim": now_iso,
         "tarih": today_s,
-        "arsivIndeksYolu": str(arsiv_indeks_path),
         "artimliBilgi": {
             "tamYenileme": tam_yenile,
             "degisenDosyalar": changed_files,
@@ -742,6 +763,9 @@ def build_index_and_worklist(
         "davalar": dava_indeksi,
         "notlar": not_indeksi,
         "tutarsizliklar": tutarsizliklar,
+        # Tek dosya kuralı: arşiv ayrı dosyaya değil, bu anahtarın altına yazılır.
+        # Üst düzey aktif alanlar eski okuyucularla uyumlu olduğu için değişmedi.
+        "arsiv": arsiv_payload,
     }
 
     # Otomatik Günlük İş Listesi: süreler, ara kararlar, duruşmalar, tamamlanmamış işler
@@ -869,18 +893,10 @@ def build_index_and_worklist(
     else:
         md_lines.append("- Tamamlanmamış not görevi yok.")
 
-    arsiv_payload = build_arsiv_indeks(
-        tum_cases,
-        tum_clients,
-        tum_notlar,
-        aktif_case_keys,
-        durum_kaynaklari,
-        today_s,
-        now_iso,
-    )
+    if eski_arsiv_uyarisi:
+        md_lines += ["", f"> {eski_arsiv_uyarisi}."]
 
     atomic_write_json(indeks_path, indeks_payload)
-    atomic_write_json(arsiv_indeks_path, arsiv_payload)
     atomic_write_json(is_json_path, is_listesi_payload)
     atomic_write_text(is_md_path, "\n".join(md_lines) + "\n")
     atomic_write_json(
@@ -900,11 +916,11 @@ def build_index_and_worklist(
         "degisenDosyalar": changed_files,
         "silinenDosyalar": removed_files,
         "indeksYolu": str(indeks_path),
-        "arsivIndeksYolu": str(arsiv_indeks_path),
         "isListesiYolu": str(is_json_path),
         "arsivSayilari": arsiv_payload["ozetSayilar"],
         "tutarsizlikSayisi": len(tutarsizliklar),
         "sayilar": is_listesi_payload["sayilar"],
+        "uyari": eski_arsiv_uyarisi,
     }
 
 

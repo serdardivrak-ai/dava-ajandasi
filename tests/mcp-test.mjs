@@ -105,7 +105,10 @@ try {
     const list = handleJsonRpc({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }, tmpDir);
     assert.ok(list.result.tools.length >= 14);
     assert.ok(list.result.tools.some((t) => t.name === 'arsiv_ara'));
-    assert.ok(list.result.tools.some((t) => t.name === 'muvekkil_kimlik'));
+    const kimlikAraci = list.result.tools.find((t) => t.name === 'muvekkil_kimlik');
+    assert.ok(kimlikAraci);
+    assert.ok(!JSON.stringify(list.result.tools).includes('tamGoster'), 'tamGoster araç listesinde olmamalı');
+    assert.deepEqual(Object.keys(kimlikAraci.inputSchema.properties).sort(), ['ad', 'mkod']);
   });
 
   test('Katman 1 (ajanda_ozet, gunluk_is_listesi, muvekkil_ozet) merkezî indeksten okur', () => {
@@ -177,7 +180,7 @@ try {
     assert.ok(detay.hata, 'Arşiv dosyası varsayılan dava_detay ile açılmamalı');
 
     const arsiv = handleToolCall('arsiv_ara', { sorgu: '2026/77' }, tmpDir);
-    assert.equal(arsiv.kaynak, 'arsiv-indeks');
+    assert.equal(arsiv.kaynak, 'arsiv-bolumu');
     assert.equal(arsiv.davalar.length, 1);
     assert.equal(arsiv.davalar[0].etiket, 'Arşiv');
     assert.equal(arsiv.davalar[0].esasNo, '2026/77');
@@ -189,10 +192,15 @@ try {
     const arsivMah = handleToolCall('arsiv_ara', { sorgu: 'Örnek 2. İş' }, tmpDir);
     assert.equal(arsivMah.davalar.length, 1);
 
-    const arsivIndeks = JSON.parse(fs.readFileSync(path.join(tmpDir, 'ajanda-indeks-arsiv.json'), 'utf8'));
-    const arsivDava = arsivIndeks.davalar.find((d) => d.esasNo === '2026/77');
+    assert.ok(!fs.readdirSync(tmpDir).some((ad) => ad.endsWith('-indeks-arsiv.json')), 'Ayrı arşiv dosyası oluşmamalı');
+    const tekIndeks = JSON.parse(fs.readFileSync(path.join(tmpDir, 'ajanda-indeks.json'), 'utf8'));
+    assert.ok(tekIndeks.arsiv, 'Arşiv aynı indeks dosyasında bölüm olmalı');
+    const arsivDava = tekIndeks.arsiv.davalar.find((d) => d.esasNo === '2026/77');
     assert.equal(arsivDava.aktif, false);
     assert.equal(arsivDava.durumKaynak, 'davaKarti');
+    const arsivKimlik = tekIndeks.arsiv.muvekkiller.find((m) => m.mkod === 'M002')._kimlik;
+    assert.equal(arsivKimlik.tckn, '*******0002');
+    assert.ok(!JSON.stringify(tekIndeks).includes('20000000002'), 'Tam TCKN indekse yazılmamalı');
   });
 
   test('Arşiv durumlu dosyada açık süre F kuralıyla aktif katmana alınır', () => {
@@ -208,38 +216,57 @@ try {
     assert.equal(dava.durumKaynak, 'acikIs');
   });
 
-  test('muvekkil_kimlik varsayılan maskeli, tamGoster:true ile tam kimlik döndürür', () => {
+  test('muvekkil_kimlik her zaman maskeli döner; tamGoster verilse bile tam numara sızmaz', () => {
     const maskeli = handleToolCall('muvekkil_kimlik', { ad: 'Örnek Müvekkil Ltd.' }, tmpDir);
     assert.equal(maskeli.tckn, '');
     assert.equal(maskeli.vkn, '*******0001');
     assert.ok(!JSON.stringify(maskeli).includes('10000000001'));
     assert.equal(maskeli.kimlik_durumu, 'Doğrulandı');
     assert.equal(maskeli.kaynakDosya, 'ornek-kimlik.tsv');
-    assert.ok(maskeli.uyari);
+    assert.equal(maskeli.uyari, 'Tam numara yalnız bilgisayarda: node mcp/ajanda_cli.mjs kimlik "<ad>" --tam');
 
-    const tam = handleToolCall('muvekkil_kimlik', { ad: 'Örnek Müvekkil Ltd.', tamGoster: true }, tmpDir);
-    assert.equal(tam.vkn, '10000000001');
-    assert.equal(tam.uyari, undefined);
+    const zorla = handleToolCall('muvekkil_kimlik', { ad: 'Örnek Müvekkil Ltd.', tamGoster: true }, tmpDir);
+    assert.deepEqual(zorla, maskeli, 'tamGoster parametresi yok sayılmalı');
 
     const arsivKimlik = handleToolCall('muvekkil_kimlik', { mkod: 'M002' }, tmpDir);
     assert.equal(arsivKimlik.ad, 'Örnek Arşiv Müvekkil');
-    assert.equal(arsivKimlik.kaynak, 'arsiv-indeks');
+    assert.equal(arsivKimlik.kaynak, 'arsiv-bolumu');
     assert.equal(arsivKimlik.tckn, '*******0002');
     assert.equal(arsivKimlik.kimlik_durumu, 'Doğrulanmadı');
+    assert.ok(!JSON.stringify(arsivKimlik).includes('20000000002'));
 
     const yok = handleToolCall('muvekkil_kimlik', {}, tmpDir);
     assert.ok(yok.hata);
   });
 
-  test('CLI arsiv ve kimlik komutları aynı motoru kullanır', () => {
+  test('CLI arsiv ve kimlik komutları; --tam yalnız stdout, dosyada değişiklik yok', () => {
     const env = { ...process.env, AJANDA_VERI_KLASORU: tmpDir };
-    const arsiv = spawnSync(process.execPath, [path.join(REPO_ROOT, 'mcp', 'ajanda_cli.mjs'), 'arsiv', '2026/77'], { encoding: 'utf8', env });
+    const cli = (args) => spawnSync(process.execPath, [path.join(REPO_ROOT, 'mcp', 'ajanda_cli.mjs'), ...args], { encoding: 'utf8', env });
+    const arsiv = cli(['arsiv', '2026/77']);
     assert.equal(arsiv.status, 0, arsiv.stderr);
     assert.equal(JSON.parse(arsiv.stdout).davalar.length, 1);
 
-    const kimlik = spawnSync(process.execPath, [path.join(REPO_ROOT, 'mcp', 'ajanda_cli.mjs'), 'kimlik', '--mkod', 'M002', '--tam'], { encoding: 'utf8', env });
-    assert.equal(kimlik.status, 0, kimlik.stderr);
-    assert.equal(JSON.parse(kimlik.stdout).tckn, '20000000002');
+    const maskeli = cli(['kimlik', '--mkod', 'M002']);
+    assert.equal(maskeli.status, 0, maskeli.stderr);
+    assert.equal(JSON.parse(maskeli.stdout).tckn, '*******0002');
+
+    const dosyaDurumu = () => {
+      const out = {};
+      for (const ad of fs.readdirSync(tmpDir).sort()) {
+        const st = fs.statSync(path.join(tmpDir, ad));
+        out[ad] = `${st.size}:${st.mtimeMs}`;
+      }
+      return out;
+    };
+    const once = dosyaDurumu();
+    const tam = cli(['kimlik', '--mkod', 'M002', '--tam']);
+    assert.equal(tam.status, 0, tam.stderr);
+    const sonuc = JSON.parse(tam.stdout);
+    assert.equal(sonuc.tckn, '20000000002');
+    assert.equal(sonuc.kaynak, 'dava-ajandasi-yedek.json');
+    assert.equal(sonuc.katman, undefined, '--tam MCP aracından geçmemeli');
+    assert.ok(sonuc.not.includes('dosyaya veya günlüğe yazılmaz'));
+    assert.deepEqual(dosyaDurumu(), once, '--tam veri klasöründe dosya oluşturmamalı/değiştirmemeli');
   });
 
   console.log(`\nToplam ${passed} MCP testi başarıyla geçti.`);

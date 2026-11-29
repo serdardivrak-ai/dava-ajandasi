@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const MOTOR_KOPRU = path.join(REPO_ROOT, 'bot', 'motor_kopru.mjs');
-const ARSIV_INDEKS_DOSYASI = 'ajanda-indeks-arsiv.json';
 const ARSIV_DURUM_ONCEK = ['karara çıkmış', 'kapalı', 'arşivde'];
 
 // Paket B tek şema + gerçek karşılığı olan botlar/eylemler.
@@ -74,7 +73,6 @@ function kimlikAlanlari(client) {
     tckn: al('tckn', 'TCKN', 'müvekkilTCKN'),
     vkn: al('vkn', 'VKN', 'müvekkilVKN'),
     vergiDairesi: al('vergiDairesi', 'vergi_dairesi'),
-    vekaletnameler: al('vekaletnameler', 'vekaletname'),
     kimlikDurumu: al('kimlikDurumu', 'kimlik_durumu', 'identityStatus') || 'Doğrulanmadı',
     kaynakDosya: al('kimlikKaynakDosyasi', 'kaynakDosya', 'kimlikDosyasi') || 'dava-ajandasi-yedek.json',
   };
@@ -281,13 +279,13 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
     return { katman: 2, toplam: open.length, sureler: open };
   }
 
-  // --- ARŞİV: yalnızca bu araç çağrıldığında ayrı arşiv indeksini yükler ---
+  // --- ARŞİV: yalnız bu araç çağrıldığında aynı indeks dosyasındaki arşiv bölümünü okur ---
   if (name === 'arsiv_ara') {
     const q = normTr(args.sorgu || '');
     if (!q) return { hata: 'sorgu parametresi gerekli.' };
-    const arsivIndeks = readJsonSafe(path.join(dir, ARSIV_INDEKS_DOSYASI), null);
-    const davaKaynaklari = arsivIndeks
-      ? (arsivIndeks.davalar || [])
+    const arsivBolumu = indeks && indeks.arsiv ? indeks.arsiv : null;
+    const davaKaynaklari = arsivBolumu
+      ? (arsivBolumu.davalar || [])
       : Object.entries(tumCases)
         .filter(([key, c]) => !cases[key] && arsivDurumuMu(c))
         .map(([key, c]) => ({
@@ -297,8 +295,8 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
           esasNo: c.no || c.esasNo || '',
           muvekkiller: (c.parties || []).filter((p) => p && p.muvekkil && p.ad).map((p) => p.ad),
         }));
-    const muvekkilKaynaklari = arsivIndeks
-      ? (arsivIndeks.muvekkiller || [])
+    const muvekkilKaynaklari = arsivBolumu
+      ? (arsivBolumu.muvekkiller || [])
       : Object.entries(tumClients)
         .filter(([, c]) => c && c.archived)
         .map(([id, c]) => ({ id, kod: c.kod || c.mkod || '', mkod: c.mkod || '', ad: c.ad || '', dosyalar: [] }));
@@ -309,7 +307,7 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
     ].join(' ')).includes(q);
     return {
       katman: 1,
-      kaynak: arsivIndeks ? 'arsiv-indeks' : 'yedek-arsiv',
+      kaynak: arsivBolumu ? 'arsiv-bolumu' : 'yedek-arsiv',
       etiket: 'Arşiv',
       davalar: davaKaynaklari.filter(eslesir).slice(0, 20).map((d) => ({ ...d, etiket: 'Arşiv' })),
       muvekkiller: muvekkilKaynaklari.filter(eslesir).slice(0, 20).map((m) => ({
@@ -323,11 +321,10 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
     const qAd = normTr(args.ad || '');
     const qKod = normTr(args.mkod || args.kod || '');
     if (!qAd && !qKod) return { hata: 'ad veya mkod parametresi gerekli.' };
-    const tamGoster = args.tamGoster === true || args.tamGoster === 'true';
-    const arsivIndeks = readJsonSafe(path.join(dir, ARSIV_INDEKS_DOSYASI), null);
+    const arsivBolumu = indeks && indeks.arsiv ? indeks.arsiv : null;
     let bulunan = null;
     let kaynak = 'yedek';
-    // Önce aktif müvekkil, sonra (yalnız bu araç istendiyse okunan) arşiv katmanı.
+    // Önce aktif müvekkil, sonra yalnızca bu araç için arşiv bölümü.
     for (const [id, c] of Object.entries(tumClients)) {
       if (!c || c.archived) continue;
       if ((qAd && normTr(c.ad).includes(qAd))
@@ -337,11 +334,11 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
       }
     }
     if (!bulunan) {
-      for (const m of (arsivIndeks && arsivIndeks.muvekkiller) || []) {
+      for (const m of (arsivBolumu && arsivBolumu.muvekkiller) || []) {
         if ((qAd && normTr(m.ad).includes(qAd))
           || (qKod && [m.mkod, m.kod].some((k) => k && normTr(k) === qKod))) {
           bulunan = { ...m, kimlik: m._kimlik || m.kimlik || {} };
-          kaynak = 'arsiv-indeks';
+          kaynak = 'arsiv-bolumu';
           break;
         }
       }
@@ -360,11 +357,11 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
       kod: bulunan.kod || '',
       mkod: bulunan.mkod || '',
       tur: kimlik.tur || '',
-      tckn: tamGoster ? (kimlik.tckn || '') : maskeleKimlik(kimlik.tckn),
-      vkn: tamGoster ? (kimlik.vkn || '') : maskeleKimlik(kimlik.vkn),
+      // MCP tam numarayı hiçbir koşulda modelle paylaşmaz.
+      tckn: maskeleKimlik(kimlik.tckn),
+      vkn: maskeleKimlik(kimlik.vkn),
       vergiDairesi: kimlik.vergiDairesi || '',
-      vekaletnameler: kimlik.vekaletnameler || '',
-      ...(tamGoster ? {} : { uyari: 'TCKN/VKN maskeli; tam göstermek için tamGoster:true.' }),
+      uyari: 'Tam numara yalnız bilgisayarda: node mcp/ajanda_cli.mjs kimlik "<ad>" --tam',
     };
   }
 
@@ -463,7 +460,7 @@ export const MCP_TOOLS = [
   { name: 'muvekkil_detay', description: 'Katman 2: Müvekkil kartı, iletişim bilgileri, vekâletname ve bağlı davalar', inputSchema: { type: 'object', properties: { clientId: { type: 'string' }, ad: { type: 'string' } } } },
   { name: 'acik_sureler', description: 'Katman 2: Tamamlanmamış tüm açık süreler (yalnızca aktif dosyalar)', inputSchema: { type: 'object', properties: {} } },
   { name: 'arsiv_ara', description: 'Arşiv: Arşiv katmanında ad/esas/mahkeme araması yapar (varsayılan araçlar arşiv kaydı döndürmez)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } }, required: ['sorgu'] } },
-  { name: 'muvekkil_kimlik', description: 'Kimlik: Müvekkil kimlik alanlarını döndürür; tamGoster true değilse TCKN/VKN maskeli', inputSchema: { type: 'object', properties: { ad: { type: 'string' }, mkod: { type: 'string' }, tamGoster: { type: 'boolean' } } } },
+  { name: 'muvekkil_kimlik', description: 'Kimlik: Müvekkil kimlik alanlarını her zaman maskeli döndürür; tam numara yalnız yerel CLI --tam ile terminalde görünür', inputSchema: { type: 'object', properties: { ad: { type: 'string' }, mkod: { type: 'string' } } } },
   { name: 'bot_durum', description: 'Katman 2: PC tarafındaki botların (ajanda_botu, ses_notu_botu) canlı durumu', inputSchema: { type: 'object', properties: {} } },
   { name: 'not_ara', description: 'Katman 2: Markdown notlarında arama (özet meta döndürür)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } } } },
   { name: 'evrak_veya_not_oku', description: 'Katman 3: Hukuki inceleme gerektiğinde tam .md not veya evrak içeriğini okur', inputSchema: { type: 'object', properties: { noteId: { type: 'string' }, dosyaAdi: { type: 'string' } } } },
