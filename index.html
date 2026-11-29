@@ -406,7 +406,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 "use strict";
 /* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
-const SCHEMA_VERSION=5;
+const SCHEMA_VERSION=6;
 /* Uygulama köprüleri: paket adları ve portal adresi tek yerde durur.
    Düğme etiketleri Android'den (PackageManager.getApplicationLabel) okunur; buradakiler yalnız yedek/addır. */
 const APP_BRIDGES={
@@ -783,7 +783,21 @@ function normalizeCaseObj(c){
   return c;
 }
 
-function caseKey(court,no){return norm(court)+'|'+String(no||'').trim();}
+// PAKET H: anahtarlarda mahkeme çekirdeği normCourtCore ile normalize edilir.
+// Eski anahtar biçimi (örnek 1. asliye hukuk mahkemesi|2026/5) korunur; yalnız
+// "Yok" yer tutucusu, sayı noktası ve Mahkemesi/Dairesi soneki tek biçime getirilir.
+function courtKeyName(court){
+  const raw=norm(court);
+  const core=normCourtCore(court);
+  if(!core)return '';
+  let words=core.split(/\s+/).filter(Boolean);
+  // İcra dairelerinde kelime sırası değişebilir; sıralı biçim tek anahtar üretir.
+  if(/\bdairesi\b/.test(raw)&&/\bicra\b/.test(raw))words=words.slice().sort((a,b)=>a.localeCompare(b,'tr'));
+  const s=words.join(' ').replace(/(^|\s)(\d+)(?=\s|$)/g,'$1$2.');
+  const suffix=/\bmahkemesi\b|\bdairesi\b|\bmah\./.test(raw)?' mahkemesi':'';
+  return s+suffix;
+}
+function caseKey(court,no){return courtKeyName(court)+'|'+String(no||'').trim();}
 function kindOf(court){return /ceza|çocuk mahkemesi|infaz/.test(trLower(court))?'ceza':'hukuk';}
 function caseType(court){
   const t=trLower(court||'');
@@ -793,7 +807,7 @@ function caseType(court){
 }
 function fileTypeKey(it){return [it.type,norm(it.court),String(it.no||'').trim()].join('|');}
 function itemKey(it){
-  const court=norm(it.court),no=String(it.no||'').trim();
+  const court=courtKeyName(it.court),no=String(it.no||'').trim();
   if(HEARING_TYPES.has(it.type)&&(court||no))return [it.type,court,no,it.date].join('|');
   return [it.type,it.date,it.time||'',court,no,(it.type==='sure'||it.type==='toplanti'||it.type==='diger')?norm(it.title):''].join('|');
 }
@@ -1734,6 +1748,86 @@ async function syncCommandsFromFolder(){
   }
 }
 
+/* ---------- PAKET H: mükerrer süre kayıtlarının güvenli birleştirilmesi ---------- */
+const isManualRecord=it=>Boolean(it&&(it.src==='elle'||Object.values(it.userEditedFields||{}).some(Boolean)));
+const isAutoRecord=it=>Boolean(it&&(it.otomatik===true||it.src==='otomatik'));
+function sureGroupKey(it){return [caseKey(it.court,it.no),it.date,'sure'].join('|');}
+function flagPossibleDuplicate(it){
+  if(!it||typeof it!=='object')return;
+  it.olasiMukerrer=true;
+  const note='Olası mükerrer: aynı esas ve son günlü başka kayıt var; birleştirilmedi.';
+  const old=String(it.notes||'');
+  if(!old.includes('Olası mükerrer'))it.notes=old?old+' '+note:note;
+}
+function mergeDuplicateDeadlines(s){
+  const items=Array.isArray(s.items)?s.items:[];
+  const buckets=new Map();
+  for(const it of items){
+    if(!it||typeof it!=='object'||it.type!=='sure'||!it.date||!(it.court||it.no))continue;
+    const k=sureGroupKey(it);
+    if(!buckets.has(k))buckets.set(k,[]);
+    buckets.get(k).push(it);
+  }
+  let snapshot=null,mergedCount=0;
+  for(const arr of buckets.values()){
+    if(arr.length<2)continue;
+    const titles=new Set(arr.map(x=>norm(x.title)));
+    const manual=arr.filter(isManualRecord);
+    if(titles.size>1||manual.length)arr.forEach(flagPossibleDuplicate);
+    const byTitle=new Map();
+    for(const x of arr){
+      if(isManualRecord(x))continue; // Elle girilen/kullanıcının düzenlediği kayıt asla otomatiğe bağlanmaz.
+      const t=norm(x.title);
+      if(!byTitle.has(t))byTitle.set(t,[]);
+      byTitle.get(t).push(x);
+    }
+    for(const group of byTitle.values()){
+      if(group.length<2)continue;
+      if(!snapshot)snapshot={at:new Date().toISOString(),items:JSON.parse(JSON.stringify(items)),cases:JSON.parse(JSON.stringify(s.cases||{}))};
+      const base=group.find(x=>!isAutoRecord(x))||group[0]; // Takvim kaydının mahkeme adı korunur.
+      const notlar=[],actions=[];
+      let auto=null;
+      for(const x of group){
+        if(x.notes)notlar.push(String(x.notes).trim());
+        if(Array.isArray(x.botNotes))for(const n of x.botNotes)notlar.push(String(n||'').trim());
+        if(Array.isArray(x.actions))for(const a of x.actions)actions.push(a);
+        if(isAutoRecord(x)&&(!auto||(String(x.autoId||'').startsWith('OTO-')&&!String(auto.autoId||'').startsWith('OTO-'))))auto=x;
+      }
+      const done=group.some(x=>x.done===true); // Kapalı kayıt yeniden açılmaz.
+      Object.assign(base,{
+        notes:[...new Set(notlar.filter(Boolean))].join(' '),
+        actions:[...new Map(actions.map(a=>[JSON.stringify(a),a])).values()],
+        done,
+        autoMerged:true
+      });
+      if(auto){
+        Object.assign(base,{
+          otomatik:true,autoId:auto.autoId||base.autoId||'',kaynak:auto.kaynak||base.kaynak||'',
+          kaynakRef:auto.kaynakRef||base.kaynakRef||'',kaynakBaglanti:auto.kaynakBaglanti||base.kaynakBaglanti||'',
+          botNotes:[...new Set((Array.isArray(auto.botNotes)?auto.botNotes:[]).map(x=>String(x||'')))],
+          botSonGun:auto.botSonGun||null,durum:auto.durum||base.durum||'',guven:auto.guven||base.guven||'',
+          evrakTuru:auto.evrakTuru||base.evrakTuru||'',barkod:auto.barkod||base.barkod||'',
+          sure:auto.sure??base.sure??null,birim:auto.birim||base.birim||'',rejim:auto.rejim||base.rejim||'',
+          linkedAutoId:auto.linkedAutoId||base.linkedAutoId||''
+        });
+      }
+      base.key=itemKey(base);
+      if(base.court||base.no)base.caseKey=ensureCase(base.court,base.no);
+      const ids=new Set(group.map(x=>x.id));
+      for(let i=s.items.length-1;i>=0;i--){
+        const x=s.items[i];
+        if(x!==base&&ids.has(x.id))s.items.splice(i,1);
+      }
+      mergedCount+=group.length-1;
+    }
+  }
+  if(snapshot&&mergedCount){
+    s.backup=snapshot; // Son içe aktarma geri alma yedeği: birleştirmeden önceki hâl.
+    pushLog(`${mergedCount} mükerrer süre birleştirildi (geri almak için: Son içe aktarma geri alındı)`);
+  }
+  return mergedCount;
+}
+
 function migrateState(s,force=false){
   if(!s||typeof s!=='object')return false;
   if(!Array.isArray(s.items))s.items=[];
@@ -1775,6 +1869,7 @@ function migrateState(s,force=false){
       }
     }
   }
+  if(!force)mergeDuplicateDeadlines(s);
   migrateClientsFromCases(s);
   s.notes=s.notes.map(n=>normalizeNoteObj(n)).filter(Boolean);
   if(s.backup&&typeof s.backup==='object'){
@@ -2177,6 +2272,7 @@ function itemRow(it,opts={}){
     let d=parseD(it.date);while(isOff(d))d=addDays(d,1);tag+=`<span class="tag amber">tatil günü, son gün ${esc(shortDate(ymd(d)))} olabilir</span>`;
   }
   if(it.done)tag='<span class="tag green">tamamlandı</span>';
+  if(it.olasiMukerrer)tag+='<span class="tag amber" title="Aynı esas ve son günlü başka kayıt var; birleştirilmedi">Olası mükerrer</span>';
   const partySum=c?casePartySummary(c):'';
   const sub=[it.court,it.no?'E. '+it.no:'',partySum].filter(Boolean).join(' · ');
   const rawEndHtml=(isRealDeadline(it)&&it.rawEnd&&it.rawEnd!==it.date)?`<div class="s">Uzamasız son gün: <b>${esc(shortDate(it.rawEnd))}</b></div>`:'';
@@ -4548,6 +4644,12 @@ function importDejureFiles(taraflar,uretim){
   return rep;
 }
 
+// PAKET H: aynı normalize mahkeme + esas + son gün + iş adı yeniden gelirse yeni kayıt açılmaz.
+function findDeadlineTwin(court,no,date,title){
+  const k=caseKey(court,no),t=norm(title);
+  return S.items.find(x=>x&&x.type==='sure'&&x.date===date&&norm(x.title)===t&&
+    (x.court||x.no)&&caseKey(x.court,x.no)===k&&!isManualRecord(x));
+}
 function importAutoDeadlines(input,opts={}){
   let data=input;
   if(typeof input==='string'){
@@ -4695,6 +4797,18 @@ function importAutoDeadlines(input,opts={}){
       if(ex.court||ex.no)ex.caseKey=ensureCase(ex.court,ex.no);
       rep.updated++;
     }else{
+      const twin=findDeadlineTwin(court,no,finalDate,targetTitle);
+      if(twin){
+        // Takvim kaydının done/mahkeme adı/notları/actions alanları ezilmez; bot kimliği eklenir.
+        Object.assign(twin,{otomatik:true,autoId:recId,kaynak,kaynakRef,kaynakBaglanti,guven,durum,evrakTuru,barkod,
+          botSonGun:botEnd||null,tebligTarihi:tebligTarihi||null,sure:rec.sure??null,birim:rec.birim||'',
+          rejim,rawEnd,botAppDiffWarn,botNotes,missingFromSource:false,autoMerged:true});
+        twin.key=itemKey(twin);
+        if(twin.court||twin.no)twin.caseKey=ensureCase(twin.court,twin.no);
+        byAutoId.set(recId,twin);
+        rep.updated++;
+        continue;
+      }
       const n={
         id:uid(),autoId:recId,type:'sure',date:finalDate,rawEnd,time:'',title:targetTitle,court,no,
         notes:botNotes.join(' '),done:false,src:'otomatik',otomatik:true,confirmed:false,userEditedFields:{},
