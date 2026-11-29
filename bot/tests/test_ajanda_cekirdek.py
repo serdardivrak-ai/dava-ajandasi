@@ -203,6 +203,122 @@ class Tekillestirme(unittest.TestCase):
         self.assertIsNone(ck.disa_aktar(k1[0])["uzamasizSonGun"])
 
 
+def dava_detay(taraf_items, muvekkil_adlari=(), karsi_adlari=(), vekiller=(), durum="hazir", devam=False):
+    return {
+        "dosya": {"caseId": "uyd-1", "mahkeme": "Örnekköy 3. Asliye Hukuk Mahkemesi", "dosyaNo": "2099/7",
+                  "dosyaTuru": "Hukuk Dava Dosyası", "durum": "Açık", "sonSenkron": "2026-11-28T10:00:00.000Z"},
+        "taraflar": {"durum": durum, "count": len(taraf_items), "devamVar": devam, "items": taraf_items},
+        "vekiller": {"items": list(vekiller)},
+        "muvekkiller": {"kullanici": [{"adi": "DENEME AVUKAT", "unvan": "Davacı Vekili"}],
+                        "items": [{"adi": a} for a in muvekkil_adlari],
+                        "karsiTaraf": {"items": [{"adi": a} for a in karsi_adlari]} if karsi_adlari else None},
+    }
+
+
+class Taraflar(unittest.TestCase):
+    OGE = {"caseId": "uyd-1", "mahkeme": "Örnekköy 3. Asliye Hukuk Mahkemesi", "dosyaNo": "2099/7",
+           "sonSenkron": "2026-11-28T10:00:00.000Z", "avukatlar": ["Deneme Avukat"]}
+
+    def test_avukat_turkce_harf_duyarsiz(self):
+        self.assertTrue(ck.avukat_dosyasi_mi({"avukatlar": ["DENEME AVUKAT"]}, "Deneme Avukat"))
+        self.assertTrue(ck.avukat_dosyasi_mi({"avukatlar": ["SERDAR DIVRAK"]}, "SERDAR DİVRAK"))
+        self.assertFalse(ck.avukat_dosyasi_mi({"avukatlar": ["BAŞKA AVUKAT"]}, "DENEME AVUKAT"))
+        self.assertTrue(ck.avukat_dosyasi_mi({"avukatlar": ["BAŞKA AVUKAT", "DENEME  AVUKAT"]}, "DENEME AVUKAT"))
+
+    def test_taraf_kaydi_gruplar(self):
+        d = dava_detay(
+            [{"adi": "ÖRNEK A", "sifat": "Davacı", "muvekkil": True},
+             {"adi": "ÖRNEK B", "sifat": "Davalı", "muvekkil": False},
+             {"adi": "ÖRNEK C", "sifat": "Asli Müdahil", "muvekkil": False},
+             {"adi": "ÖRNEK B", "sifat": "Davalı", "muvekkil": False}],
+            muvekkil_adlari=["ÖRNEK A"], karsi_adlari=["ÖRNEK B"],
+            vekiller=[{"adi": "DENEME AVUKAT", "kullanici": True, "temsilEttigi": [{"adi": "ÖRNEK A"}]},
+                      {"adi": "KARŞI VEKİL", "kullanici": False, "temsilEttigi": [{"adi": "ÖRNEK B"}]}])
+        k = ck.taraf_kaydi(self.OGE, d)
+        self.assertEqual(k["esasNo"], "2099/7")
+        self.assertEqual(k["tarafDurumu"], "hazir")
+        self.assertEqual(k["muvekkiller"], [{"ad": "ÖRNEK A", "sifat": "Davacı"}])
+        self.assertEqual(k["karsiTaraf"], [{"ad": "ÖRNEK B", "sifat": "Davalı"}])  # tekrar eden kayıt tek
+        self.assertEqual(k["digerTaraflar"], [{"ad": "ÖRNEK C", "sifat": "Asli Müdahil"}])
+        self.assertEqual(k["kullaniciUnvan"], "Davacı Vekili")
+        self.assertEqual(k["vekiller"][0], {"ad": "DENEME AVUKAT", "buro": True, "temsil": ["ÖRNEK A"]})
+        self.assertFalse(k["eksikSayfa"])
+
+    def test_taraf_kaydi_bos(self):
+        k = ck.taraf_kaydi(self.OGE, dava_detay([], durum="bos"))
+        self.assertEqual(k["tarafDurumu"], "bos")
+        self.assertEqual((k["muvekkiller"], k["karsiTaraf"], k["digerTaraflar"]), ([], [], []))
+
+    def test_yenilenecekler_oncelik_ve_parti(self):
+        simdi_ = datetime(2026, 11, 29, 3, 0, tzinfo=ck.timezone.utc)
+        liste = [{"caseId": "yeni", "sonSenkron": "s1"},
+                 {"caseId": "degisen", "sonSenkron": "s2"},
+                 {"caseId": "bayat", "sonSenkron": "s3"},
+                 {"caseId": "taze", "sonSenkron": "s4"}]
+        onb = {"degisen": {"sonSenkron": "eski", "cekildi": "2026-11-29T02:00:00+00:00"},
+               "bayat": {"sonSenkron": "s3", "cekildi": "2026-11-27T02:00:00+00:00"},
+               "taze": {"sonSenkron": "s4", "cekildi": "2026-11-29T01:00:00+00:00"}}
+        self.assertEqual(ck.yenilenecekler(liste, onb, simdi_, 10), ["yeni", "degisen", "bayat"])
+        self.assertEqual(ck.yenilenecekler(liste, onb, simdi_, 2), ["yeni", "degisen"])
+        self.assertEqual(ck.yenilenecekler(liste, onb, simdi_, 0), [])
+
+    def test_taraf_bolumu_yalniz_guncel_liste(self):
+        onb = {"a": {"kayit": {"mahkeme": "Örnekköy 2. Sulh Hukuk", "esasNo": "2099/10"}},
+               "b": {"kayit": {"mahkeme": "Örnekköy 1. Sulh Hukuk", "esasNo": "2099/2"}},
+               "eski": {"kayit": {"mahkeme": "Kaldırılmış", "esasNo": "2000/1"}}}
+        out = ck.taraf_bolumu([{"caseId": "a"}, {"caseId": "b"}], onb)
+        self.assertEqual([k["esasNo"] for k in out], ["2099/2", "2099/10"])
+
+
+class BotTarafAkisi(unittest.TestCase):
+    """taraflari_guncelle: De Jure hatasında önbellek korunur, ajanda çıktısı durmaz."""
+
+    def setUp(self):
+        import ajanda_botu as ab
+        self.ab = ab
+
+    class SahteDJ:
+        def __init__(self, liste, hata_id=None, liste_hata=False):
+            self.liste, self.hata_id, self.liste_hata, self.cagrilar = liste, hata_id, liste_hata, []
+
+        def call(self, arac, **a):
+            self.cagrilar.append((arac, a))
+            if arac == "list_cases":
+                if self.liste_hata:
+                    raise RuntimeError("baglanti yok")
+                return {"items": self.liste, "sonrakiImlec": None, "veriDurumu": {"durum": "hazir"}}
+            if arac == "get_case_details":
+                if a["caseId"] == self.hata_id:
+                    raise RuntimeError("zaman asimi")
+                return dava_detay([{"adi": "ÖRNEK A", "sifat": "Davacı", "muvekkil": True}], muvekkil_adlari=["ÖRNEK A"])
+            raise AssertionError(arac)
+
+    def test_filtre_ve_hata_toleransi(self):
+        liste = [{"caseId": "c1", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"]},
+                 {"caseId": "c2", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT"]},
+                 {"caseId": "c3", "sonSenkron": "s", "avukatlar": ["BAŞKA AVUKAT", "DENEME AVUKAT"]},
+                 {"caseId": "c4", "sonSenkron": "s", "avukatlar": ["DENEME AVUKAT"]}]
+        eski = self.ab.TARAF_AVUKAT
+        self.ab.TARAF_AVUKAT = "DENEME AVUKAT"
+        try:
+            dj, hatalar = self.SahteDJ(liste, hata_id="c4"), []
+            onb = self.ab.taraflari_guncelle(dj, {"liste": [], "dosyalar": {"silinen": {"kayit": {}}}}, hatalar)
+        finally:
+            self.ab.TARAF_AVUKAT = eski
+        self.assertEqual(sorted(onb["dosyalar"]), ["c1", "c3"])  # c2 yalnız başka avukat; c4 hata, sonra denenir
+        self.assertEqual(len(hatalar), 1)
+        self.assertIn("get_case_details", hatalar[0])
+        self.assertNotIn("silinen", onb["dosyalar"])
+        self.assertEqual(dj.cagrilar[0][1]["vekil"], ["DENEME AVUKAT"])
+
+    def test_liste_hatasinda_onbellek_korunur(self):
+        onb0 = {"liste": [{"caseId": "c1"}], "dosyalar": {"c1": {"kayit": {"mahkeme": "M", "esasNo": "2099/1"}}}}
+        hatalar = []
+        onb = self.ab.taraflari_guncelle(self.SahteDJ([], liste_hata=True), onb0, hatalar)
+        self.assertEqual(ck.taraf_bolumu(onb["liste"], onb["dosyalar"]), [{"mahkeme": "M", "esasNo": "2099/1"}])
+        self.assertIn("taraf listesi", hatalar[0])
+
+
 class UygulamaMotoru(unittest.TestCase):
     def test_sartname_tablosu(self):
         istek = [{"baslangic": "2026-07-15", "miktar": 2, "birim": "hafta", "mahkeme": "Örnekköy 1. Asliye Hukuk Mahkemesi"},

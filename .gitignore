@@ -32,3 +32,4 @@ __pycache__/
 *.pyc
 *.sqlite3
 *.dpapi
+bot/durum/
