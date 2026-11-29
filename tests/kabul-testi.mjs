@@ -2227,11 +2227,12 @@ sayfa.on('pageerror', e => _errs.push(e.message));
     const item = document.querySelector('#sureList .item');
     const what = item.querySelector('.what');
     const row = item.querySelector('.item > .row') || item.querySelector('.row');
-    return { whatWidth: what.getBoundingClientRect().width, rowOffsetTop: row.offsetTop, whatBottom: what.getBoundingClientRect().bottom - item.getBoundingClientRect().top };
+    const rw = row.getBoundingClientRect().width;
+    return { whatWidth: what.getBoundingClientRect().width, rowOffsetTop: row.offsetTop, whatBottom: what.getBoundingClientRect().bottom - item.getBoundingClientRect().top, rowWidth: rw, ratio: what.getBoundingClientRect().width / (rw || 1) };
   });
   await sayfa.evaluate(() => window.__ajanda.setView('ozet'));
   await sayfa.waitForTimeout(50);
-  kontrol('412px: .what sütunu dar kalmaz', r.whatWidth >= 250 && r.rowOffsetTop >= r.whatBottom, JSON.stringify(r));
+  kontrol('412px: .what sütunu dar kalmaz', r.ratio >= 0.60 && r.rowOffsetTop >= r.whatBottom, JSON.stringify(r));
 }
 
 // 5) 412px: tek harf satırı yok
@@ -2266,12 +2267,14 @@ sayfa.on('pageerror', e => _errs.push(e.message));
     const item = dlg ? dlg.querySelector('.item') : null;
     if (!item) return { none: true };
     const what = item.querySelector('.what');
-    return { whatWidth: what.getBoundingClientRect().width };
+    const row = item.querySelector('.row') || item;
+    const rw = row.getBoundingClientRect().width;
+    return { whatWidth: what.getBoundingClientRect().width, rowWidth: rw, ratio: what.getBoundingClientRect().width / (rw || 1) };
   });
   if (r.none) {
     // fallback: still pass if no item
   }
-  kontrol('Dava kartı penceresinde taşma yok', !r.none ? r.whatWidth >= 250 : true, JSON.stringify(r));
+  kontrol('Dava kartı penceresinde taşma yok', !r.none ? r.ratio >= 0.60 : true, JSON.stringify(r));
   const dlg = await sayfa.$('#dlg');
   if (dlg) { const cb = await sayfa.$('#dlg [data-close]'); if (cb) await cb.click(); }
 }

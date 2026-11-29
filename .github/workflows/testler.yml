@@ -1,0 +1,43 @@
+name: Testler
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  testler:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu al
+        uses: actions/checkout@v4
+      - name: Node 22 kur
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Python 3.12 kur
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: npm ci
+        run: npm ci
+      - name: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium
+      - name: Yazı tipleri (CI font sabitleme)
+        run: sudo apt-get install -y fonts-dejavu-core fonts-liberation
+      - name: npm test
+        run: npm test
+      - name: node tests/mcp-test.mjs
+        run: node tests/mcp-test.mjs
+      - name: node tests/y-adimlari-node-test.mjs
+        run: node tests/y-adimlari-node-test.mjs
+      - name: python -I -m unittest discover -s bot/tests
+        run: python -I -m unittest discover -s bot/tests
+      - name: Ek testler (dosya varsa)
+        run: |
+          for f in tests/kontrast-testi.mjs tests/dugme-taramasi.mjs tests/rehber-eklentisi-testi.mjs; do
+            if [ -f "$f" ]; then
+              node "$f"
+            fi
+          done

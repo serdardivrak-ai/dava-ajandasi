@@ -35,6 +35,9 @@ npx playwright install chromium   # ilk seferde
 npm test             # tests/kabul-testi.mjs
 ```
 
+PR açmadan önce `npm run test:hepsi` çalışır ve geçer.
+GitHub'daki "Testler" kontrolü kırmızıysa PR birleştirilmez.
+
 Tarayıcıda denemek için `index.html` dosyasını açmak yeterlidir. Android paketi Adım 2 ile gelir.
 Test kancası: sayfa `window.__ajanda` nesnesini dışa açar (`importRows`, `parseCSV`, `calcDeadline`,
 `conflicts`, `S`). Testler bunu kullanır; kaldırma.
