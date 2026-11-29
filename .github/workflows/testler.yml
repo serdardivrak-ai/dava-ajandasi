@@ -24,6 +24,8 @@ jobs:
         run: npm ci
       - name: npx playwright install --with-deps chromium
         run: npx playwright install --with-deps chromium
+      - name: Yazı tipleri (CI font sabitleme)
+        run: sudo apt-get install -y fonts-dejavu-core fonts-liberation
       - name: npm test
         run: npm test
       - name: node tests/mcp-test.mjs
