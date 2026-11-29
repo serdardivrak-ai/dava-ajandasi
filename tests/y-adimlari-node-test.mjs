@@ -282,4 +282,133 @@ await test('Yedek dışa aktarma (exportBackupObj) clients ve notes alanlarını
   assert.equal(bak.notes.length, 1);
 });
 
+console.log('\nAdım Y2 Testleri (Merkezi YZ Komut Motoru, Kuyruk ve ajanda-paket):');
+
+await test('applyCommand(sure_ekle) zorunlu calcDeadline kullanır (adli tatil 7 Eylül) ve idempotent çalışır', () => {
+  const { ajanda } = createMockEnv();
+  const cmd = {
+    id: 'cmd-test-sure-1',
+    islem: 'sure_ekle',
+    kaynak: 'sesli-asistan',
+    veri: {
+      mahkeme: 'Örnek 1. Asliye Hukuk Mahkemesi',
+      esasNo: '2025/142',
+      baslik: 'Bilirkişi raporuna itiraz',
+      baslangic: '2026-07-10',
+      miktar: 2,
+      birim: 'hafta',
+      rejim: 'HMK',
+    },
+  };
+  const r1 = ajanda.applyCommand(cmd);
+  assert.equal(r1.ok, true);
+  assert.equal(r1.result.end, '2026-09-07');
+  assert.equal(r1.result.rawEnd, '2026-07-24');
+
+  const r2 = ajanda.applyCommand(cmd);
+  assert.equal(r2.ok, true);
+  assert.equal(r2.skipped, true);
+  assert.equal(ajanda.S.items.length, 1);
+
+  const u = ajanda.undoCommand('cmd-test-sure-1');
+  assert.equal(u.ok, true);
+  assert.equal(ajanda.S.items.length, 0);
+  assert.equal(ajanda.S.commandLog[0].undone, true);
+});
+
+await test('applyCommand(not_ekle, not_gorev_isaretle, kayit_arsivle) ve undoCommand eksiksiz geri alır', () => {
+  const { ajanda } = createMockEnv();
+  const r1 = ajanda.applyCommand({
+    id: 'cmd-not-1',
+    islem: 'not_ekle',
+    veri: { baslik: 'Ara Karar', esasNo: '2025/142', icerikMd: '- [ ] Tanık bildir\n- [ ] Harç yatır' },
+  });
+  assert.equal(r1.ok, true);
+  const noteId = r1.result.noteId;
+
+  const r2 = ajanda.applyCommand({
+    id: 'cmd-gorev-1',
+    islem: 'not_gorev_isaretle',
+    veri: { noteId, metin: 'Tanık bildir', tamamlandi: true },
+  });
+  assert.equal(r2.ok, true);
+  assert.ok(ajanda.S.notes.find((n) => n.id === noteId).icerikMd.includes('- [x] Tanık bildir'));
+
+  const r3 = ajanda.applyCommand({
+    id: 'cmd-arsiv-1',
+    islem: 'kayit_arsivle',
+    veri: { hedefTur: 'note', hedefId: noteId },
+  });
+  assert.equal(r3.ok, true);
+  assert.equal(ajanda.S.notes.find((n) => n.id === noteId).archived, true);
+
+  ajanda.undoCommand('cmd-arsiv-1');
+  assert.equal(ajanda.S.notes.find((n) => n.id === noteId).archived, false);
+});
+
+await test('consumeShared ajanda-paket bloğunu anında uygular ve geri alınabilir', async () => {
+  const { ajanda } = createMockEnv();
+  const sharedText = [
+    'Örnek 2025/200 dosyasına müvekkil ve duruşma ekliyorum.',
+    '```ajanda-paket',
+    JSON.stringify({
+      surum: 1,
+      kaynak: 'chatgpt-sesli',
+      komutlar: [
+        { id: 'cmd-pkg-1', islem: 'muvekkil_ekle', veri: { ad: 'Örnek Sesli Müvekkil', telefon: '0555 111 22 33' } },
+        { id: 'cmd-pkg-2', islem: 'durusma_ekle', veri: { mahkeme: 'Örnek 4. Asliye Hukuk Mahkemesi', esasNo: '2025/200', tarih: '2026-06-15', saat: '10:30' } },
+      ],
+    }),
+    '```',
+  ].join('\n');
+
+  const res = await ajanda.consumeShared({ text: sharedText, sourceLabel: 'ChatGPT' });
+  assert.equal(res.ok, true);
+  assert.equal(res.paket, true);
+  assert.equal(res.batch.applied, 2);
+  assert.equal(Object.values(ajanda.S.clients).length, 1);
+  assert.equal(ajanda.S.items.length, 1);
+});
+
+await test('handleAppResume komut-*.json kuyruğunu 15 dk takvim aralığını beklemeden işler ve siler', async () => {
+  const { ajanda, window } = createMockEnv();
+  const folderFiles = new Map();
+  folderFiles.set('komut-20260510-001.json', JSON.stringify({
+    surum: 1,
+    kaynak: 'mcp',
+    komutlar: [{ id: 'cmd-q-1', islem: 'muvekkil_ekle', veri: { ad: 'Kuyruk Müvekkil' } }],
+  }));
+  window.Capacitor = {
+    Plugins: {
+      DocumentFolder: {
+        async listFiles({ pattern }) {
+          if (pattern === 'komut-*.json') {
+            return { files: [...folderFiles.keys()].filter((k) => k.startsWith('komut-')).map((name) => ({ name })) };
+          }
+          return { files: [] };
+        },
+        async readFile({ fileName }) {
+          if (!folderFiles.has(fileName)) return { found: false };
+          return { found: true, name: fileName, content: folderFiles.get(fileName) };
+        },
+        async deleteFile({ fileName }) {
+          folderFiles.delete(fileName);
+          return { ok: true };
+        },
+        async writeFile() { return { ok: true }; },
+      },
+    },
+  };
+  const nowMs = Date.now();
+  ajanda.S.settings.folderUri = 'content://mock/folder';
+  ajanda.S.settings.lastCalReadAt = nowMs - 60_000;
+
+  const res = await ajanda.handleAppResume({ nowMs, force: false });
+  assert.equal(res.skipped, true);
+  assert.equal(res.reason, 'interval');
+  assert.equal(res.cmds.applied, 1);
+  assert.equal(folderFiles.has('komut-20260510-001.json'), false);
+  assert.equal(Object.values(ajanda.S.clients).length, 1);
+});
+
 console.log(`\nToplam ${passed} test başarıyla geçti.`);

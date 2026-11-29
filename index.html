@@ -428,10 +428,21 @@ function ensureSettingsDefaults(s){
     if(!/^\d{1,2}:\d{2}$/.test(String(s.settings.morningSummary.time||'')))s.settings.morningSummary.time='08:00';
   }
 }
-let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
-function save(){
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],commandLog:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
+let autoBackupTimer=null;
+const AUTO_BACKUP_DEBOUNCE_MS=3000;
+function scheduleAutoBackup(){
+  if(autoBackupTimer)clearTimeout(autoBackupTimer);
+  if(!getFolderPlugin()||!S.settings||!S.settings.folderUri)return;
+  autoBackupTimer=setTimeout(()=>{
+    autoBackupTimer=null;
+    backupToFolder({reason:'otomatik değişiklik'}).catch(()=>{});
+  },AUTO_BACKUP_DEBOUNCE_MS);
+}
+function save(opts={}){
   try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}
   try{syncWidgetSummary();}catch(e){}
+  if(!opts||!opts.skipAutoBackup){try{scheduleAutoBackup();}catch(e){}}
 }
 try{const t=localStorage.getItem(KEY+'.theme');if(t)document.documentElement.dataset.theme=t;}catch(e){}
 
@@ -1379,12 +1390,321 @@ async function syncNotesWithFolder(){
   }
 }
 
+/* ---------- Adım Y2: Merkezi YZ Komut Motoru (applyCommand / undoCommand / kuyruk / ajanda-paket) ---------- */
+function resolveCommandCaseKey(v){
+  const d=v||{};
+  if(d.caseKey&&S.cases[d.caseKey])return d.caseKey;
+  if(d.mahkeme||d.esasNo){
+    if(d.esasNo&&!d.mahkeme){
+      const byNo=findCaseKeyByEsasNo(d.esasNo);
+      if(byNo)return byNo;
+    }
+    const candidates=Object.entries(S.cases).map(([k,c])=>({...c,_key:k}));
+    const found=findMatchingRecord(d.mahkeme||'',d.esasNo||'',candidates);
+    if(found.status==='exact'||found.status==='fuzzy')return found.match._key;
+    if(d.mahkeme&&d.esasNo)return ensureCase(d.mahkeme,d.esasNo);
+    if(d.esasNo){const byNo=findCaseKeyByEsasNo(d.esasNo);if(byNo)return byNo;}
+  }
+  return null;
+}
+function applyCommand(rawCmd){
+  if(!rawCmd||typeof rawCmd!=='object')return {ok:false,err:'Geçersiz komut nesnesi.'};
+  if(!Array.isArray(S.commandLog))S.commandLog=[];
+  const cmdId=String(rawCmd.id||'cmd_'+uid()).trim();
+  const islem=String(rawCmd.islem||'').trim();
+  const kaynak=String(rawCmd.kaynak||'yz').trim();
+  const veri=(rawCmd.veri&&typeof rawCmd.veri==='object')?rawCmd.veri:{};
+  if(!islem)return {ok:false,id:cmdId,err:'Komut islem alanı eksik.'};
+  // İdempotency: aynı id daha önce işlendiyse atla
+  if(S.commandLog.some(x=>x&&x.id===cmdId)){
+    return {ok:true,skipped:true,reason:'duplicate',id:cmdId};
+  }
+  const now=new Date().toISOString();
+  let ozet='',undoPayload=null,result={};
+
+  if(islem==='durusma_ekle'){
+    const tarih=String(veri.tarih||'').trim();
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(tarih))return {ok:false,id:cmdId,err:'Geçerli tarih (YYYY-AA-GG) gerekli.'};
+    const tur=TYPES[veri.tur]?veri.tur:'durusma';
+    const court=String(veri.mahkeme||'').normalize('NFC').trim();
+    const no=String(veri.esasNo||'').trim();
+    const ck=resolveCommandCaseKey(veri)||(court||no?ensureCase(court,no):null);
+    const cObj=ck&&S.cases[ck]?S.cases[ck]:null;
+    const it={
+      id:uid(),type:tur,date:tarih,time:String(veri.saat||'').trim().slice(0,5),
+      title:String(veri.baslik||TYPES[tur]||'Duruşma').normalize('NFC').trim(),
+      court:court||(cObj?cObj.court:''),no:no||(cObj?cObj.no:''),
+      notes:String(veri.notlar||'').normalize('NFC').trim(),done:false,src:'yz',kaynak
+    };
+    it.key=itemKey(it);it.caseKey=ck;
+    S.items.push(it);
+    ozet=`${TYPES[tur]||tur} eklendi: ${it.court||it.title} ${it.no||''} (${it.date}${it.time?' '+it.time:''})`.trim();
+    undoPayload={kind:'remove_item',itemId:it.id};
+    result={itemId:it.id,caseKey:ck};
+  }else if(islem==='sure_ekle'){
+    const baslangic=String(veri.baslangic||veri.tebligTarihi||'').trim();
+    const miktar=Number(veri.miktar??veri.sure);
+    const birimRaw=trLower(veri.birim||'gun');
+    const birim=birimRaw==='hafta'?'hafta':(birimRaw==='ay'?'ay':'gun');
+    const court=String(veri.mahkeme||'').normalize('NFC').trim();
+    const no=String(veri.esasNo||'').trim();
+    const ck=resolveCommandCaseKey(veri)||(court||no?ensureCase(court,no):null);
+    const cObj=ck&&S.cases[ck]?S.cases[ck]:null;
+    const effCourt=court||(cObj?cObj.court:'');
+    const effNo=no||(cObj?cObj.no:'');
+    const rejim=(veri.rejim&&SURE_REJIMLERI[veri.rejim])?veri.rejim:suggestRegime(effCourt).rejim;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(baslangic)||!(miktar>0)){
+      return {ok:false,id:cmdId,err:'sure_ekle için baslangic (YYYY-AA-GG) ve pozitif miktar zorunludur (calcDeadline).'};
+    }
+    const calc=calcDeadline(baslangic,miktar,birim,rejim,{court:effCourt,tekMahkemeli:Boolean(veri.tekMahkemeli),ivediNobetci:Boolean(veri.ivediNobetci),hmk103Reason:veri.hmk103Reason||''});
+    const extra=[...(calc.warnings||[]),...(calc.notes||[])].join(' ');
+    const userNot=String(veri.notlar||'').normalize('NFC').trim();
+    const it={
+      id:uid(),type:'sure',date:calc.end,rawEnd:calc.rawEnd||null,rejim:calc.rejim,time:'',
+      title:String(veri.baslik||veri.islem||'Süre').normalize('NFC').trim(),
+      court:effCourt,no:effNo,tebligTarihi:baslangic,sure:miktar,birim,
+      notes:[userNot,`Başlangıç ${trDate(baslangic)}, ${miktar} ${birim} (${calc.rejim}).`,extra].filter(Boolean).join(' '),
+      done:false,src:'yz',kaynak
+    };
+    it.key=itemKey(it);it.caseKey=ck;
+    S.items.push(it);
+    ozet=`Süre eklendi: ${it.title} → ${it.date}${it.no?' (E. '+it.no+')':''}`;
+    undoPayload={kind:'remove_item',itemId:it.id};
+    result={itemId:it.id,caseKey:ck,end:calc.end,rawEnd:calc.rawEnd,rejim:calc.rejim};
+  }else if(islem==='sure_tamamla'){
+    let it=veri.itemId?S.items.find(x=>x&&x.id===veri.itemId):null;
+    if(!it){
+      const qNo=String(veri.esasNo||'').trim(),qTitle=norm(veri.baslik||'');
+      it=S.items.find(x=>x&&x.type==='sure'&&!x.done&&(!qNo||String(x.no||'').trim()===qNo)&&(!qTitle||norm(x.title).includes(qTitle)));
+    }
+    if(!it)return {ok:false,id:cmdId,err:'Tamamlanacak açık süre bulunamadı.'};
+    const act=recordAction({itemId:it.id,date:veri.tarih||todayS(),channel:veri.kanal||'UYAP',desc:veri.aciklama||`${it.title} tamamlandı`});
+    ozet=`Süre tamamlandı: ${it.title}${it.no?' (E. '+it.no+')':''}`;
+    undoPayload={kind:'undo_done',itemId:it.id};
+    result={itemId:it.id,actionId:act.id};
+  }else if(islem==='islem_kaydet'){
+    const ck=resolveCommandCaseKey(veri);
+    if(!ck||!S.cases[ck])return {ok:false,id:cmdId,err:'İşlem kaydedilecek dava bulunamadı.'};
+    const act=recordAction({caseKey:ck,date:veri.tarih||todayS(),channel:veri.kanal||'UYAP',desc:veri.aciklama||'İşlem kaydedildi'});
+    ozet=`İşlem kaydedildi: ${S.cases[ck].no||S.cases[ck].court} — ${act.desc}`;
+    undoPayload={kind:'remove_case_action',caseKey:ck,actionId:act.id};
+    result={caseKey:ck,actionId:act.id};
+  }else if(islem==='dava_ekle'||islem==='dava_guncelle'){
+    const court=String(veri.mahkeme||'').normalize('NFC').trim();
+    const no=String(veri.esasNo||'').trim();
+    if(!court&&!no&&!veri.caseKey)return {ok:false,id:cmdId,err:'Mahkeme veya esasNo gerekli.'};
+    const existedKey=resolveCommandCaseKey(veri);
+    const created=!existedKey||!S.cases[existedKey];
+    const ck=created?ensureCase(court,no):existedKey;
+    const c=S.cases[ck];
+    const prevSnap=created?null:JSON.parse(JSON.stringify(c));
+    if(veri.konu!==undefined)c.subject=String(veri.konu||'').normalize('NFC').trim();
+    if(veri.kod!==undefined)c.code=String(veri.kod||'').trim();
+    if(veri.vekalet!==undefined)c.vekalet=String(veri.vekalet||'').normalize('NFC').trim();
+    if(veri.notlar!==undefined)c.notes=String(veri.notlar||'');
+    if(veri.muvekkilEposta!==undefined)c.clientEmail=String(veri.muvekkilEposta||'').trim();
+    if(Array.isArray(veri.taraflar)){
+      for(const p of veri.taraflar){
+        if(!p||!p.ad)continue;
+        const np={ad:String(p.ad).normalize('NFC').trim(),rol:normalizeRole(p.rol||'diğer'),muvekkil:Boolean(p.muvekkil)};
+        if(!c.parties.some(x=>norm(x.ad)===norm(np.ad)))c.parties.push(np);
+        if(np.muvekkil)upsertClient({ad:np.ad});
+      }
+      syncCaseLegacyFields(c);
+    }
+    ozet=`${created?'Dava eklendi':'Dava güncellendi'}: ${c.court} ${c.no}`.trim();
+    undoPayload=created?{kind:'remove_case',caseKey:ck}:{kind:'restore_case',caseKey:ck,snapshot:prevSnap};
+    result={caseKey:ck,created};
+  }else if(islem==='muvekkil_ekle'||islem==='muvekkil_guncelle'){
+    const ad=String(veri.ad||'').normalize('NFC').trim();
+    if(!ad&&!veri.id)return {ok:false,id:cmdId,err:'Müvekkil adı (ad) veya id gerekli.'};
+    const existing=(veri.id&&S.clients[veri.id])?S.clients[veri.id]:findClientByName(ad);
+    const prevSnap=existing?JSON.parse(JSON.stringify(existing)):null;
+    const res=upsertClient(veri);
+    ozet=`${res.created?'Müvekkil eklendi':'Müvekkil güncellendi'}: ${res.client.ad}`;
+    undoPayload=res.created?{kind:'remove_client',clientId:res.client.id}:{kind:'restore_client',clientId:res.client.id,snapshot:prevSnap};
+    result={clientId:res.client.id,created:res.created};
+  }else if(islem==='not_ekle'||islem==='not_guncelle'){
+    const existing=veri.id?(S.notes||[]).find(n=>n&&n.id===veri.id):null;
+    const prevSnap=existing?JSON.parse(JSON.stringify(existing)):null;
+    const ck=veri.caseKey||resolveCommandCaseKey(veri)||'';
+    const res=upsertNote({...veri,caseKey:ck,kaynak:veri.kaynak||kaynak});
+    ozet=`${res.created?'Not eklendi':'Not güncellendi'}: ${res.note.baslik}`;
+    undoPayload=res.created?{kind:'remove_note',noteId:res.note.id}:{kind:'restore_note',noteId:res.note.id,snapshot:prevSnap};
+    result={noteId:res.note.id,created:res.created};
+  }else if(islem==='not_gorev_isaretle'){
+    const note=(S.notes||[]).find(n=>n&&n.id===veri.noteId);
+    if(!note)return {ok:false,id:cmdId,err:'Not bulunamadı.'};
+    const prevMd=note.icerikMd;
+    const lines=String(note.icerikMd||'').replace(/\r\n?/g,'\n').split('\n');
+    let idx=Number.isInteger(Number(veri.satir))?Number(veri.satir):-1;
+    if(idx<0&&veri.metin){
+      const q=norm(veri.metin);
+      idx=lines.findIndex(l=>/^\s*[-*]\s+\[[ xX]\]\s+/.test(l)&&norm(l).includes(q));
+    }
+    if(idx<0||idx>=lines.length)return {ok:false,id:cmdId,err:'İşaretlenecek görev satırı bulunamadı.'};
+    const m=lines[idx].match(/^(\s*[-*]\s+\[)([ xX])(\]\s+.*)$/);
+    if(!m)return {ok:false,id:cmdId,err:'Belirtilen satır görev kutusu değil.'};
+    const targetCheck=veri.tamamlandi!==undefined?Boolean(veri.tamamlandi):(m[2].toLowerCase()!=='x');
+    lines[idx]=m[1]+(targetCheck?'x':' ')+m[3];
+    note.icerikMd=lines.join('\n');
+    note.updatedAt=now;
+    writeNoteToFolder(note).catch(()=>{});
+    ozet=`Not görevi ${targetCheck?'tamamlandı':'açıldı'}: ${note.baslik}`;
+    undoPayload={kind:'restore_note_md',noteId:note.id,prevMd};
+    result={noteId:note.id,satir:idx,tamamlandi:targetCheck};
+  }else if(islem==='kayit_arsivle'){
+    const hedefTur=String(veri.hedefTur||'').trim();
+    const hedefId=String(veri.hedefId||'').trim();
+    if(hedefTur==='note'){
+      const n=(S.notes||[]).find(x=>x&&x.id===hedefId);
+      if(!n)return {ok:false,id:cmdId,err:'Arşivlenecek not bulunamadı.'};
+      const prev=Boolean(n.archived);n.archived=true;n.updatedAt=now;
+      ozet=`Not arşivlendi: ${n.baslik}`;
+      undoPayload={kind:'restore_archive',hedefTur:'note',hedefId,prev};
+    }else if(hedefTur==='client'){
+      const cl=S.clients&&S.clients[hedefId];
+      if(!cl)return {ok:false,id:cmdId,err:'Arşivlenecek müvekkil bulunamadı.'};
+      const prev=Boolean(cl.archived);cl.archived=true;cl.updatedAt=now;
+      ozet=`Müvekkil arşivlendi: ${cl.ad}`;
+      undoPayload={kind:'restore_archive',hedefTur:'client',hedefId,prev};
+    }else if(hedefTur==='item'){
+      const it=S.items.find(x=>x&&x.id===hedefId);
+      if(!it)return {ok:false,id:cmdId,err:'Arşivlenecek kayıt bulunamadı.'};
+      const prev=Boolean(it.archived);it.archived=true;
+      ozet=`Kayıt arşivlendi: ${it.title||it.court}`;
+      undoPayload={kind:'restore_archive',hedefTur:'item',hedefId,prev};
+    }else{
+      return {ok:false,id:cmdId,err:'Geçersiz hedefTur (item|note|client).'};
+    }
+    result={hedefTur,hedefId,archived:true};
+  }else{
+    return {ok:false,id:cmdId,err:'Desteklenmeyen komut işlemi: '+islem};
+  }
+
+  const logEntry={id:cmdId,ts:now,kaynak,islem,ozet,undoPayload,undone:false,undoneAt:null,result};
+  S.commandLog.unshift(logEntry);
+  S.commandLog=S.commandLog.slice(0,200);
+  pushLog(`YZ komut (${kaynak}): ${ozet}`);
+  save();
+  syncNotifications({askPermission:false}).catch(()=>{});
+  return {ok:true,id:cmdId,ozet,result};
+}
+function undoCommand(cmdId){
+  if(!Array.isArray(S.commandLog))return {ok:false,err:'Komut günlüğü boş.'};
+  const entry=S.commandLog.find(x=>x&&x.id===cmdId);
+  if(!entry)return {ok:false,err:'Komut bulunamadı.'};
+  if(entry.undone)return {ok:false,err:'Komut zaten geri alındı.'};
+  const u=entry.undoPayload;
+  if(!u||!u.kind)return {ok:false,err:'Bu komut geri alınamıyor.'};
+  if(u.kind==='remove_item'){
+    S.items=S.items.filter(x=>x&&x.id!==u.itemId);
+  }else if(u.kind==='undo_done'){
+    undoDoneItem(u.itemId);
+  }else if(u.kind==='remove_case_action'){
+    const c=S.cases[u.caseKey];
+    if(c&&Array.isArray(c.actions))c.actions=c.actions.filter(a=>a&&a.id!==u.actionId);
+  }else if(u.kind==='remove_case'){
+    delete S.cases[u.caseKey];
+  }else if(u.kind==='restore_case'){
+    S.cases[u.caseKey]=u.snapshot;
+  }else if(u.kind==='remove_client'){
+    delete S.clients[u.clientId];
+  }else if(u.kind==='restore_client'){
+    S.clients[u.clientId]=u.snapshot;
+  }else if(u.kind==='remove_note'){
+    S.notes=(S.notes||[]).filter(n=>n&&n.id!==u.noteId);
+  }else if(u.kind==='restore_note'){
+    const i=(S.notes||[]).findIndex(n=>n&&n.id===u.noteId);
+    if(i>=0)S.notes[i]=u.snapshot;
+  }else if(u.kind==='restore_note_md'){
+    const n=(S.notes||[]).find(x=>x&&x.id===u.noteId);
+    if(n){n.icerikMd=u.prevMd;n.updatedAt=new Date().toISOString();writeNoteToFolder(n).catch(()=>{});}
+  }else if(u.kind==='restore_archive'){
+    if(u.hedefTur==='note'){const n=(S.notes||[]).find(x=>x&&x.id===u.hedefId);if(n)n.archived=Boolean(u.prev);}
+    else if(u.hedefTur==='client'){const cl=S.clients&&S.clients[u.hedefId];if(cl)cl.archived=Boolean(u.prev);}
+    else if(u.hedefTur==='item'){const it=S.items.find(x=>x&&x.id===u.hedefId);if(it)it.archived=Boolean(u.prev);}
+  }
+  entry.undone=true;
+  entry.undoneAt=new Date().toISOString();
+  pushLog(`YZ komut geri alındı: ${entry.ozet}`);
+  save();
+  syncNotifications({askPermission:false}).catch(()=>{});
+  render();
+  return {ok:true,id:cmdId,ozet:entry.ozet};
+}
+function applyCommandBatch(pkg,defaultKaynak='yz'){
+  const list=Array.isArray(pkg)?pkg:(pkg&&Array.isArray(pkg.komutlar)?pkg.komutlar:(pkg&&pkg.islem?[pkg]:[]));
+  const pkgKaynak=(pkg&&pkg.kaynak)||defaultKaynak;
+  const appliedIds=[],skippedIds=[],errors=[];
+  for(const raw of list){
+    const cmd={...(raw||{}),kaynak:(raw&&raw.kaynak)||pkgKaynak};
+    const res=applyCommand(cmd);
+    if(res.ok){
+      if(res.skipped)skippedIds.push(res.id);
+      else appliedIds.push(res.id);
+    }else{
+      errors.push({id:res.id||'',err:res.err||'Hata'});
+    }
+  }
+  return {ok:errors.length===0,applied:appliedIds.length,skipped:skippedIds.length,errors,appliedIds};
+}
+function parseAjandaPaket(text){
+  const raw=String(text||'').trim();
+  if(!raw)return null;
+  let jsonStr='';
+  const fence=raw.match(/```\s*ajanda-paket\s*\r?\n([\s\S]*?)```/i);
+  if(fence){jsonStr=fence[1].trim();}
+  else if(raw.startsWith('{')&&raw.endsWith('}')){jsonStr=raw;}
+  else{return null;}
+  try{
+    const obj=JSON.parse(jsonStr);
+    if(!obj||typeof obj!=='object'||obj.surum!==1||!Array.isArray(obj.komutlar))return null;
+    return obj;
+  }catch(e){return null;}
+}
+async function syncCommandsFromFolder(){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!folder.listFiles||!folder.readFile||!uri)return {skipped:true,reason:'unbound'};
+  try{
+    const res=await folder.listFiles({uri,pattern:'komut-*.json'});
+    const files=(Array.isArray(res&&res.files)?res.files:[]).slice().sort((a,b)=>String(a.name||'').localeCompare(String(b.name||'')));
+    let applied=0,skipped=0,failed=0;
+    const appliedIds=[];
+    for(const f of files){
+      if(!f||!f.name)continue;
+      const rd=await folder.readFile({uri,fileName:f.name});
+      if(!rd||!rd.found)continue;
+      let parsed=null;
+      try{parsed=JSON.parse(rd.content||'');}catch(e){
+        failed++;pushLog(`Uyarı: Bozuk komut dosyası atlandı (${f.name})`);continue;
+      }
+      const batch=applyCommandBatch(parsed,'klasor-kuyruk');
+      applied+=batch.applied;skipped+=batch.skipped;
+      appliedIds.push(...batch.appliedIds);
+      if(batch.errors.length){
+        failed+=batch.errors.length;
+        pushLog(`Uyarı: ${f.name} içinde ${batch.errors.length} komut hata verdi`);
+      }else if(folder.deleteFile){
+        await folder.deleteFile({uri,fileName:f.name}).catch(()=>{});
+      }
+    }
+    if(applied){render();showToastWithUndo(`${applied} YZ işlemi uygulandı`,appliedIds);}
+    return {ok:failed===0,applied,skipped,failed,files:files.length,appliedIds};
+  }catch(err){
+    return {err:err&&err.message?err.message:String(err)};
+  }
+}
+
 function migrateState(s,force=false){
   if(!s||typeof s!=='object')return false;
   if(!Array.isArray(s.items))s.items=[];
   if(!s.cases||typeof s.cases!=='object')s.cases={};
   if(!s.clients||typeof s.clients!=='object')s.clients={};
   if(!Array.isArray(s.notes))s.notes=[];
+  if(!Array.isArray(s.commandLog))s.commandLog=[];
   if(!s.directory||typeof s.directory!=='object')s.directory={items:[],lastImport:null};
   if(!Array.isArray(s.directory.items))s.directory.items=[];
   if(!('lastImport' in s.directory))s.directory.lastImport=null;
@@ -1906,6 +2226,20 @@ function shareKaynakRef(p){
 }
 async function consumeShared(data){
   if(!data||typeof data!=='object')return false;
+  // Adım Y2: ChatGPT/Gemini sesli moddan paylaşılan ajanda-paket bloğunu anında uygula
+  const paket=parseAjandaPaket(data.text||'');
+  if(paket){
+    const batch=applyCommandBatch(paket,paket.kaynak||'sesli-asistan');
+    render();
+    if(batch.applied>0){
+      showToastWithUndo(`${batch.applied} işlem uygulandı`,batch.appliedIds);
+    }else if(batch.skipped>0){
+      showToast('Bu paket daha önce uygulanmıştı');
+    }else if(batch.errors.length){
+      alertBox('Komut paketi uygulanamadı: '+batch.errors.map(x=>x.err).join('; '));
+    }
+    return {ok:true,paket:true,batch};
+  }
   const p=S.pendingShare;
   if(p&&p.receivedAt===String(data.receivedAt||'')&&p.fileName===String(data.fileName||'')){
     openShareDialog();return true;
@@ -2702,9 +3036,27 @@ let toastTimer=null;
 /* ---------- Uygulama köprüleri ---------- */
 function showToast(msg){
   const el=$('#toast');if(!el)return;
+  el.style.pointerEvents='none';
   el.textContent=msg;el.classList.add('show');
   if(toastTimer)clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>{el.classList.remove('show');toastTimer=null;},1800);
+}
+function showToastWithUndo(msg,cmdIds){
+  const el=$('#toast');if(!el)return;
+  const ids=Array.isArray(cmdIds)?cmdIds.filter(Boolean):[];
+  el.style.pointerEvents='auto';
+  el.innerHTML=`<span>${esc(msg)}</span>`+(ids.length?' · <button type="button" id="toastUndoBtn" style="background:none;border:0;color:var(--amber-bg);font-weight:700;cursor:pointer;text-decoration:underline;padding:0;font:inherit">Geri Al</button>':'');
+  el.classList.add('show');
+  const ub=$('#toastUndoBtn');
+  if(ub){
+    ub.onclick=()=>{
+      ids.slice().reverse().forEach(id=>undoCommand(id));
+      el.classList.remove('show');
+      showToast('İşlemler geri alındı');
+    };
+  }
+  if(toastTimer)clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>{el.classList.remove('show');el.style.pointerEvents='none';toastTimer=null;},6000);
 }
 function bridgeCopyText(court,no){
   return [String(court||'').trim(),String(no||'').trim()].filter(Boolean).join(' ');
@@ -3823,7 +4175,7 @@ async function syncFromCalendar({reason='elle',interactive=true,nowMs=Date.now()
   return rep;
 }
 
-const exportBackupObj=()=>({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,clients:S.clients||{},notes:S.notes||[],directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings});
+const exportBackupObj=()=>({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,clients:S.clients||{},notes:S.notes||[],commandLog:S.commandLog||[],directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings});
 const backupRecordCount=stateObj=>Object.keys((stateObj&&stateObj.cases)||{}).length+((stateObj&&Array.isArray(stateObj.items))?stateObj.items.filter(i=>i&&i.type==='sure').length:0);
 
 async function bindDocumentFolder(){
@@ -3938,7 +4290,7 @@ async function backupToFolder({force=false,reason='otomatik',today=todayS()}={})
     S.settings.backupWarning='';
     S.settings.folderError='';
     pushLog(`Otomatik yedek güncellendi (${reason}): ${BACKUP_FILE_NAME} (${newCount} dava/süre)`);
-    save();
+    save({skipAutoBackup:true});
     render();
     return {ok:true,count:newCount,prevCount};
   }catch(err){
@@ -4297,13 +4649,15 @@ async function ensureDailyBackup({today=todayS()}={}){
 async function handleAppResume({nowMs=Date.now(),force=false}={}){
   ensureSettingsDefaults(S);
   await setupShareListeners();
+  // Adım Y2: komut-*.json kuyruğu 15 dk takvim aralığını beklemeden anında işlenir
+  const cmds=await syncCommandsFromFolder();
   // Uygulama öne gelince kurulu uygulama listesini yeniden oku; sonradan kurulan
   // uygulamanın düğmesi yeniden başlatma gerekmeden görünsün.
   await refreshAppBridges();
   const last=Number(S.settings.lastCalReadAt)||0;
   const elapsed=nowMs-last;
   if(!force&&last>0&&elapsed<=RESUME_MIN_INTERVAL_MS){
-    return {skipped:true,reason:'interval',elapsed};
+    return {skipped:true,reason:'interval',elapsed,cmds};
   }
   const today=ymd(new Date(nowMs));
   const backup=await ensureDailyBackup({today});
@@ -4399,6 +4753,7 @@ async function initNative(){
     await syncFromCalendar({reason:'açılış',interactive:true});
   }
   if(getFolderPlugin()&&S.settings&&S.settings.folderUri){
+    await syncCommandsFromFolder();
     await syncDirectoryFromFolder({reason:'açılış'});
     await syncAutoDeadlinesFromFolder({reason:'açılış'});
     await syncNotesWithFolder();
@@ -4594,7 +4949,7 @@ $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
   renderDirectoryReport(rep);render();};
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
 if($('#pickTeamBtn'))$('#pickTeamBtn').onclick=()=>openTeamPicker({firstRun:false});
-if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await syncNotesWithFolder();await refreshFolderInfo();};
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncCommandsFromFolder();await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await syncNotesWithFolder();await refreshFolderInfo();};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
 if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
 if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
@@ -4675,6 +5030,7 @@ function applyBackupPayload(d){
   S.cases=d.cases||{};
   S.clients=(d.clients&&typeof d.clients==='object')?d.clients:{};
   S.notes=Array.isArray(d.notes)?d.notes:[];
+  S.commandLog=Array.isArray(d.commandLog)?d.commandLog:[];
   S.directory=d.directory||{items:[],lastImport:null};
   S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);
   S.lastSync=d.lastSync||null;
@@ -4714,7 +5070,7 @@ async function restoreFromFolder({interactive=true}={}){
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
   confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>applyBackupPayload(d));}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
 $('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],commandLog:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
@@ -4744,7 +5100,7 @@ if(statsEl)statsEl.addEventListener('click',e=>{
 try{backfillPartiesFromDirectory();}catch(e){}
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
