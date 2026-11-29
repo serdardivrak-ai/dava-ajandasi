@@ -1,3 +1,3 @@
 Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak,Aktif,Mkod,Kart,Klasör,Müvekkil Tür,Müvekkil TCKN,Müvekkil VKN,Vergi Dairesi,Vekâletname,Kimlik Durumu
-,Örnek 1. Asliye Hukuk Mahkemesi,2026/100,Örnek Müvekkil A ; Örnek Müvekkil B,Davacı,Örnek Vekil,Örnek Karşı Taraf C (Davalı),Örnek Diğer Taraf D (Asli Müdahil),,Açık,De Jure,Evet,,,,,,,,,
-,Örnek 2. İş Mahkemesi,2026/200,Örnek Müvekkil E,Davalı,,Örnek Karşı Taraf F (Davacı),,,Karara Çıkmış,De Jure,Hayır,,,,,,,,,
+,Örnek 1. Asliye Hukuk Mahkemesi,2026/100,Örnek Müvekkil A ; Örnek Müvekkil B,Davacı,Örnek Vekil,Örnek Karşı Taraf C (Davalı),Örnek Diğer Taraf D (Asli Müdahil),,Açık,De Jure,Evet,,,,,10000000146,,,,Bulundu
+,Örnek 2. İş Mahkemesi,2026/200,Örnek Müvekkil E,Davalı,,Örnek Karşı Taraf F (Davacı),,,Karara Çıkmış,De Jure,Hayır,,,,,,1234567890,,,Bulundu
