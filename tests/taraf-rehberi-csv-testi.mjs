@@ -25,7 +25,7 @@ async function test(name, fn) { await fn(); passed++; console.log('  ✓ ' + nam
 const csvText = fs.readFileSync(FIXTURE, 'utf8');
 // sahte kimlik numaraları (gizlilik kontrolü için; fixture'ta gerçek veri yok)
 const ORNEK_TCKN = '10000000146';
-const ORNEK_VKN = '9999999990';
+const ORNEK_VKN = '1234567890';
 
 const browser = await chromium.launch();
 try {
@@ -33,7 +33,7 @@ try {
   await page.goto('file://' + INDEX);
   await page.waitForFunction(() => window.__ajanda && window.__ajanda.S);
 
-  // 11 eski sütun + yeni sütunlar; fixture'ta hiçbir gerçek kimlik numarası yok
+  // 11 eski sütun + yeni sütunlar; fixture yalnızca sahte kimlik numaraları içerir
   const headerLine = csvText.split(/\r?\n/)[0];
   assert.match(headerLine, /^Kod,Mahkeme,Esas No,Müvekkil,Müvekkil Sıfatı,Vekâlet,Karşı Taraf,Diğer Taraflar,Takip,UYAP Durumu,Kaynak,Aktif,Mkod,Kart,Klasör,Müvekkil Tür,Müvekkil TCKN,Müvekkil VKN,Vergi Dairesi,Vekâletname,Kimlik Durumu/);
 
@@ -49,8 +49,15 @@ try {
     } catch (e) { err = String(e && e.message || e); }
     if (rep && rep.err) err = rep.err;
     window.__ajanda.setView('davalar');
-    const dir = window.__ajanda.S.directory.items;
-    const cases = window.__ajanda.S.cases;
+    const A = window.__ajanda;
+    const dir = A.S.directory.items;
+    const cases = A.S.cases;
+    const dava = Object.values(cases).find(x => x && x.no === '2026/100') || null;
+    const now = new Date();
+    // Uygulamanın ürettiği metinler: arayüz, bildirim, e-posta taslağı, widget özeti.
+    const bildirimMetni = JSON.stringify(A.buildNotifications(A.S.items || [], now));
+    const ePostaMetni = JSON.stringify([A.buildEmailDraft({ c: dava, mode: 'client' }), A.buildEmailDraft({ mode: 'team' })]);
+    const widgetMetni = JSON.stringify(A.buildWidgetSummary(A.S.items || [], now));
     return {
       err,
       rep,
@@ -60,6 +67,9 @@ try {
       caseKeys: Object.keys(cases),
       cases: Object.values(cases),
       uiText: document.body.textContent || '',
+      bildirimMetni,
+      ePostaMetni,
+      widgetMetni,
       dirCount: dir.length,
     };
   }, csvText);
@@ -85,16 +95,18 @@ try {
     assert.ok(Array.isArray(row1.otherParties));
   });
 
-  await test('c) yeni sütunlar (Aktif, Mkod, Kart, …, Kimlik Durumu) içe almayı bozmaz + kimlik numarası arayüz metnine çıkmaz', () => {
+  await test('c) yeni sütunlar (Aktif, Mkod, Kart, …, Kimlik Durumu) içe almayı bozmaz + kimlik numarası üretilen metne çıkmaz', () => {
     const h = result.header.map(x => x.trim());
     for (const col of ['Aktif', 'Mkod', 'Kart', 'Klasör', 'Müvekkil Tür', 'Müvekkil TCKN', 'Müvekkil VKN', 'Vergi Dairesi', 'Vekâletname', 'Kimlik Durumu']) {
       assert.ok(h.includes(col), 'sütun: ' + col);
     }
-    assert.ok(!result.uiText.includes(ORNEK_TCKN), 'TCKN arayüzde');
-    assert.ok(!result.uiText.includes(ORNEK_VKN), 'VKN arayüzde');
-    // fixture kendisi de temiz
-    assert.ok(!csvText.includes(ORNEK_TCKN));
-    assert.ok(!csvText.includes(ORNEK_VKN));
+    // Testin boş geçmediğinin kanıtı: fixture gerçekten sahte kimlik numarası içermeli.
+    assert.ok(csvText.includes(ORNEK_TCKN), 'fixture sahte TCKN içermeli');
+    assert.ok(csvText.includes(ORNEK_VKN), 'fixture sahte VKN içermeli');
+    // Uygulamanın içe aldıktan sonra ÜRETTİĞİ metinlerde numara olmamalı.
+    const uretilen = [result.uiText, result.bildirimMetni, result.ePostaMetni, result.widgetMetni].join('\n');
+    assert.ok(!uretilen.includes(ORNEK_TCKN), 'TCKN arayüz/bildirim/e-posta/widget metnine çıkmamalı');
+    assert.ok(!uretilen.includes(ORNEK_VKN), 'VKN arayüz/bildirim/e-posta/widget metnine çıkmamalı');
   });
 
   await test('d) çok müvekkilli ( ; ) satır doğru ayrılır', () => {
