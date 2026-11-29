@@ -5453,9 +5453,278 @@ if($('#botRefreshBtn'))$('#botRefreshBtn').onclick=async()=>{
   showToast(r.ok?'Bot durumları güncellendi':'bot-durum.json okunamadı');
 };
 
+// ---------- Paket S: Sesli not ilişkilendirme ----------
+/* Faz 1 — yalnız ekleme. Saf yardımcılar ve doğrudan çağrılabilir ilişkilendirme.
+   Faz 2 (E1b birleştikten sonra): applyCommand(not_ekle/not_guncelle) içine tek çağrı,
+   not kartında "Eşleşme belirsiz" rozeti/seçim düğmesi ve undoCommand yeni türleri.
+   Faz 2 (G birleştikten sonra): mcp/ajanda_mcp.mjs kimlik maskelemesi. */
+const SES_DAVA_KELIMELERI=/\b(dava|dosya|duruşma|dilekçe|süre|tebligat|icra)\b/i;
+const SES_ADRES_KW=/\b(mahallesi|mah|cadde|caddesi|cad|sokak|sok|no|daire|kat)\b/i;
+const SES_YER_ADLARI=new Set(['istanbul','ankara','izmir','bursa','antalya','adana','konya','kayseri','trabzon','samsun','kadıköy','beşiktaş','üşküdar','bakırköy','şişli','fatih','eskişehir','denizli','muğla','manisa','balıkesir','kocaeli','sakarya','tekirdağ','erzurum','malatya','gaziantep','şanlıurfa','mardin','van','muş','rize','ordu','çorum','sivas','yozgat']);
+const SES_GENEL_MAHKEME_KELIMELERI=new Set(['asliye','hukuk','ceza','mahkemesi','sulh','icra','daire','bam','istinaf','temyiz','nöbetçi','çocuk','aile','iş','tüketici','vergi','egemen']);
+const SES_EK=/(?:'.*|’.*|ile|nin|nın|den|dan|ye|ya|le|la|in|ın|e|a)$/;
+function sesTokEslesir(gelen,anahtar){
+  const a=String(anahtar||''),b=String(gelen||'');
+  if(!a||!b)return false;
+  if(b===a)return true;
+  if(b.split(/['’]/)[0]===a)return true;
+  return b.startsWith(a)&&SES_EK.test(b.slice(a.length));
+}
+function sesKelimeler(metin){
+  let t=trLower(String(metin||'').normalize('NFC'));
+  t=t.replace(/\banonim\s+şirketi\b/g,' sirket ')
+     .replace(/\ba\.?\s*ş\.?/g,' sirket ')
+     .replace(/\bltd\.?\b/g,' sirket ')
+     .replace(/\bşti\.?\b/g,' sirket ')
+     .replace(/\blimited\b/g,' sirket ');
+  return t.split(/[^\p{L}\p{N}']+/u).filter(Boolean);
+}
+function sesDiziGeciyor(needle,haystack){
+  if(!needle||!needle.length)return false;
+  for(let i=0;i+needle.length<=haystack.length;i++){
+    let ok=true;
+    for(let j=0;j<needle.length;j++){if(!sesTokEslesir(haystack[i+j],needle[j])){ok=false;break;}}
+    if(ok)return true;
+  }
+  return false;
+}
+function sesAdAnahtari(ad){
+  const sirket=/\b(a\.?\s*ş\.?|anonim\s+şirketi|ltd\.?|şti\.?|limited)\b/i.test(String(ad||'').normalize('NFC'));
+  const kelimeler=sesKelimeler(ad).filter(w=>!['av','dr','sn','bey','hanim','hanım'].includes(w));
+  return {sirket,needle:sirket?kelimeler.filter(w=>w!=='sirket').slice(0,2):kelimeler};
+}
+function sesAdGeciyor(metin,ad){
+  const {sirket,needle}=sesAdAnahtari(ad);
+  if(!needle.length||(!sirket&&needle.length<2))return false;
+  return sesDiziGeciyor(needle,sesKelimeler(metin));
+}
+function sesKisaltma(ad){
+  const p=String(ad||'').normalize('NFC').trim().split(/\s+/).filter(w=>!/^(av|dr|sn)\.?$/i.test(w));
+  if(!p.length)return '—';
+  return (p[0][0]||'')+'. '+((p.length>1&&p[p.length-1][0])?p[p.length-1][0]+'.':'');
+}
+function sesNotuMetni(note){
+  if(typeof note==='string')return note;
+  return [String((note&&note.baslik)||''),String((note&&note.icerikMd)||'')].filter(Boolean).join('\n');
+}
+function sesNotuAdaylar(note,opts={}){
+  const o=opts||{};
+  const metin=sesNotuMetni(note);
+  const contacts=Array.isArray(o.contacts)?o.contacts:(Array.isArray(cachedContacts)?cachedContacts:[]);
+  const muvekkiller=[];
+  for(const cl of Object.values(S.clients||{})){
+    if(!cl||cl.archived||!cl.ad)continue;
+    if(sesAdGeciyor(metin,cl.ad))muvekkiller.push({tur:'müvekkil',id:cl.id,ad:cl.ad,client:cl});
+  }
+  const kisiler=[],seen=new Set();
+  for(const ct of contacts){
+    if(!ct||!ct.name||!sesAdGeciyor(metin,ct.name))continue;
+    const key=normPersonName(ct.name);
+    if(seen.has(key))continue;
+    seen.add(key);
+    kisiler.push({tur:'kişi',id:String(ct.id||''),ad:String(ct.name),email:String(ct.email||''),rawContactId:String(ct.rawContactId||ct.id||'')});
+  }
+  const clientKeys=new Set(muvekkiller.map(m=>normPersonName(m.ad)));
+  const ayniAd=kisiler.filter(k=>clientKeys.has(normPersonName(k.ad)));
+  const farkliKisiler=kisiler.filter(k=>!clientKeys.has(normPersonName(k.ad)));
+  const adaylar=[...muvekkiller,...farkliKisiler];
+  let belirsiz=false,sebep='';
+  if(muvekkiller.length>1){belirsiz=true;sebep='Birden çok müvekkil adı geçiyor.';}
+  else if(muvekkiller.length&&farkliKisiler.length){belirsiz=true;sebep='Müvekkil ve farklı bir kişi adı geçiyor.';}
+  else if(!muvekkiller.length&&kisiler.length>1){belirsiz=true;sebep='Birden çok kişi adı geçiyor.';}
+  else if(ayniAd.length>1){belirsiz=true;sebep='Aynı adlı birden çok rehber kaydı var.';}
+  return {metin,muvekkiller,kisiler,ayniAd,farkliKisiler,adaylar,belirsiz,sebep,
+    tekKisi:adaylar.length===1,tekKisiAdi:adaylar.length===1?adaylar[0].ad:''};
+}
+function iletisimCikar(metin){
+  const raw=String(metin||'').normalize('NFC');
+  const kimlikSayilari=[];
+  const temiz=raw.replace(/\d{10,11}(?!\d)/g,m=>{
+    if(/^05\d{9}$/.test(m))return m;
+    kimlikSayilari.push(m);
+    return ' ';
+  });
+  const telefonlar=[];
+  const telEkle=(a,b,c,d)=>{const t=`0 ${a} ${b} ${c} ${d}`;if(!telefonlar.includes(t))telefonlar.push(t);};
+  let m;
+  const mobil=/(^|[^\d])(?:\+90[\s.\-]?)?0?[\s.\-]?(5\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{2})[\s.\-]?(\d{2})(?!\d)/g;
+  while((m=mobil.exec(temiz)))telEkle(m[2],m[3],m[4],m[5]);
+  const sabit=/(^|[^\d])0[\s.\-]?(2\d{2}|3\d{2}|4\d{2})[\s.\-]?(\d{3})[\s.\-]?(\d{2})[\s.\-]?(\d{2})(?!\d)/g;
+  while((m=sabit.exec(temiz)))telEkle(m[2],m[3],m[4],m[5]);
+  const epostalar=[];
+  const epostaEkle=ep=>{ep=String(ep||'').trim();if(ep&&!epostalar.some(x=>x.toLowerCase()===ep.toLowerCase()))epostalar.push(ep);};
+  const mail=/(^|[^\w@])([A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}(?:\.TR)?)(?![\w@])/gi;
+  while((m=mail.exec(temiz)))epostaEkle(m[2]);
+  const dikte=/\b([a-z0-9]+(?:\s+nokta\s+[a-z0-9]+)*)\s+(?:et|at)\s+([a-z0-9]+(?:\s+nokta\s+[a-z0-9]+)*)/gi;
+  const bilinenAlan=['gmail','hotmail','outlook','yahoo','icloud','yandex','hotmail.com.tr'];
+  while((m=dikte.exec(temiz))){
+    const yerel=m[1].replace(/\s+nokta\s+/gi,'.');
+    const alan=m[2].replace(/\s+nokta\s+/gi,'.');
+    if(!/^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(alan))continue;
+    const tld=/\.(com|com\.tr|net|org|av\.tr)$/.test(alan);
+    const bilinen=bilinenAlan.some(d=>alan===d||alan===d+'.com');
+    if(!tld&&!bilinen)continue;
+    epostaEkle(yerel+'@'+alan);
+  }
+  let adres='';
+  const adresRx=/(?:yeni\s+adresi|adresim|adresi|adres)\s*[:\-]?\s*([^\n]+)/i;
+  const am=adresRx.exec(temiz);
+  if(am){
+    const aday=am[1].trim().replace(/\s+(?:telefon|e-?posta|eposta|mail)\b.*$/i,'').trim();
+    const kel=sesKelimeler(aday);
+    if(aday&&(SES_ADRES_KW.test(aday)||kel.some(w=>SES_YER_ADLARI.has(w))))adres=aday;
+  }
+  return {telefonlar,epostalar,adres,kimlikSayilari};
+}
+function sesDavaGeciyor(c,metin){
+  if(!c)return false;
+  if(c.archived||trLower(String(c.takip||''))==='pasif'||trLower(String(c.durum||''))==='kapandı')return false;
+  const kel=sesKelimeler(metin);
+  const core=sesKelimeler(normCourtCore(c.court||''));
+  // Yalnız tam mahkeme çekirdeği dizisi ipucu sayılır; "asliye hukuk" gibi ortak
+  // kelimeler iki davayı birden işaret etmesin.
+  if(core.length>=2&&sesDiziGeciyor(core,kel))return true;
+  const yer=core.filter(w=>!/^\d+$/.test(w)&&!SES_GENEL_MAHKEME_KELIMELERI.has(w)&&w.length>=4);
+  if(yer.some(w=>kel.includes(w)))return true;
+  const taraflar=[String(c.opponent||''),...(Array.isArray(c.parties)?c.parties.filter(p=>p&&!p.muvekkil&&p.ad).map(p=>p.ad):[])];
+  return taraflar.some(ad=>ad&&sesAdGeciyor(metin,ad));
+}
+function sesCaseSec(note,metin,client,opts={}){
+  const o=opts||{};
+  if(String((note&&note.caseKey)||'')&&S.cases[note.caseKey])return note.caseKey;
+  if(o.caseKey&&S.cases[o.caseKey])return o.caseKey;
+  const esaslar=(String((note&&note.esasNo)||'')+' '+metin).match(/\b((?:19|20)\d{2}\/\d{1,6})\b/g)||[];
+  for(const no of esaslar){const ck=findCaseKeyByEsasNo(no);if(ck)return ck;}
+  if(!client)return '';
+  const davalar=casesForClient(client.id).filter(d=>sesDavaGeciyor(d.c,metin));
+  if(davalar.length===1)return davalar[0].k;
+  if(davalar.length>1)return '';
+  const aktif=casesForClient(client.id).filter(d=>!d.c.archived&&trLower(String(d.c.takip||''))!=='pasif');
+  return aktif.length===1&&SES_DAVA_KELIMELERI.test(metin)?aktif[0].k:'';
+}
+function sesNotuIliskilendir(noteId,opts={}){
+  const o=opts||{};
+  const id=String((noteId&&noteId.id)||noteId||'');
+  const note=(S.notes||[]).find(n=>n&&n.id===id);
+  if(!note)return {ok:false,sebep:'Not bulunamadı.',noteId:id};
+  const kaynak=String(note.kaynak||'');
+  const etiketler=Array.isArray(note.etiketler)?note.etiketler.map(x=>trLower(String(x))):[];
+  const sesli=kaynak==='ses_notu_botu'||kaynak==='sesli-not'||etiketler.includes('sesli-not')||Boolean(o.zorla);
+  if(!sesli)return {ok:false,sebep:'Ses notu değil.',noteId:id};
+  const metin=sesNotuMetni(note);
+  const contacts=Array.isArray(o.contacts)?o.contacts:(Array.isArray(cachedContacts)?cachedContacts:[]);
+  const aday=sesNotuAdaylar(note,{contacts});
+  const secili=Boolean(o.clientId||o.contactId||o.caseKey||String(note.clientId||'')||String(note.caseKey||''));
+  let cl=null,ct=null;
+  if(o.clientId)cl=(S.clients&&S.clients[o.clientId]&&!S.clients[o.clientId].archived)?S.clients[o.clientId]:null;
+  else if(String(note.clientId||'')&&S.clients&&S.clients[note.clientId]&&!S.clients[note.clientId].archived)cl=S.clients[note.clientId];
+  else if(aday.muvekkiller.length===1)cl=aday.muvekkiller[0].client;
+  if(o.contactId)ct=contacts.find(x=>x&&String(x.id)===String(o.contactId))||null;
+  else if(cl){
+    const mr=matchClientContacts(cl.ad,contacts);
+    if(mr.status==='single')ct=contacts.find(x=>x&&String(x.email||'').trim().toLowerCase()===mr.email.toLowerCase())||null;
+  }else if(aday.kisiler.length===1)ct=aday.kisiler[0];
+  if(!secili&&aday.belirsiz){
+    note.eslesmeBelirsiz=true;
+    note.eslesmeAdaylari=aday.adaylar.map(a=>({tur:a.tur,id:a.id,ad:a.ad}));
+    note.eslesmeNotu='Eşleşme belirsiz: kimle ilgili?';
+    note.updatedAt=new Date().toISOString();
+    save();
+    return {ok:false,belirsiz:true,sebep:aday.sebep,adaylar:note.eslesmeAdaylari,noteId:id};
+  }
+  delete note.eslesmeBelirsiz;delete note.eslesmeAdaylari;delete note.eslesmeNotu;
+  const prevNote=JSON.parse(JSON.stringify(note));
+  const caseKey=sesCaseSec(note,metin,cl,o);
+  if(!cl&&!ct&&!caseKey&&!secili)return {ok:false,sebep:'Eşleşme yok.',noteId:id,aday};
+  const bilgi=iletisimCikar(metin);
+  const tekKisi=aday.tekKisi||secili;
+  if(!Array.isArray(S.commandLog))S.commandLog=[];
+  const cmdIds=[],eklenen=[],simdi=new Date().toISOString();
+  const logla=(islem,ozet,undoPayload,result)=>{
+    const cid='cmd_ses_'+uid();
+    S.commandLog.unshift({id:cid,ts:simdi,kaynak:'ses-iliskilendirme',islem,ozet,undoPayload,undone:false,undoneAt:null,result:result||{}});
+    S.commandLog=S.commandLog.slice(0,200);
+    cmdIds.push(cid);
+    return cid;
+  };
+  if(cl&&tekKisi){
+    const prev=JSON.parse(JSON.stringify(cl));
+    for(const tel of bilgi.telefonlar){if(!cl.telefonlar.includes(tel)){cl.telefonlar.push(tel);eklenen.push('telefon');}}
+    for(const ep of bilgi.epostalar){if(!cl.epostalar.some(x=>trLower(x)===trLower(ep))){cl.epostalar.push(ep);eklenen.push('e-posta');}}
+    if(bilgi.adres){
+      if(!String(cl.adres||'').trim()){cl.adres=bilgi.adres;eklenen.push('adres');}
+      else if(cl.adres!==bilgi.adres){
+        cl.notMd=String(cl.notMd||'')+(cl.notMd?'\n':'')+`Eski adres (${todayS()}): ${cl.adres}`;
+        cl.adres=bilgi.adres;eklenen.push('adres');
+      }
+    }
+    if(eklenen.length){
+      cl.updatedAt=simdi;
+      logla('muvekkil_guncelle_ses',`${sesKisaltma(cl.ad)} kartına ${[...new Set(eklenen)].join(', ')} eklendi`,
+        {kind:'restore_client',clientId:cl.id,snapshot:prev},{clientId:cl.id});
+    }
+  }
+  let dataId='';
+  if(ct&&tekKisi&&(bilgi.telefonlar.length||bilgi.epostalar.length||bilgi.adres)){
+    const plugin=getContactsPlugin();
+    const rawId=String(ct.rawContactId||ct.id||'');
+    if(plugin&&plugin.addContactInfo&&rawId){
+      const payload={rawContactId:rawId,phone:bilgi.telefonlar[0]||'',email:bilgi.epostalar[0]||'',address:bilgi.adres||''};
+      const kaydet=r=>{
+        dataId=String((r&&r.dataId)||'');
+        logla('rehber_guncelle_ses',`${sesKisaltma(ct.ad)} kişisine bilgi eklendi`,
+          {kind:'remove_contact_info',rawContactId:rawId,dataId},{rawContactId:rawId,dataId});
+      };
+      try{
+        const r=plugin.addContactInfo(payload);
+        if(r&&typeof r.then==='function')r.then(kaydet).catch(()=>{});
+        else if(r)kaydet(r);
+      }catch(e){}
+    }
+  }
+  if(!String(note.clientId||'')&&cl)note.clientId=cl.id;
+  if(cl&&!String(note.muvekkil||''))note.muvekkil=cl.ad;
+  if(!String(note.caseKey||'')&&caseKey){
+    note.caseKey=caseKey;
+    const c=S.cases[caseKey];
+    if(c&&!String(note.esasNo||''))note.esasNo=c.no||'';
+  }
+  const davaAdi=caseKey&&S.cases[caseKey]?String(S.cases[caseKey].no||S.cases[caseKey].court||''):'';
+  const parcalar=[cl?cl.ad:(ct?ct.ad:''),davaAdi,eklenen.length?('eklenen: '+[...new Set(eklenen)].join(', ')):''].filter(Boolean);
+  if(parcalar.length){
+    const satir='İlişkilendirildi: '+parcalar.join(' · ');
+    const satirlar=String(note.icerikMd||'').replace(/\r\n?/g,'\n').split('\n').filter(l=>!l.startsWith('İlişkilendirildi: '));
+    while(satirlar.length&&!satirlar[satirlar.length-1].trim())satirlar.pop();
+    note.icerikMd=satirlar.join('\n')+(satirlar.length?'\n\n':'')+satir;
+    note.updatedAt=simdi;
+    logla('not_iliskilendir',`${sesKisaltma(cl?cl.ad:(ct?ct.ad:'Kişi'))} notu ilişkilendirildi`,
+      {kind:'restore_note',noteId:note.id,snapshot:prevNote},{noteId:note.id});
+  }
+  save();
+  if(cmdIds.length){
+    const ad=cl?cl.ad:(ct?ct.ad:'Kişi');
+    const alan=[...new Set(eklenen)].join(', ')||'ilişkilendirme';
+    showToastWithUndo(`${sesKisaltma(ad)} kartına ${alan} eklendi`,cmdIds);
+  }
+  const undo=()=>{
+    cmdIds.slice().reverse().forEach(cid=>{
+      const e=(S.commandLog||[]).find(x=>x&&x.id===cid);
+      if(!e||e.undone)return;
+      if(e.undoPayload&&e.undoPayload.kind==='remove_contact_info'){
+        const p=getContactsPlugin();
+        if(p&&p.removeContactInfo)p.removeContactInfo({rawContactId:e.undoPayload.rawContactId,dataId:e.undoPayload.dataId});
+        e.undone=true;e.undoneAt=new Date().toISOString();
+      }else{undoCommand(cid);}
+    });
+    save();
+    return {ok:true};
+  };
+  return {ok:true,noteId:id,clientId:cl?cl.id:'',caseKey,eklenen:[...new Set(eklenen)],bilgi,aday,cmdIds,dataId,undo};
+}
+
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
