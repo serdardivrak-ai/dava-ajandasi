@@ -474,4 +474,126 @@ public class ContactsReaderPlugin extends Plugin {
             call.reject("Yeni kişi oluşturulamadı.", ex);
         }
     }
+
+    // PAKET S — Faz 1: sesli nottan çıkarılan iletişim bilgisini ham kişiye ekler.
+    // Var olan satırlar silinmez/değiştirmez; yalnızca eksik olan eklenir. Adres yalnız boşsa yazılır.
+    @PluginMethod
+    public void addContactInfo(PluginCall call) {
+        if (getPermissionState("contactsYazma") != PermissionState.GRANTED) {
+            call.reject("Kişiler yazma izni verilmedi.");
+            return;
+        }
+        String rawHam = call.getString("rawContactId", "");
+        if (rawHam == null || rawHam.trim().isEmpty()) {
+            call.reject("Ham kişi kimliği (rawContactId) gerekli.");
+            return;
+        }
+        String rawId = rawHam.trim();
+        String telRaw = call.getString("phone", "");
+        String epRaw = call.getString("email", "");
+        String adRaw = call.getString("address", "");
+        String tel = telRaw == null ? "" : telRaw.trim();
+        String ep = epRaw == null ? "" : epRaw.trim();
+        String adres = adRaw == null ? "" : adRaw.trim();
+        if (tel.isEmpty() && ep.isEmpty() && adres.isEmpty()) {
+            JSObject bos = new JSObject();
+            bos.put("eklendi", false);
+            bos.put("dataId", "");
+            call.resolve(bos);
+            return;
+        }
+
+        ContentResolver resolver = getContext().getContentResolver();
+        boolean telVar = false, epVar = false, adresVar = false;
+        Cursor c = resolver.query(
+            ContactsContract.Data.CONTENT_URI,
+            new String[] { ContactsContract.Data.MIMETYPE, ContactsContract.Data.DATA1 },
+            ContactsContract.Data.RAW_CONTACT_ID + "=?",
+            new String[] { rawId },
+            null
+        );
+        if (c != null) {
+            try {
+                while (c.moveToNext()) {
+                    String mime = c.getString(0);
+                    String deger = c.getString(1) == null ? "" : c.getString(1).trim();
+                    if (ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE.equals(mime) && deger.equals(tel)) {
+                        telVar = true;
+                    } else if (ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE.equals(mime) && deger.equalsIgnoreCase(ep)) {
+                        epVar = true;
+                    } else if (ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE.equals(mime) && !deger.isEmpty()) {
+                        adresVar = true;
+                    }
+                }
+            } finally {
+                c.close();
+            }
+        }
+
+        ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+        if (!tel.isEmpty() && !telVar) {
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, tel)
+                .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
+                .build());
+        }
+        if (!ep.isEmpty() && !epVar) {
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, ep)
+                .withValue(ContactsContract.CommonDataKinds.Email.TYPE, ContactsContract.CommonDataKinds.Email.TYPE_WORK)
+                .build());
+        }
+        if (!adres.isEmpty() && !adresVar) {
+            ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                .withValue(ContactsContract.Data.RAW_CONTACT_ID, rawId)
+                .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_ITEM_TYPE)
+                .withValue(ContactsContract.CommonDataKinds.StructuredPostal.FORMATTED_ADDRESS, adres)
+                .withValue(ContactsContract.CommonDataKinds.StructuredPostal.TYPE, ContactsContract.CommonDataKinds.StructuredPostal.TYPE_OTHER)
+                .build());
+        }
+        if (ops.isEmpty()) {
+            JSObject yok = new JSObject();
+            yok.put("eklendi", false);
+            yok.put("dataId", "");
+            call.resolve(yok);
+            return;
+        }
+        try {
+            ContentProviderResult[] sonuclar = resolver.applyBatch(ContactsContract.AUTHORITY, ops);
+            JSObject ret = new JSObject();
+            ret.put("eklendi", true);
+            ret.put("dataId", sonuclar.length > 0 && sonuclar[0].uri != null
+                ? sonuclar[0].uri.getLastPathSegment() : "");
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("İletişim bilgisi eklenemedi.", ex);
+        }
+    }
+
+    // PAKET S — Faz 1: geri almada yalnızca eklenen dataId satırını kaldırır.
+    @PluginMethod
+    public void removeContactInfo(PluginCall call) {
+        if (getPermissionState("contactsYazma") != PermissionState.GRANTED) {
+            call.reject("Kişiler yazma izni verilmedi.");
+            return;
+        }
+        String rawHam = call.getString("rawContactId", "");
+        String dataHam = call.getString("dataId", "");
+        if (rawHam == null || rawHam.trim().isEmpty() || dataHam == null || dataHam.trim().isEmpty()) {
+            call.reject("Geri almak için rawContactId ve dataId gerekli.");
+            return;
+        }
+        int silinen = getContext().getContentResolver().delete(
+            ContactsContract.Data.CONTENT_URI,
+            ContactsContract.Data._ID + "=? AND " + ContactsContract.Data.RAW_CONTACT_ID + "=?",
+            new String[] { dataHam.trim(), rawHam.trim() }
+        );
+        JSObject ret = new JSObject();
+        ret.put("silindi", silinen > 0);
+        call.resolve(ret);
+    }
 }
