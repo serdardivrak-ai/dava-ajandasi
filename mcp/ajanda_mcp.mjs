@@ -19,8 +19,10 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const MOTOR_KOPRU = path.join(REPO_ROOT, 'bot', 'motor_kopru.mjs');
 
-const ALLOWED_BOTS = new Set(['ajanda_botu', 'taraf_gorevi', 'ses_notu_botu']);
-const ALLOWED_BOT_ACTIONS = new Set(['simdi_calistir', 'duraklat', 'devam_et', 'tam_tarama']);
+// Paket B tek şema + gerçek karşılığı olan botlar/eylemler.
+// `taraf_gorevi` (bot yok) ve `tam_tarama` (gerçek karşılık yok) kaldırıldı.
+const ALLOWED_BOTS = new Set(['ajanda_botu', 'ses_notu_botu']);
+const ALLOWED_BOT_ACTIONS = new Set(['simdi_calistir', 'duraklat', 'devam_et']);
 
 function normTr(s) {
   return String(s ?? '').normalize('NFC').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
@@ -277,8 +279,13 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
       return { hata: `İzin verilmeyen eylem: ${eylem}. Geçerli eylemler: ${[...ALLOWED_BOT_ACTIONS].join(', ')}` };
     }
     const id = `bi_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`;
-    const fileName = `bot-istek-${new Date().toISOString().replace(/[:.]/g, '-')}-${id}.json`;
-    const istek = { id, bot, eylem, kaynak: 'mcp', ts: new Date().toISOString() };
+    // Paket B madde 1: tek şema {surum:1,id,bot,eylem,kaynak,olusturma};
+    // dosya adı bot-istek-<yyyyMMddHHmmss>-<id>.json (noktasız).
+    const d = new Date();
+    const p = (n, w = 2) => String(n).padStart(w, '0');
+    const ts = `${d.getUTCFullYear()}${p(d.getUTCMonth() + 1)}${p(d.getUTCDate())}${p(d.getUTCHours())}${p(d.getUTCMinutes())}${p(d.getUTCSeconds())}`;
+    const fileName = `bot-istek-${ts}-${id}.json`;
+    const istek = { surum: 1, id, bot, eylem, kaynak: 'mcp', olusturma: new Date().toISOString() };
     atomicWriteJson(path.join(dir, fileName), istek);
     return { ok: true, id, dosyaAdi: fileName, bot, eylem };
   }
@@ -294,7 +301,7 @@ export const MCP_TOOLS = [
   { name: 'dava_detay', description: 'Katman 2: Dava kartı, taraflar, kayıtlar ve bağlı not başlıkları', inputSchema: { type: 'object', properties: { caseKey: { type: 'string' }, esasNo: { type: 'string' } } } },
   { name: 'muvekkil_detay', description: 'Katman 2: Müvekkil kartı, iletişim bilgileri, vekâletname ve bağlı davalar', inputSchema: { type: 'object', properties: { clientId: { type: 'string' }, ad: { type: 'string' } } } },
   { name: 'acik_sureler', description: 'Katman 2: Tamamlanmamış tüm açık süreler', inputSchema: { type: 'object', properties: {} } },
-  { name: 'bot_durum', description: 'Katman 2: PC tarafındaki botların (ajanda_botu, taraf_gorevi, ses_notu_botu) canlı durumu', inputSchema: { type: 'object', properties: {} } },
+  { name: 'bot_durum', description: 'Katman 2: PC tarafındaki botların (ajanda_botu, ses_notu_botu) canlı durumu', inputSchema: { type: 'object', properties: {} } },
   { name: 'not_ara', description: 'Katman 2: Markdown notlarında arama (özet meta döndürür)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } } } },
   { name: 'evrak_veya_not_oku', description: 'Katman 3: Hukuki inceleme gerektiğinde tam .md not veya evrak içeriğini okur', inputSchema: { type: 'object', properties: { noteId: { type: 'string' }, dosyaAdi: { type: 'string' } } } },
   { name: 'komut_gonder', description: 'Yazma: Uygulamaya atomik komut-*.json gönderir (sure_ekle için motor_kopru.mjs ön hesabı yapar)', inputSchema: { type: 'object', properties: { islem: { type: 'string' }, veri: { type: 'object' } }, required: ['islem', 'veri'] } },
