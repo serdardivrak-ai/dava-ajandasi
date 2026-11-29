@@ -2538,7 +2538,7 @@ sayfa.removeListener('pageerror', () => {});
   kontrol('De Jure taraflar: dolu taraflar ezilmez, fark işaretlenir', r.parties.length === 1 && r.parties[0].ad === 'Eski Müvekkil' && Array.isArray(r.fark) && r.fark.includes('taraflar'), JSON.stringify(r));
 }
 
-// 3) De Jure taraflar: davası olmayan kayıt yeni dava açmaz
+// 3) PAKET D: De Jure taraflar: davası olmayan kayıt yeni kart açar (De Jure kaynağı)
 {
   const r = await sayfa.evaluate(() => {
     localStorage.clear();
@@ -2546,10 +2546,12 @@ sayfa.removeListener('pageerror', () => {});
     S.items.length = 0; for (const k in S.cases) delete S.cases[k];
     const before = Object.keys(S.cases).length;
     const data = { surum: 1, uretim: '2026-11-28T10:00:00.000Z', kayitlar: [], taraflar: [{ mahkeme: 'Yok Mahkeme', esasNo: '2026/999', tarafDurumu: 'hazir', kullaniciUnvan: 'Vekil', muvekkiller: [{ ad: 'X', sifat: 'Davacı' }], karsiTaraf: [], digerTaraflar: [], vekiller: [], uyapDurumu: 'Açık', sonSenkron: '2026-11-28T10:00:00.000Z' }] };
-    A.importAutoDeadlines(data);
-    return { before, after: Object.keys(S.cases).length };
+    const rep = A.importAutoDeadlines(data);
+    const c = S.cases[A.caseKey('Yok Mahkeme', '2026/999')];
+    return { before, after: Object.keys(S.cases).length, source: c && c.source, aktif: c && c.aktif, yeni: rep.dejure && rep.dejure.yeni };
   });
-  kontrol('De Jure taraflar: davası olmayan kayıt yeni dava açmaz', r.after === r.before, JSON.stringify(r));
+  kontrol('De Jure taraflar: davası olmayan kayıt yeni kart açar (De Jure kaynağı)',
+    r.after === r.before + 1 && r.source === 'De Jure' && r.aktif === true && r.yeni === 1, JSON.stringify(r));
 }
 
 // 4) De Jure taraflar: belirsiz eşleşmede dokunulmaz

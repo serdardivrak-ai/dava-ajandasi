@@ -189,6 +189,11 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 
 <!-- DAVALAR -->
 <section id="davalar">
+  <div class="row mt" style="margin-bottom:10px">
+    <button class="btn ghost sm" id="caseTabAktif" data-dava-tab="aktif" type="button">Aktif</button>
+    <button class="btn ghost sm" id="caseTabArsiv" data-dava-tab="arsiv" type="button">Arşiv</button>
+    <span class="note" id="caseDurumOzet"></span>
+  </div>
   <div class="row" style="margin-bottom:10px">
     <input id="caseQ" placeholder="Mahkeme, esas no, kod, taraf ara" style="flex:1;min-width:200px">
     <select id="caseKind"><option value="">Tümü</option><option value="ceza">Ceza</option><option value="hukuk">Hukuk</option><option value="icra">İcra</option></select>
@@ -196,15 +201,21 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="caseKapsamDisi"> Kapsam dışı dosyalar</label>
   </div>
   <div class="grid" id="caseList"></div>
+  <div class="row mt" id="caseMoreRow" style="display:none"><button class="btn ghost sm" id="caseMore" type="button">Daha fazla göster</button></div>
 </section>
 
 <!-- MÜVEKKİLLER -->
 <section id="muvekkiller">
+  <div class="row mt" style="margin-bottom:10px">
+    <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="clientShowArsiv"> Arşivi göster</label>
+    <span class="note" id="clientDurumOzet"></span>
+  </div>
   <div class="row" style="margin-bottom:10px">
     <input id="clientQ" placeholder="Müvekkil adı, telefon, e-posta, vekâletname ara" style="flex:1;min-width:200px">
     <button class="btn" id="clientAddBtn">+ Yeni müvekkil</button>
   </div>
   <div class="grid" id="clientList"></div>
+  <div class="row mt" id="clientMoreRow" style="display:none"><button class="btn ghost sm" id="clientMore" type="button">Daha fazla göster</button></div>
 </section>
 
 <!-- NOTLAR -->
@@ -760,6 +771,9 @@ function normalizeCaseObj(c){
   if(!('takip' in c))c.takip='';
   if(!('uyapStatus' in c))c.uyapStatus='';
   if(!('source' in c))c.source='';
+  // PAKET D: eski yedeklerde bu alanlar yok; varsayılan aktif/otomatik.
+  if(!('aktif' in c))c.aktif=true;
+  if(!c.durumKaynak)c.durumKaynak='otomatik';
   c.parties=c.parties.filter(p=>p&&String(p.ad||'').trim()).map(p=>({ad:String(p.ad).trim(),rol:normalizeRole(p.rol),muvekkil:Boolean(p.muvekkil)}));
   c.otherParties=c.otherParties.filter(p=>p&&String(p.ad||'').trim()).map(p=>({ad:String(p.ad).trim(),rol:normalizeRole(p.rol),muvekkil:false}));
   if(!c.parties.length&&((c.client||'').trim()||(c.opponent||'').trim())){
@@ -1133,8 +1147,10 @@ function casesForClient(clientId){
     normalizeCaseObj(c);
     if(Array.isArray(c.clientIds)&&c.clientIds.includes(clientId))return true;
     if(!ck)return false;
-    return c.parties.some(p=>p&&p.muvekkil&&clientNameKey(p.ad)===ck)||
-      String(c.client||'').split(/\s*;\s*/).some(n=>clientNameKey(n)===ck);
+    if(c.parties.some(p=>p&&p.muvekkil&&clientNameKey(p.ad)===ck))return true;
+    if(String(c.client||'').split(/\s*;\s*/).some(n=>clientNameKey(n)===ck))return true;
+    const dj=(c.dejure&&c.dejure.parties&&c.dejure.parties.muvekkiller)||[];
+    return dj.some(m=>m&&clientNameKey(m.ad)===ck);
   }).map(([k,c])=>({k,c}));
 }
 
@@ -2197,13 +2213,13 @@ function renderOzet(){
   const checks=S.items.filter(i=>isAutoCheck(i)&&!i.done).sort(sortDT);
   const conf=conflicts().filter(c=>c.a.date>=t);
   const statItems=[
-    [Object.keys(S.cases).length,'dava dosyası','davalar'],
-    [hear.length,'yaklaşan duruşma/işlem','takvim'],
-    [sure.filter(i=>i.date<t).length,'süresi geçmiş kontrol','sureler'],
-    [conf.length,'saat çakışması',null]
+    [aktifDavaSayisi(),'dava dosyası','davalar','aktif'],
+    [hear.length,'yaklaşan duruşma/işlem','takvim',''],
+    [sure.filter(i=>i.date<t).length,'süresi geçmiş kontrol','sureler',''],
+    [conf.length,'saat çakışması',null,'']
   ];
-  $('#stats').innerHTML=statItems.map(([n,l,tgt])=>tgt
-    ? `<button class="stat" data-view="${tgt}" type="button"><b>${n}</b><span>${l}</span></button>`
+  $('#stats').innerHTML=statItems.map(([n,l,tgt,tab])=>tgt
+    ? `<button class="stat" data-view="${tgt}"${tab?` data-dava-tab="${tab}"`:''} type="button"><b>${n}</b><span>${l}</span></button>`
     : `<button class="stat" data-conflicts type="button"><b>${n}</b><span>${l}</span></button>`).join('');
   // PAKET C (ek görev): çakışma kutusu artık düğme; mevcut #dlg penceresinde
   // çakışan çiftleri ve her kaydın düzenleme girişini gösterir.
@@ -2452,24 +2468,39 @@ function renderTakvim(){
 
 function renderDavalar(){
   const q=norm($('#caseQ').value),kd=$('#caseKind').value,missingOnly=Boolean($('#caseMissingParties')&&$('#caseMissingParties').checked),showKapsamDisi=Boolean($('#caseKapsamDisi')&&$('#caseKapsamDisi').checked),t=todayS();
+  const aktifN=aktifDavaSayisi(),arsivN=arsivDavaSayisi();
+  const ozet=$('#caseDurumOzet');
+  if(ozet)ozet.textContent='Arama yapıldığında arşiv de taranır.';
+  for(const [id,tab] of [['#caseTabAktif','aktif'],['#caseTabArsiv','arsiv']]){
+    const b=$(id);if(b){
+      b.textContent=tab==='aktif'?`Aktif (${aktifN})`:`Arşiv (${arsivN})`;
+      b.className=davaTab===tab?'btn sm':'btn ghost sm';
+      b.setAttribute('aria-pressed',davaTab===tab?'true':'false');
+    }
+  }
   const missingCount=Object.values(S.cases).filter(c=>{normalizeCaseObj(c);if(c.kapsamDisi)return false;return !((c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim()));}).length;
   const cbLabel=document.querySelector('#caseMissingParties')&&document.querySelector('#caseMissingParties').closest('label');
   if(cbLabel){cbLabel.lastChild.textContent=' Taraf bilgisi eksik ('+missingCount+')';}
   const kdLabel=document.querySelector('#caseKapsamDisi')&&document.querySelector('#caseKapsamDisi').closest('label');
   const kdCount=Object.values(S.cases).filter(c=>c&&c.kapsamDisi).length;
   if(kdLabel){kdLabel.lastChild.textContent=' Kapsam dışı ('+kdCount+')';}
+  // Arama arşivi de tarar; arama yoksa seçili sekme (varsayılan aktif) gösterilir.
+  const goster=Boolean(q)?'tumu':davaTab;
   const arr=Object.entries(S.cases).map(([k,c])=>{
     normalizeCaseObj(c);
     const its=S.items.filter(i=>i.caseKey===k);
     const next=its.filter(i=>i.type!=='sure'&&i.date&&i.date>=t).sort(sortDT)[0];
     const open=its.filter(i=>i.type==='sure'&&!i.done).sort(sortDT);
     const hasParties=(c.parties&&c.parties.length>0)||Boolean((c.client||'').trim()||(c.opponent||'').trim());
-    const searchHay=[c.court,c.no,c.code,c.client,c.opponent,caseVekalet(c),c.subject,...c.parties.map(p=>p.ad),...c.otherParties.map(p=>p.ad)].join(' ');
-    return {k,c,its,next,open,hasParties,kind:caseType(c.court),searchHay};
+    const aktif=davaAktifMi(c,k);
+    const searchHay=[c.court,c.no,c.code,c.client,c.opponent,caseVekalet(c),c.subject,...c.parties.map(p=>p.ad),...c.otherParties.map(p=>p.ad),aktif?'aktif':'arşiv'].join(' ');
+    return {k,c,its,next,open,hasParties,aktif,kind:caseType(c.court),searchHay};
   })
-   .filter(x=>(!kd||x.kind===kd)&&(!missingOnly||!x.hasParties)&&(!q||norm(x.searchHay).includes(q))&&(!x.c.kapsamDisi||showKapsamDisi))
+   .filter(x=>(!kd||x.kind===kd)&&(!missingOnly||!x.hasParties)&&(!q||norm(x.searchHay).includes(q))&&(!x.c.kapsamDisi||showKapsamDisi)&&(goster==='tumu'||x.aktif===(goster==='aktif')))
    .sort((a,b)=>((a.next||a.open[0]||{date:'9999'}).date||'9999').localeCompare((b.next||b.open[0]||{date:'9999'}).date||'9999'));
-  $('#caseList').innerHTML=arr.length?arr.map(x=>{
+  // 600+ kart için ilk 100'ü çiz, kaydırınca/isteğe bağlı devamını yükle.
+  const toplam=arr.length,parca=arr.slice(0,davaLimit);
+  $('#caseList').innerHTML=parca.length?parca.map(x=>{
     try{
       const partySum=casePartySummary(x.c);
       const ct=x.kind;
@@ -2485,8 +2516,11 @@ function renderDavalar(){
       const open0=x.open[0];
       const openDateEmpty=open0&&!open0.date;
       const openHtml=x.open.length?(openDateEmpty?'Son gün belirsiz – kontrol et':'<br>Açık süre: <b>'+esc(open0.title)+'</b> ('+esc(shortDate(open0.date))+')'):'';
+      const arsivRozeti=x.aktif?'':' <span class="tag">Arşiv</span>';
+      const yokRozeti=x.c.missingFromDeJure?' <span class="tag">De Jure listesinde artık yok</span>':'';
+      const acikSureRozeti=(x.aktif&&x.c.dejure&&dejureDurumSinifi(x.c.dejure.uyapDurumu)==='arsiv'&&dejureAcikKayitVar(x.c,x.k))?' <span class="tag amber">Karara çıktı – açık süre var</span>':'';
       return `<div class="card case ct-${ct}" data-case="${esc(x.k)}">
-      <div class="t" style="font-weight:600">${esc(x.c.court||'Mahkeme belirtilmemiş')}${x.c.code?` <span class="code-badge">${esc(x.c.code)}</span>`:''}</div>
+      <div class="t" style="font-weight:600">${esc(x.c.court||'Mahkeme belirtilmemiş')}${x.c.code?` <span class="code-badge">${esc(x.c.code)}</span>`:''}${arsivRozeti}${yokRozeti}${acikSureRozeti}</div>
       <div class="note">E. ${esc(x.c.no||'—')} · <span class="tag type-${ct}">${badgeLabel}</span></div>
       ${partySum?`<div style="font-size:13px;margin-top:4px">${esc(partySum)}</div>`:''}
       ${mismatchNote?`<div class="note" style="margin-top:4px">${esc(mismatchNote)}</div>`:''}
@@ -2496,7 +2530,10 @@ function renderDavalar(){
     }catch(e){
       return `<div class="card case">Bu kayıt gösterilemedi</div>`;
     }
-  }).join(''):'<div class="empty">Dava bulunamadı. Veri ve senkron sekmesinden takvim CSV\'sini içe aktarın veya + Kayıt ile ekleyin.</div>';
+  }).join(''):'<div class="empty">Bu görünümde dava yok. Arama yapabilir veya Arşiv sekmesine geçebilirsiniz.</div>';
+  const moreRow=$('#caseMoreRow'),moreBtn=$('#caseMore');
+  if(moreRow)moreRow.style.display=davaLimit<toplam?'':'none';
+  if(moreBtn){moreBtn.textContent=`Daha fazla göster (${Math.max(0,toplam-davaLimit)} kaldı)`;moreBtn.onclick=()=>{davaLimit+=DAVA_SAYFA;renderDavalar();};}
 }
 
 function renderSureler(){
@@ -2572,20 +2609,30 @@ function renderVeri(){
 
 function renderMuvekkiller(){
   const q=norm($('#clientQ')?$('#clientQ').value:'');
+  const showArsiv=Boolean($('#clientShowArsiv')&&$('#clientShowArsiv').checked);
   if(!S.clients||typeof S.clients!=='object')S.clients={};
+  const aktifN=Object.values(S.clients).filter(cl=>cl&&!cl.archived).length;
+  const arsivN=Object.values(S.clients).length-aktifN;
+  const ozet=$('#clientDurumOzet');
+  if(ozet)ozet.textContent=`Aktif (${aktifN}) · Arşiv (${arsivN})`;
   const arr=Object.values(S.clients)
-    .filter(cl=>cl&&!cl.archived)
-    .map(cl=>{normalizeClientObj(cl);const cs=casesForClient(cl.id);const hay=[cl.ad,...cl.telefonlar,...cl.epostalar,cl.adres,cl.vekaletname.noter,cl.vekaletname.yevmiye,cl.notMd].join(' ');return {cl,cs,hay};})
+    .filter(cl=>cl&&(showArsiv||!cl.archived))
+    .map(cl=>{normalizeClientObj(cl);const cs=casesForClient(cl.id);const hay=[cl.ad,...cl.telefonlar,...cl.epostalar,cl.adres,cl.vekaletname.noter,cl.vekaletname.yevmiye,cl.notMd,cl.archived?'arşiv':'aktif'].join(' ');return {cl,cs,hay};})
     .filter(x=>!q||norm(x.hay).includes(q))
     .sort((a,b)=>a.cl.ad.localeCompare(b.cl.ad,'tr'));
+  // 600+ kart için ilk 100'ü çiz.
+  const toplam=arr.length,parca=arr.slice(0,muvekkilLimit);
   const box=$('#clientList');if(!box)return;
-  box.innerHTML=arr.length?arr.map(({cl,cs})=>`<div class="card client-card" data-client="${esc(cl.id)}">
-    <div style="font-weight:600">${esc(cl.ad||'İsimsiz müvekkil')}</div>
+  box.innerHTML=parca.length?parca.map(({cl,cs})=>`<div class="card client-card" data-client="${esc(cl.id)}">
+    <div style="font-weight:600">${esc(cl.ad||'İsimsiz müvekkil')}${cl.archived?' <span class="tag">Arşiv</span>':''}</div>
     <div class="note">${cs.length} bağlı dava${cl.iletisimTercihi?' · Tercih: '+esc(cl.iletisimTercihi):''}</div>
     ${cl.telefonlar.length?`<div style="font-size:13px;margin-top:4px">Tel: ${esc(cl.telefonlar.join(', '))}</div>`:''}
     ${cl.epostalar.length?`<div style="font-size:13px">E-posta: ${esc(cl.epostalar.join(', '))}</div>`:''}
     ${cl.vekaletname.noter||cl.vekaletname.yevmiye?`<div class="note mt" style="margin-top:4px">Vekâletname: ${esc([cl.vekaletname.noter,cl.vekaletname.tarih,cl.vekaletname.yevmiye?'Yev. '+cl.vekaletname.yevmiye:''].filter(Boolean).join(' · '))}</div>`:''}
   </div>`).join(''):'<div class="empty">Henüz müvekkil kartı yok. "+ Yeni müvekkil" ile ekleyebilir veya davalara müvekkil eklediğinizde otomatik oluşmasını sağlayabilirsiniz.</div>';
+  const moreRow=$('#clientMoreRow'),moreBtn=$('#clientMore');
+  if(moreRow)moreRow.style.display=muvekkilLimit<toplam?'':'none';
+  if(moreBtn){moreBtn.textContent=`Daha fazla göster (${Math.max(0,toplam-muvekkilLimit)} kaldı)`;moreBtn.onclick=()=>{muvekkilLimit+=DAVA_SAYFA;renderMuvekkiller();};}
 }
 
 function openClient(clientId){
@@ -2729,6 +2776,10 @@ function openNoteDialog(noteId=null,preset={}){
 }
 
 let view='ozet';
+let davaTab='aktif'; // PAKET D: Davalar varsayılan aktif görünümü
+let davaLimit=100;   // PAKET D: ilk 100 kart, kaydırınca devam
+let muvekkilLimit=100;
+const DAVA_SAYFA=100;
 function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,muvekkiller:renderMuvekkiller,notlar:renderNotlar,sureler:renderSureler,veri:renderVeri,botlar:renderBotlar})[view]();renderOzet();}
 function setView(v){
   view=v;
@@ -2858,6 +2909,7 @@ function openCase(k,editIdx=-1){
   ${linkedClientsHtml}
   ${bridgeRowHtml(c.court,c.no)}
   ${c.dejure?`<div class="note mt">De Jure: ${esc(c.dejure.uyapDurumu||'')} · son senkron ${esc(shortDate(String(c.dejure.sonSenkron||'').slice(0,10)))}${Array.isArray(c.dejure.vekiller)&&c.dejure.vekiller.length?' · '+c.dejure.vekiller.map(v=>'<b>'+esc(v.ad||'')+'</b>').join(', '):''}</div>`:''}
+  ${isDejureCase(c)?`<div class="row mt"><button class="btn ghost sm" id="cDurumAktif" type="button">Aktif tut</button><button class="btn ghost sm" id="cDurumArsiv" type="button">Arşive al</button><span class="note">${c.durumKaynak==='elle'?'Elle seçim (otomatik kural ezildi)':'Otomatik sınıflandırma'}</span></div>`:''}
   ${c.dejureTarafYok?`<div class="note">De Jure'de taraf kaydı yok (UYAP senkronu eski)</div>`:''}
   ${Array.isArray(c.dejureFark)&&c.dejureFark.length?`<div class="note"><span class="tag amber">De Jure ile farklı: ${esc(c.dejureFark.join(', '))}</span></div>`:''}
   ${c.dejure?`<details class="mt rep-details"><summary>De Jure'deki hali ▸</summary>
@@ -3031,6 +3083,10 @@ function openCase(k,editIdx=-1){
   $('#cSave').onclick=()=>{readMeta();save();dlg.close();render();};
   $('#cAdd').onclick=()=>{readMeta();save();editItem(null);$('#eCourt').value=c.court;$('#eNo').value=c.no;};
   $('#cDel').onclick=()=>confirmBox('Dosya ve içindeki '+its.length+' kayıt silinsin mi?',()=>{delete S.cases[k];S.items=S.items.filter(i=>i.caseKey!==k);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+  // PAKET D: elle durum seçimi sonraki içe almalarda korunur.
+  const setDavaDurum=(aktif)=>{try{readMeta();}catch(e){}c.durumKaynak='elle';c.aktif=Boolean(aktif);save();dlg.close();render();};
+  if($('#cDurumAktif'))$('#cDurumAktif').onclick=()=>setDavaDurum(true);
+  if($('#cDurumArsiv'))$('#cDurumArsiv').onclick=()=>setDavaDurum(false);
   if($('#cDejureUse'))$('#cDejureUse').onclick=()=>confirmBox('De Jure taraf listesi uygulansın mı?',()=>{try{readMeta();}catch(e){}
     const dj=c.dejure&&c.dejure.parties?c.dejure.parties:{};
     const parties=[];
@@ -4364,6 +4420,134 @@ async function backupToFolder({force=false,reason='otomatik',today=todayS()}={})
   }
 }
 
+/* ---------- PAKET D: De Jure dosya listesi, aktif / arşiv ---------- */
+// Kullanıcı kararı: bu durumlarla başlayan dosyalar arşiv, diğerleri aktif.
+// Büyük/küçük harf ve Türkçe karakter duyarsız; startsWith uygulanır.
+const DEJURE_ARSIV_DURUMLARI=['karara çıkmış','kapalı','arşivde'];
+function dejureDurumSinifi(durum){
+  const t=String(durum||'').trim().toLocaleLowerCase('tr-TR');
+  return DEJURE_ARSIV_DURUMLARI.some(a=>t.startsWith(a))?'arsiv':'aktif';
+}
+function isDejureCase(c){return Boolean(c&&(c.source==='De Jure'||c.dejure));}
+function dejureAcikKayitVar(c,k){
+  if(!c)return false;
+  const key=k||caseKey(c.court,c.no),t=todayS();
+  return S.items.some(i=>i&&i.caseKey===key&&isRealDeadline(i)&&!i.done)||
+    S.items.some(i=>i&&i.caseKey===key&&HEARING_TYPES.has(i.type)&&i.date&&i.date>=t);
+}
+// Otomatik kural her içe almada yeniden hesaplanır; elle seçim ('elle') korunur.
+function davaAktifMi(c,k){
+  if(!c)return false;
+  if(!isDejureCase(c))return true;
+  if(c.durumKaynak==='elle')return Boolean(c.aktif);
+  const sinif=dejureDurumSinifi(c.dejure&&c.dejure.uyapDurumu);
+  if(sinif==='aktif')return true;
+  return dejureAcikKayitVar(c,k); // İstisna: karara çıktı ama açık süre/ileri duruşma var
+}
+function aktifDavaSayisi(){return Object.entries(S.cases||{}).filter(([k,c])=>davaAktifMi(c,k)).length;}
+function arsivDavaSayisi(){return Object.keys(S.cases||{}).length-aktifDavaSayisi();}
+
+// taraflar[] içindeki her dosyayı caseKey(mahkeme,esasNo) ile bulur/oluşturur.
+// Mevcut kartın kullanıcı alanları (not, actions, done, elle dolu alanlar) ezilmez.
+function importDejureFiles(taraflar,uretim){
+  const rep={dosya:0,yeni:0,guncellenen:0,aktif:0,arsiv:0,muvekkilAktif:0,muvekkilArsiv:0,belirsiz:0};
+  if(!Array.isArray(taraflar))return rep;
+  const incoming=new Set(),muvekkilAdlari=new Set();
+  for(const tr of taraflar){
+    if(!tr||typeof tr!=='object')continue;
+    const court=String(tr.mahkeme||'').normalize('NFC').trim();
+    const no=String(tr.esasNo||'').trim();
+    if(!court||!no)continue;
+    rep.dosya++;
+    const candidates=Object.entries(S.cases).map(([k,c])=>({...c,_key:k}));
+    const found=findMatchingRecord(court,no,candidates);
+    let k=null,created=false;
+    if(found.status==='exact'||found.status==='fuzzy')k=found.match._key;
+    else if(found.status==='ambiguous'){rep.belirsiz++;continue;}
+    else{
+      k=caseKey(court,no);
+      created=!S.cases[k];
+      k=ensureCase(court,no);
+    }
+    if(!k)continue;
+    const c=S.cases[k];if(!c)continue;
+    incoming.add(k);
+    normalizeCaseObj(c);
+    if(created)rep.yeni++;else rep.guncellenen++;
+    const uyapDurumu=String(tr.uyapDurumu||'').normalize('NFC').trim();
+    const dosyaTuru=String(tr.dosyaTuru||'').normalize('NFC').trim();
+    const kullaniciUnvan=String(tr.kullaniciUnvan||'').normalize('NFC').trim();
+    if(!c.court)c.court=court;
+    if(!c.no)c.no=no;
+    if(!c.source)c.source='De Jure';
+    if(uyapDurumu&&!c.uyapStatus)c.uyapStatus=uyapDurumu;
+    if(kullaniciUnvan&&!c.takip)c.takip=kullaniciUnvan;
+    if(dosyaTuru&&!c.dosyaTuru)c.dosyaTuru=dosyaTuru;
+    for(const m of (Array.isArray(tr.muvekkiller)?tr.muvekkiller:[])){
+      if(m&&m.ad)muvekkilAdlari.add(String(m.ad).normalize('NFC').trim());
+    }
+    if(tr.tarafDurumu==='bos'){
+      c.dejureTarafYok=true;
+      delete c.dejureFark;
+    }else{
+      delete c.dejureTarafYok;
+      const parties=[];
+      for(const m of (Array.isArray(tr.muvekkiller)?tr.muvekkiller:[])){
+        if(m&&m.ad)parties.push({ad:String(m.ad).normalize('NFC').trim(),rol:normalizeRole(m.sifat||''),muvekkil:true});
+      }
+      for(const x of (Array.isArray(tr.karsiTaraf)?tr.karsiTaraf:[])){
+        if(x&&x.ad)parties.push({ad:String(x.ad).normalize('NFC').trim(),rol:normalizeRole(x.sifat||''),muvekkil:false});
+      }
+      const otherParties=(Array.isArray(tr.digerTaraflar)?tr.digerTaraflar:[]).map(d=>({ad:String(d.ad||'').normalize('NFC').trim(),rol:normalizeRole(d.sifat||''),muvekkil:false})).filter(d=>d.ad);
+      const entry={code:'',court:c.court,no:c.no,vekalet:kullaniciUnvan,parties,otherParties,takip:kullaniciUnvan,uyapStatus:uyapDurumu,source:'De Jure'};
+      const res=applyDirectoryEntryToCase(c,entry);
+      if(res&&Array.isArray(res.diffs)&&res.diffs.length)c.dejureFark=res.diffs.slice();
+      else delete c.dejureFark;
+    }
+    c.dejure={uyapDurumu,sonSenkron:tr.sonSenkron||'',dosyaTuru,kullaniciUnvan,
+      vekiller:Array.isArray(tr.vekiller)?tr.vekiller.slice():[],
+      parties:{muvekkiller:tr.muvekkiller||[],karsiTaraf:tr.karsiTaraf||[],digerTaraflar:tr.digerTaraflar||[]}};
+    if(!c.durumKaynak)c.durumKaynak='otomatik';
+    c.aktif=davaAktifMi(c,k);
+    c.missingFromDeJure=false;
+  }
+
+  // Listeden kaybolan De Jure kartı silinmez: gri rozet + arşiv.
+  for(const [k,c] of Object.entries(S.cases)){
+    if(!isDejureCase(c)||incoming.has(k))continue;
+    c.missingFromDeJure=true;
+    c.durumKaynak='otomatik';
+    c.aktif=false;
+  }
+
+  for(const [k,c] of Object.entries(S.cases)){
+    if(!isDejureCase(c))continue;
+    c.aktif=davaAktifMi(c,k); // elle seçim davaAktifMi içinde korunur
+    if(c.aktif)rep.aktif++;else rep.arsiv++;
+  }
+
+  // Müvekkil kartları: en az bir aktif dosyaya bağlı olan aktif, diğerleri arşiv.
+  for(const ad of muvekkilAdlari){
+    if(!ad)continue;
+    const res=upsertClient({ad},S);
+    const cl=res&&res.client;if(!cl)continue;
+    const ck=clientNameKey(ad);
+    const hasActive=Object.entries(S.cases).some(([k,c])=>{
+      if(!c||!davaAktifMi(c,k))return false;
+      normalizeCaseObj(c);
+      if(c.parties.some(p=>p&&p.muvekkil&&clientNameKey(p.ad)===ck))return true;
+      // tarafDurumu 'bos' ise kart taraf listesi dolu değildir; De Jure ham verisi
+      // yine de aktif dosya bağlantısı sayılır (müvekkil gereksiz arşivlenmesin).
+      const dj=(c.dejure&&c.dejure.parties&&c.dejure.parties.muvekkiller)||[];
+      return dj.some(m=>m&&clientNameKey(m.ad)===ck);
+    });
+    cl.archived=!hasActive;
+    if(hasActive)rep.muvekkilAktif++;else rep.muvekkilArsiv++;
+  }
+  S.dejureTaraflar={guncellendi:uretim,sayi:rep.dosya};
+  return rep;
+}
+
 function importAutoDeadlines(input,opts={}){
   let data=input;
   if(typeof input==='string'){
@@ -4533,47 +4717,8 @@ function importAutoDeadlines(input,opts={}){
     }
   }
 
-  // De Jure tarafları (yeni üst anahtar)
-  let tarafSayi=0;
-  if(Array.isArray(data.taraflar)){
-    for(const tr of data.taraflar){
-      if(!tr||typeof tr!=='object')continue;
-      const court=String(tr.mahkeme||'').normalize('NFC').trim();
-      const no=String(tr.esasNo||'').trim();
-      if(!court||!no)continue;
-      const candidates=Object.entries(S.cases).map(([k,c])=>({...c,_key:k}));
-      const found=findMatchingRecord(court,no,candidates);
-      if(found.status!=='exact'&&found.status!=='fuzzy')continue;
-      const c=S.cases[found.match._key];
-      if(!c)continue;
-      if(tr.tarafDurumu==='bos'){
-        c.dejureTarafYok=true;
-        delete c.dejureFark;
-      }else{
-        delete c.dejureTarafYok;
-        const parties=[];
-        for(const m of (Array.isArray(tr.muvekkiller)?tr.muvekkiller:[])){
-          if(m&&m.ad)parties.push({ad:String(m.ad).normalize('NFC').trim(),rol:normalizeRole(m.sifat||''),muvekkil:true});
-        }
-        for(const k of (Array.isArray(tr.karsiTaraf)?tr.karsiTaraf:[])){
-          if(k&&k.ad)parties.push({ad:String(k.ad).normalize('NFC').trim(),rol:normalizeRole(k.sifat||''),muvekkil:false});
-        }
-        const otherParties=(Array.isArray(tr.digerTaraflar)?tr.digerTaraflar:[]).map(d=>({ad:String(d.ad||'').normalize('NFC').trim(),rol:normalizeRole(d.sifat||''),muvekkil:false})).filter(d=>d.ad);
-        const entry={code:'',court:c.court,no:c.no,vekalet:String(tr.kullaniciUnvan||'').trim(),parties,otherParties,takip:'',uyapStatus:'',source:''};
-        const res=applyDirectoryEntryToCase(c,entry);
-        if(res&&Array.isArray(res.diffs)&&res.diffs.length){c.dejureFark=res.diffs.slice();}else{delete c.dejureFark;}
-        c.dejure={
-          uyapDurumu:tr.uyapDurumu,
-          sonSenkron:tr.sonSenkron,
-          vekiller:Array.isArray(tr.vekiller)?tr.vekiller.slice():[],
-          parties:{muvekkiller:tr.muvekkiller||[],karsiTaraf:tr.karsiTaraf||[],digerTaraflar:tr.digerTaraflar||[]},
-          kullaniciUnvan:tr.kullaniciUnvan||''
-        };
-      }
-      tarafSayi++;
-    }
-    S.dejureTaraflar={guncellendi:data.uretim,sayi:tarafSayi};
-  }
+  // PAKET D: De Jure dosya listesi → Davalar kartları, aktif/arşiv, müvekkiller.
+  rep.dejure=importDejureFiles(data.taraflar,data.uretim);
 
   // Kapsam dışı temizlik
   if(Array.isArray(data.kapsamDisi)){
@@ -4621,6 +4766,10 @@ function importAutoDeadlines(input,opts={}){
 
   const label=opts.sourceLabel||'Otomatik süreler';
   pushLog(`${label}: ${rep.added} eklendi, ${rep.updated} güncellendi, ${rep.mergedHearings} duruşma eşleşti, ${rep.missing} kaynakta artık yok`);
+  if(rep.dejure&&rep.dejure.dosya){
+    const dj=rep.dejure;
+    pushLog(`De Jure: ${dj.dosya} dosya · yeni kart ${dj.yeni} · güncellenen ${dj.guncellenen} · aktif ${dj.aktif} · arşiv ${dj.arsiv} · müvekkil aktif ${dj.muvekkilAktif} / arşiv ${dj.muvekkilArsiv}`);
+  }
   save();
   syncNotifications({askPermission:false}).catch(()=>{});
   return rep;
@@ -4836,6 +4985,10 @@ function renderImportReport(rep){
   const parts=[];
   const summary=S.log[0]?S.log[0].msg:'İçe aktarma tamamlandı';
   parts.push(`<div class="ok">${esc(summary)}.</div>`);
+  if(rep.dejure&&rep.dejure.dosya){
+    const dj=rep.dejure;
+    parts.push(`<div class="ok mt"><b>De Jure:</b> ${dj.dosya} dosya · yeni kart ${dj.yeni} · güncellenen ${dj.guncellenen} · aktif ${dj.aktif} · arşiv ${dj.arsiv} · müvekkil aktif ${dj.muvekkilAktif} / arşiv ${dj.muvekkilArsiv}${dj.belirsiz?` · belirsiz eşleşme ${dj.belirsiz}`:''}</div>`);
+  }
   if(rep.updates&&rep.updates.length){
     parts.push(`<div class="ok mt"><b>Güncellenen kayıtlar (${rep.updates.length})</b><ul class="rep-list">`+
       rep.updates.map(u=>{
@@ -4940,8 +5093,31 @@ document.addEventListener('change',e=>{
 $('#prevM').onclick=()=>{calM.setMonth(calM.getMonth()-1);renderTakvim();};
 $('#nextM').onclick=()=>{calM.setMonth(calM.getMonth()+1);renderTakvim();};
 $('#todayM').onclick=()=>{calM=new Date();calM.setDate(1);selDay=todayS();renderTakvim();};
-$('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#caseKapsamDisi').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
-if($('#clientQ'))$('#clientQ').oninput=renderMuvekkiller;
+$('#caseQ').oninput=()=>{davaLimit=DAVA_SAYFA;renderDavalar();};$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#caseKapsamDisi').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
+for(const [id,tab] of [['#caseTabAktif','aktif'],['#caseTabArsiv','arsiv']]){
+  const b=$(id);
+  if(b)b.onclick=()=>{davaTab=tab;davaLimit=DAVA_SAYFA;renderDavalar();};
+}
+if($('#clientQ'))$('#clientQ').oninput=()=>{muvekkilLimit=DAVA_SAYFA;renderMuvekkiller();};
+if($('#clientShowArsiv'))$('#clientShowArsiv').onchange=()=>{muvekkilLimit=DAVA_SAYFA;renderMuvekkiller();};
+// PAKET D: liste sonuna yaklaşınca otomatik devam yükle (ilk çizim 100 kart).
+let davaScrollBusy=false,muvekkilScrollBusy=false;
+// Node tabanlı Y testleri window.addListener tanımlamadığı için koruma gerekir.
+if(typeof window.addEventListener==='function')window.addEventListener('scroll',()=>{
+  if(view!=='davalar'&&view!=='muvekkiller')return;
+  if(document.documentElement.scrollHeight-window.scrollY-window.innerHeight>280)return;
+  if(view==='davalar'&&!davaScrollBusy){
+    const row=$('#caseMoreRow');
+    if(row&&row.style.display!=='none'){
+      davaScrollBusy=true;davaLimit+=DAVA_SAYFA;renderDavalar();davaScrollBusy=false;
+    }
+  }else if(view==='muvekkiller'&&!muvekkilScrollBusy){
+    const row=$('#clientMoreRow');
+    if(row&&row.style.display!=='none'){
+      muvekkilScrollBusy=true;muvekkilLimit+=DAVA_SAYFA;renderMuvekkiller();muvekkilScrollBusy=false;
+    }
+  }
+},{passive:true});
 if($('#clientAddBtn'))$('#clientAddBtn').onclick=()=>openClient(null);
 if($('#noteQ'))$('#noteQ').oninput=renderNotlar;
 function voiceAudioExt(mime,fileName){
@@ -5282,6 +5458,7 @@ const statsEl=document.querySelector('#stats');
 if(statsEl)statsEl.addEventListener('click',e=>{
   const btn=e.target&&e.target.closest?e.target.closest('[data-view]'):null;
   if(!btn)return;
+  if(btn.dataset.davaTab)davaTab=btn.dataset.davaTab;
   setView(btn.dataset.view);
 });
 try{backfillPartiesFromDirectory();}catch(e){}
@@ -5731,7 +5908,7 @@ function sesNotuIliskilendir(noteId,opts={}){
 
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,importDejureFiles,davaAktifMi,aktifDavaSayisi,arsivDavaSayisi,dejureDurumSinifi,isDejureCase,dejureAcikKayitVar,renderDavalar,renderMuvekkiller,setDavaTab:(t)=>{davaTab=t==='arsiv'?'arsiv':'aktif';davaLimit=DAVA_SAYFA;renderDavalar();},setDavaDurum:(k,aktif)=>{const c=S.cases[k];if(!c||!isDejureCase(c))return false;c.durumKaynak='elle';c.aktif=Boolean(aktif);save();render();return true;},confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,applyCommand,undoCommand,applyCommandBatch,parseAjandaPaket,syncCommandsFromFolder,scheduleAutoBackup,showToastWithUndo,saveVoiceNoteAudio,openVoiceNoteDialog,sesNotuAdaylar,iletisimCikar,sesNotuIliskilendir,BOT_WHITELIST,syncBotStatusFromFolder,sendBotControl,renderBotlar,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
