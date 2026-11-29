@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.DocumentsContract;
 import androidx.activity.result.ActivityResult;
+import android.util.Base64;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -15,6 +17,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -377,6 +380,205 @@ public class DocumentFolderPlugin extends Plugin {
             call.resolve(ret);
         } catch (Exception ex) {
             call.reject("Dosyaya yazılamadı: " + ex.getMessage(), ex);
+        }
+    }
+
+    private static byte[] readBytes(ContentResolver resolver, Uri docUri) throws IOException {
+        try (InputStream is = resolver.openInputStream(docUri)) {
+            if (is == null) {
+                throw new IOException("Belge akışı açılamadı.");
+            }
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = is.read(buf)) >= 0) {
+                bos.write(buf, 0, n);
+            }
+            return bos.toByteArray();
+        }
+    }
+
+    @PluginMethod
+    public void listFiles(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        String pattern = call.getString("pattern", "*");
+        if (uriStr == null || uriStr.trim().isEmpty()) {
+            call.reject("Klasör URI bilgisi eksik.");
+            return;
+        }
+        try {
+            Uri treeUri = Uri.parse(uriStr.trim());
+            ContentResolver resolver = getContext().getContentResolver();
+            String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+            Uri childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, treeDocId);
+            Pattern nameRx = globToPattern(pattern);
+            String[] proj = new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                DocumentsContract.Document.COLUMN_SIZE
+            };
+            JSArray files = new JSArray();
+            try (Cursor c = resolver.query(childrenUri, proj, null, null, null)) {
+                if (c == null) {
+                    call.reject("Klasör içeriği okunamadı.");
+                    return;
+                }
+                int idxId = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID);
+                int idxName = c.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME);
+                int idxMime = c.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE);
+                int idxMod = c.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                int idxSize = c.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+                while (c.moveToNext()) {
+                    String mime = idxMime >= 0 ? c.getString(idxMime) : null;
+                    if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                        continue;
+                    }
+                    String name = c.getString(idxName);
+                    if (name == null || !nameRx.matcher(name.trim()).matches()) {
+                        continue;
+                    }
+                    JSObject item = new JSObject();
+                    item.put("documentId", c.getString(idxId));
+                    item.put("name", name.trim());
+                    item.put("mimeType", mime == null ? "" : mime);
+                    item.put("lastModified", (idxMod >= 0 && !c.isNull(idxMod)) ? c.getLong(idxMod) : 0L);
+                    item.put("size", (idxSize >= 0 && !c.isNull(idxSize)) ? c.getLong(idxSize) : 0L);
+                    files.put(item);
+                }
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("files", files);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Dosyalar listelenemedi: " + ex.getMessage(), ex);
+        }
+    }
+
+    @PluginMethod
+    public void deleteFile(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        String fileName = call.getString("fileName", "");
+        if (uriStr == null || uriStr.trim().isEmpty() || fileName == null || fileName.trim().isEmpty()) {
+            call.reject("Klasör URI veya dosya adı eksik.");
+            return;
+        }
+        try {
+            Uri treeUri = Uri.parse(uriStr.trim());
+            ContentResolver resolver = getContext().getContentResolver();
+            Pattern rx = Pattern.compile("^" + Pattern.quote(fileName.trim()) + "$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            DocMatch match = findNewestChild(resolver, treeUri, rx);
+            if (match == null) {
+                JSObject ret = new JSObject();
+                ret.put("ok", true);
+                ret.put("deleted", false);
+                call.resolve(ret);
+                return;
+            }
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, match.docId);
+            boolean deleted = DocumentsContract.deleteDocument(resolver, docUri);
+            JSObject ret = new JSObject();
+            ret.put("ok", deleted);
+            ret.put("deleted", deleted);
+            ret.put("name", match.name);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Dosya silinemedi: " + ex.getMessage(), ex);
+        }
+    }
+
+    @PluginMethod
+    public void readBinaryFile(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        String fileName = call.getString("fileName", "");
+        if (uriStr == null || uriStr.trim().isEmpty() || fileName == null || fileName.trim().isEmpty()) {
+            call.reject("Klasör URI veya dosya adı eksik.");
+            return;
+        }
+        try {
+            Uri treeUri = Uri.parse(uriStr.trim());
+            ContentResolver resolver = getContext().getContentResolver();
+            Pattern rx = Pattern.compile("^" + Pattern.quote(fileName.trim()) + "$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            DocMatch match = findNewestChild(resolver, treeUri, rx);
+            if (match == null) {
+                JSObject ret = new JSObject();
+                ret.put("found", false);
+                call.resolve(ret);
+                return;
+            }
+            Uri docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, match.docId);
+            byte[] data = readBytes(resolver, docUri);
+            JSObject ret = new JSObject();
+            ret.put("found", true);
+            ret.put("name", match.name);
+            ret.put("documentId", match.docId);
+            ret.put("lastModified", match.lastModified);
+            ret.put("base64", Base64.encodeToString(data, Base64.NO_WRAP));
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("İkili dosya okunamadı: " + ex.getMessage(), ex);
+        }
+    }
+
+    @PluginMethod
+    public void writeBinaryFile(PluginCall call) {
+        String uriStr = call.getString("uri", "");
+        String fileName = call.getString("fileName", "");
+        String base64 = call.getString("base64", "");
+        String mimeType = call.getString("mimeType", "application/octet-stream");
+        if (uriStr == null || uriStr.trim().isEmpty() || fileName == null || fileName.trim().isEmpty()) {
+            call.reject("Klasör URI veya dosya adı eksik.");
+            return;
+        }
+        if (mimeType == null || mimeType.trim().isEmpty()) {
+            mimeType = "application/octet-stream";
+        }
+        String cleanName = fileName.trim();
+        try {
+            byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+            Uri treeUri = Uri.parse(uriStr.trim());
+            ContentResolver resolver = getContext().getContentResolver();
+            Pattern rx = Pattern.compile("^" + Pattern.quote(cleanName) + "$", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
+            DocMatch existing = findNewestChild(resolver, treeUri, rx);
+            boolean created = false;
+            Uri docUri;
+            if (existing != null) {
+                docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId);
+            } else {
+                String treeDocId = DocumentsContract.getTreeDocumentId(treeUri);
+                Uri parentDocUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, treeDocId);
+                docUri = DocumentsContract.createDocument(resolver, parentDocUri, mimeType, cleanName);
+                if (docUri == null) {
+                    call.reject("İkili dosya oluşturulamadı: " + cleanName);
+                    return;
+                }
+                created = true;
+            }
+            OutputStream os;
+            try {
+                os = resolver.openOutputStream(docUri, "wt");
+            } catch (IllegalArgumentException | UnsupportedOperationException fallbackEx) {
+                os = resolver.openOutputStream(docUri, "rwt");
+            }
+            if (os == null) {
+                call.reject("İkili dosyaya yazma akışı açılamadı.");
+                return;
+            }
+            try (OutputStream out = os) {
+                out.write(bytes);
+                out.flush();
+            }
+            JSObject ret = new JSObject();
+            ret.put("ok", true);
+            ret.put("name", cleanName);
+            ret.put("created", created);
+            ret.put("size", bytes.length);
+            ret.put("uri", docUri.toString());
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("İkili dosyaya yazılamadı: " + ex.getMessage(), ex);
         }
     }
 }

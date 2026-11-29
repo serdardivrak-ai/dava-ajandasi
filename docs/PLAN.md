@@ -221,7 +221,7 @@ Kaynak: `docs/YOL-HARITASI.md` Adım 6.
 **Kabul ölçütü:** `npm test` geçer; eklenti taklit edilerek: kurulu olmayan uygulamanın düğmesi görünmez, düğmeye basınca pano metni
 `"<Mahkeme> <Esas No>"` olur ve `launch` doğru paketle çağrılır, `openUrl` `https://` dışını reddeder, pano metninde taraf adı yoktur. APK imzalı derlenir.
 
-## Adım 7 — Paylaş menüsünden ajandaya  `[ ]`  (dal: `adim-7-paylas-hedefi`)
+## Adım 7 — Paylaş menüsünden ajandaya  `[x]`  (dal: `adim-7-paylas-hedefi`)
 
 Kaynak: `docs/YOL-HARITASI.md` Adım 7. Amaç: e-Tebligat, Gmail, UYAP, UDF okuyucu, Drive taraması gibi uygulamalardan
 "Paylaş → Dava Ajandası" ile gelen evrakı iki dokunuşta süreye veya işlem notuna çevirmek.

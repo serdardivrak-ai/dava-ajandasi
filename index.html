@@ -128,6 +128,18 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 .item-extra summary::-webkit-details-marker{display:none}
 .sure-group summary,#logDetails summary{list-style:none}
 .sure-group summary::-webkit-details-marker,#logDetails summary::-webkit-details-marker{display:none}
+.md-body{font-size:13.5px;line-height:1.5}
+.md-body h1{font-size:16px;margin:8px 0 4px}
+.md-body h2{font-size:14.5px;margin:8px 0 4px}
+.md-body h3{font-size:13.5px;margin:6px 0 3px}
+.md-body ul,.md-body ol{margin:4px 0 6px 18px;padding:0}
+.md-body p{margin:4px 0}
+.md-body code{background:var(--chip);padding:1px 4px;border-radius:4px;font-size:12px}
+.md-task{display:flex;align-items:flex-start;gap:6px;flex-direction:row;color:var(--ink);font-size:13.5px;margin:3px 0;cursor:pointer}
+.md-task.checked span{text-decoration:line-through;opacity:.65}
+.md-case-link{background:var(--chip);color:var(--accent);border:1px solid var(--line);border-radius:6px;padding:0 5px;font:inherit;font-size:12px;cursor:pointer}
+.client-card,.note-card{cursor:pointer}
+.client-card:hover,.note-card:hover{border-color:var(--accent)}
 </style>
 </head>
 <body>
@@ -142,6 +154,8 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
   <button data-v="ozet" class="on">Özet</button>
   <button data-v="takvim">Takvim</button>
   <button data-v="davalar">Davalar</button>
+  <button data-v="muvekkiller">Müvekkiller</button>
+  <button data-v="notlar">Notlar</button>
   <button data-v="sureler">Süreler</button>
   <button data-v="veri">Veri ve senkron</button>
 </nav>
@@ -180,6 +194,25 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
     <label style="flex-direction:row;align-items:center;gap:6px"><input type="checkbox" id="caseKapsamDisi"> Kapsam dışı dosyalar</label>
   </div>
   <div class="grid" id="caseList"></div>
+</section>
+
+<!-- MÜVEKKİLLER -->
+<section id="muvekkiller">
+  <div class="row" style="margin-bottom:10px">
+    <input id="clientQ" placeholder="Müvekkil adı, telefon, e-posta, vekâletname ara" style="flex:1;min-width:200px">
+    <button class="btn" id="clientAddBtn">+ Yeni müvekkil</button>
+  </div>
+  <div class="grid" id="clientList"></div>
+</section>
+
+<!-- NOTLAR -->
+<section id="notlar">
+  <div class="row" style="margin-bottom:10px">
+    <input id="noteQ" placeholder="Başlık, içerik, esas no, müvekkil, etiket ara" style="flex:1;min-width:200px">
+    <button class="btn" id="noteAddBtn">+ Yeni not (.md)</button>
+    <label class="btn ghost sm" style="flex-direction:row;align-items:center;cursor:pointer;color:var(--ink)">.md İçe Aktar<input type="file" id="mdImportFile" accept=".md,.markdown,text/markdown,text/plain" style="display:none"></label>
+  </div>
+  <div class="grid" id="noteList"></div>
 </section>
 
 <!-- SÜRELER -->
@@ -342,7 +375,7 @@ td,th{border-top:1px solid var(--line);padding:5px 6px;text-align:left;vertical-
 "use strict";
 /* ---------- Depolama ve geçiş ---------- */
 const KEY='davaAjandasi.v1';
-const SCHEMA_VERSION=4;
+const SCHEMA_VERSION=5;
 /* Uygulama köprüleri: paket adları ve portal adresi tek yerde durur.
    Düğme etiketleri Android'den (PackageManager.getApplicationLabel) okunur; buradakiler yalnız yedek/addır. */
 const APP_BRIDGES={
@@ -395,7 +428,7 @@ function ensureSettingsDefaults(s){
     if(!/^\d{1,2}:\d{2}$/.test(String(s.settings.morningSummary.time||'')))s.settings.morningSummary.time='08:00';
   }
 }
-let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
+let S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
 function save(){
   try{localStorage.setItem(KEY,JSON.stringify(S));}catch(e){alertBox('Tarayıcı depolamasına yazılamadı. Gizli pencere olabilir; yedeği indirmeyi unutmayın.');}
   try{syncWidgetSummary();}catch(e){}
@@ -948,10 +981,410 @@ function migrateCases(casesObj){
   return out;
 }
 
+/* ---------- Adım Y1: Müvekkil Kartları ve Markdown (.md) Not Sistemi ---------- */
+function clientNameKey(ad){
+  return trLower(String(ad||'')).replace(/['’]/g,' ').replace(/(?:^|[\s.])(?:av|dr)(?=[\s.]|$)/g,' ').replace(/[\s.]+/g,'').trim();
+}
+function emptyClient(ad){
+  return {
+    id:'cl_'+uid(),
+    ad:String(ad||'').normalize('NFC').trim(),
+    telefonlar:[],
+    epostalar:[],
+    adres:'',
+    iletisimTercihi:'',
+    vekaletname:{noter:'',tarih:'',yevmiye:''},
+    notMd:'',
+    archived:false,
+    updatedAt:new Date().toISOString()
+  };
+}
+function normalizeClientObj(cl){
+  if(!cl||typeof cl!=='object')return emptyClient('');
+  if(!cl.id)cl.id='cl_'+uid();
+  cl.ad=String(cl.ad||'').normalize('NFC').trim();
+  const arrStr=v=>Array.isArray(v)?v.map(x=>String(x||'').trim()).filter(Boolean):(typeof v==='string'&&v.trim()?v.split(/[,;\n]+/).map(x=>x.trim()).filter(Boolean):[]);
+  cl.telefonlar=[...new Set(arrStr(cl.telefonlar))];
+  cl.epostalar=[...new Set(arrStr(cl.epostalar))];
+  cl.adres=String(cl.adres||'').normalize('NFC').trim();
+  cl.iletisimTercihi=String(cl.iletisimTercihi||'').trim();
+  if(!cl.vekaletname||typeof cl.vekaletname!=='object')cl.vekaletname={noter:'',tarih:'',yevmiye:''};
+  cl.vekaletname={
+    noter:String(cl.vekaletname.noter||'').normalize('NFC').trim(),
+    tarih:String(cl.vekaletname.tarih||'').trim(),
+    yevmiye:String(cl.vekaletname.yevmiye||'').trim()
+  };
+  cl.notMd=String(cl.notMd||'');
+  cl.archived=Boolean(cl.archived);
+  if(!cl.updatedAt)cl.updatedAt=new Date().toISOString();
+  return cl;
+}
+function findClientByName(ad,clientsObj){
+  const target=clientNameKey(ad);
+  if(!target)return null;
+  const map=clientsObj||S.clients||{};
+  return Object.values(map).find(cl=>cl&&!cl.archived&&clientNameKey(cl.ad)===target)||null;
+}
+function upsertClient(data,targetState){
+  const st=targetState||S;
+  if(!st.clients||typeof st.clients!=='object')st.clients={};
+  const d=data||{};
+  let cl=(d.id&&st.clients[d.id])?st.clients[d.id]:(d.ad?findClientByName(d.ad,st.clients):null);
+  const created=!cl;
+  if(!cl){
+    cl=emptyClient(d.ad||'');
+    if(d.id)cl.id=String(d.id).trim();
+    st.clients[cl.id]=cl;
+  }
+  normalizeClientObj(cl);
+  if(d.ad&&String(d.ad).trim())cl.ad=String(d.ad).normalize('NFC').trim();
+  if(d.telefonlar!==undefined){
+    const arr=Array.isArray(d.telefonlar)?d.telefonlar:String(d.telefonlar||'').split(/[,;\n]+/);
+    cl.telefonlar=[...new Set(arr.map(x=>String(x||'').trim()).filter(Boolean))];
+  }
+  if(d.telefon&&String(d.telefon).trim()){
+    const tel=String(d.telefon).trim();
+    if(!cl.telefonlar.includes(tel))cl.telefonlar.push(tel);
+  }
+  if(d.epostalar!==undefined){
+    const arr=Array.isArray(d.epostalar)?d.epostalar:String(d.epostalar||'').split(/[,;\n]+/);
+    cl.epostalar=[...new Set(arr.map(x=>String(x||'').trim()).filter(Boolean))];
+  }
+  if(d.eposta&&String(d.eposta).trim()){
+    const ep=String(d.eposta).trim();
+    if(!cl.epostalar.some(x=>x.toLowerCase()===ep.toLowerCase()))cl.epostalar.push(ep);
+  }
+  if(d.adres!==undefined)cl.adres=String(d.adres||'').normalize('NFC').trim();
+  if(d.iletisimTercihi!==undefined)cl.iletisimTercihi=String(d.iletisimTercihi||'').trim();
+  if(d.vekaletname&&typeof d.vekaletname==='object'){
+    cl.vekaletname={
+      noter:d.vekaletname.noter!==undefined?String(d.vekaletname.noter||'').trim():cl.vekaletname.noter,
+      tarih:d.vekaletname.tarih!==undefined?String(d.vekaletname.tarih||'').trim():cl.vekaletname.tarih,
+      yevmiye:d.vekaletname.yevmiye!==undefined?String(d.vekaletname.yevmiye||'').trim():cl.vekaletname.yevmiye
+    };
+  }
+  if(d.notMd!==undefined)cl.notMd=String(d.notMd||'');
+  if(d.archived!==undefined)cl.archived=Boolean(d.archived);
+  cl.updatedAt=new Date().toISOString();
+  if(!targetState)save();
+  return {client:cl,created};
+}
+function migrateClientsFromCases(s){
+  if(!s||typeof s!=='object')return 0;
+  if(!s.clients||typeof s.clients!=='object')s.clients={};
+  let createdCount=0;
+  for(const cl of Object.values(s.clients))normalizeClientObj(cl);
+  for(const c of Object.values(s.cases||{})){
+    if(!c||typeof c!=='object')continue;
+    normalizeCaseObj(c);
+    const cliParties=c.parties.filter(p=>p&&p.muvekkil&&p.ad);
+    const names=cliParties.length?cliParties.map(p=>p.ad):String(c.client||'').split(/\s*;\s*/).map(x=>x.trim()).filter(Boolean);
+    for(let i=0;i<names.length;i++){
+      const ad=names[i];
+      let cl=findClientByName(ad,s.clients);
+      if(!cl){
+        const res=upsertClient({ad,eposta:(i===0&&c.clientEmail)?c.clientEmail:''},s);
+        cl=res.client;
+        createdCount++;
+      }else if(i===0&&c.clientEmail&&!cl.epostalar.some(x=>x.toLowerCase()===c.clientEmail.toLowerCase())){
+        cl.epostalar.push(c.clientEmail.trim());
+      }
+    }
+  }
+  return createdCount;
+}
+function casesForClient(clientId){
+  const cl=S.clients&&S.clients[clientId];
+  if(!cl)return [];
+  const ck=clientNameKey(cl.ad);
+  return Object.entries(S.cases||{}).filter(([,c])=>{
+    if(!c)return false;
+    normalizeCaseObj(c);
+    if(Array.isArray(c.clientIds)&&c.clientIds.includes(clientId))return true;
+    if(!ck)return false;
+    return c.parties.some(p=>p&&p.muvekkil&&clientNameKey(p.ad)===ck)||
+      String(c.client||'').split(/\s*;\s*/).some(n=>clientNameKey(n)===ck);
+  }).map(([k,c])=>({k,c}));
+}
+
+function findCaseKeyByEsasNo(esasNo){
+  const clean=String(esasNo||'').replace(/\s*\/\s*/,'/').trim();
+  if(!clean)return null;
+  for(const [k,c] of Object.entries(S.cases||{})){
+    if(c&&String(c.no||'').replace(/\s*\/\s*/,'/').trim()===clean)return k;
+  }
+  return null;
+}
+function renderMdInline(rawText){
+  let s=esc(rawText);
+  // Esas no (ör. 2025/142) varsa mevcut dava kartına bağlantı
+  s=s.replace(/\b((?:19|20)\d{2}\/\d{1,6})\b/g,(m,no)=>{
+    const ck=findCaseKeyByEsasNo(no);
+    return ck?`<button type="button" class="md-case-link" data-case="${esc(ck)}">${m}</button>`:m;
+  });
+  s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+  s=s.replace(/\*\*([^*]+)\*\*/g,'<strong>$1</strong>');
+  s=s.replace(/(^|[^*])\*([^*]+)\*(?!\*)/g,'$1<em>$2</em>');
+  return s;
+}
+function renderMarkdown(md,opts={}){
+  const noteId=opts.noteId?String(opts.noteId):'';
+  const lines=String(md||'').replace(/\r\n?/g,'\n').split('\n');
+  const out=[];
+  let inUl=false,inOl=false,inDetails=false;
+  const closeLists=()=>{
+    if(inUl){out.push('</ul>');inUl=false;}
+    if(inOl){out.push('</ol>');inOl=false;}
+  };
+  for(let idx=0;idx<lines.length;idx++){
+    const line=lines[idx];
+    const trimmed=line.trim();
+    // Güvenli <details><summary>...</summary> desteği (yalnız tam eşleşme, içi escape)
+    const detOpen=trimmed.match(/^<details>\s*(?:<summary>(.*?)<\/summary>)?$/i);
+    if(detOpen){
+      closeLists();
+      inDetails=true;
+      out.push('<details class="rep-details mt"><summary>'+esc(detOpen[1]||'Detay')+'</summary><div class="mt">');
+      continue;
+    }
+    if(inDetails&&/^<\/details>$/i.test(trimmed)){
+      closeLists();
+      out.push('</div></details>');
+      inDetails=false;
+      continue;
+    }
+    if(!trimmed){closeLists();continue;}
+    const hM=trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if(hM){
+      closeLists();
+      const lvl=hM[1].length;
+      out.push(`<h${lvl}>${renderMdInline(hM[2])}</h${lvl}>`);
+      continue;
+    }
+    const taskM=line.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if(taskM){
+      closeLists();
+      const checked=taskM[1].toLowerCase()==='x';
+      const attr=noteId?` data-md-note="${esc(noteId)}" data-md-line="${idx}"`:'';
+      out.push(`<label class="md-task${checked?' checked':''}"><input type="checkbox"${attr}${checked?' checked':''}><span>${renderMdInline(taskM[2])}</span></label>`);
+      continue;
+    }
+    const ulM=line.match(/^\s*[-*]\s+(.+)$/);
+    if(ulM){
+      if(inOl){out.push('</ol>');inOl=false;}
+      if(!inUl){out.push('<ul>');inUl=true;}
+      out.push(`<li>${renderMdInline(ulM[1])}</li>`);
+      continue;
+    }
+    const olM=line.match(/^\s*\d+\.\s+(.+)$/);
+    if(olM){
+      if(inUl){out.push('</ul>');inUl=false;}
+      if(!inOl){out.push('<ol>');inOl=true;}
+      out.push(`<li>${renderMdInline(olM[1])}</li>`);
+      continue;
+    }
+    closeLists();
+    out.push(`<p>${renderMdInline(trimmed)}</p>`);
+  }
+  closeLists();
+  if(inDetails)out.push('</div></details>');
+  return `<div class="md-body">${out.join('')}</div>`;
+}
+function toggleNoteCheckbox(noteId,lineIdx){
+  const idx=Number(lineIdx);
+  if(!noteId||!Number.isInteger(idx)||idx<0)return false;
+  const flipLine=text=>{
+    const lines=String(text||'').replace(/\r\n?/g,'\n').split('\n');
+    if(idx>=lines.length)return null;
+    const m=lines[idx].match(/^(\s*[-*]\s+\[)([ xX])(\]\s+.*)$/);
+    if(!m)return null;
+    lines[idx]=m[1]+(m[2].toLowerCase()==='x'?' ':'x')+m[3];
+    return lines.join('\n');
+  };
+  if(String(noteId).startsWith('client:')){
+    const cid=String(noteId).slice(7);
+    const cl=S.clients&&S.clients[cid];
+    if(!cl)return false;
+    const next=flipLine(cl.notMd);
+    if(next===null)return false;
+    cl.notMd=next;
+    cl.updatedAt=new Date().toISOString();
+    save();
+    return true;
+  }
+  const note=(S.notes||[]).find(n=>n&&n.id===noteId);
+  if(!note)return false;
+  const next=flipLine(note.icerikMd);
+  if(next===null)return false;
+  note.icerikMd=next;
+  note.updatedAt=new Date().toISOString();
+  save();
+  writeNoteToFolder(note).catch(()=>{});
+  return true;
+}
+function normalizeNoteObj(n){
+  if(!n||typeof n!=='object')return null;
+  if(!n.id)n.id='not_'+uid();
+  n.baslik=String(n.baslik||'Başlıksız not').normalize('NFC').trim();
+  n.icerikMd=String(n.icerikMd||'');
+  n.caseKey=n.caseKey?String(n.caseKey).trim():'';
+  n.esasNo=String(n.esasNo||'').trim();
+  if(!n.caseKey&&n.esasNo){const ck=findCaseKeyByEsasNo(n.esasNo);if(ck)n.caseKey=ck;}
+  if(!n.esasNo&&n.caseKey&&S.cases[n.caseKey])n.esasNo=S.cases[n.caseKey].no||'';
+  n.clientId=n.clientId?String(n.clientId).trim():'';
+  n.muvekkil=String(n.muvekkil||'').normalize('NFC').trim();
+  if(!n.clientId&&n.muvekkil){const cl=findClientByName(n.muvekkil);if(cl)n.clientId=cl.id;}
+  if(!n.muvekkil&&n.clientId&&S.clients&&S.clients[n.clientId])n.muvekkil=S.clients[n.clientId].ad||'';
+  n.tarih=/^\d{4}-\d{2}-\d{2}$/.test(String(n.tarih||''))?String(n.tarih):todayS();
+  n.etiketler=Array.isArray(n.etiketler)?[...new Set(n.etiketler.map(x=>String(x||'').trim()).filter(Boolean))]:[];
+  n.kaynak=String(n.kaynak||'elle').trim();
+  n.sesDosyasi=String(n.sesDosyasi||'').trim();
+  n.durum=String(n.durum||'hazir').trim();
+  n.archived=Boolean(n.archived);
+  if(!n.updatedAt)n.updatedAt=new Date().toISOString();
+  return n;
+}
+function upsertNote(data){
+  if(!Array.isArray(S.notes))S.notes=[];
+  const d=data||{};
+  let note=d.id?S.notes.find(n=>n&&n.id===d.id):null;
+  const created=!note;
+  if(!note){
+    note=normalizeNoteObj({...d,id:d.id||'not_'+uid()});
+    S.notes.unshift(note);
+  }else{
+    if(d.baslik!==undefined)note.baslik=String(d.baslik||'').normalize('NFC').trim()||note.baslik;
+    if(d.icerikMd!==undefined)note.icerikMd=String(d.icerikMd||'');
+    if(d.caseKey!==undefined)note.caseKey=String(d.caseKey||'').trim();
+    if(d.esasNo!==undefined)note.esasNo=String(d.esasNo||'').trim();
+    if(d.clientId!==undefined)note.clientId=String(d.clientId||'').trim();
+    if(d.muvekkil!==undefined)note.muvekkil=String(d.muvekkil||'').normalize('NFC').trim();
+    if(d.tarih!==undefined&&/^\d{4}-\d{2}-\d{2}$/.test(String(d.tarih)))note.tarih=String(d.tarih);
+    if(d.etiketler!==undefined)note.etiketler=Array.isArray(d.etiketler)?d.etiketler:String(d.etiketler||'').split(/[,;]+/);
+    if(d.kaynak!==undefined)note.kaynak=String(d.kaynak||'').trim();
+    if(d.sesDosyasi!==undefined)note.sesDosyasi=String(d.sesDosyasi||'').trim();
+    if(d.durum!==undefined)note.durum=String(d.durum||'').trim();
+    if(d.archived!==undefined)note.archived=Boolean(d.archived);
+    note.updatedAt=d.updatedAt||new Date().toISOString();
+    normalizeNoteObj(note);
+  }
+  save();
+  writeNoteToFolder(note).catch(()=>{});
+  return {note,created};
+}
+function archiveNote(noteId){
+  const n=(S.notes||[]).find(x=>x&&x.id===noteId);
+  if(!n)return false;
+  n.archived=true;
+  n.updatedAt=new Date().toISOString();
+  save();
+  return true;
+}
+function noteFileName(note){
+  const safeId=String((note&&note.id)||uid()).replace(/[^a-zA-Z0-9_-]/g,'');
+  return safeId.startsWith('not_')?safeId.replace(/^not_/,'not-')+'.md':(safeId.startsWith('not-')?safeId+'.md':'not-'+safeId+'.md');
+}
+function noteToMarkdownFile(note){
+  const n=normalizeNoteObj({...note});
+  const yamlEsc=v=>String(v||'').replace(/\r?\n/g,' ').trim();
+  const fm=[
+    '---',
+    'id: '+yamlEsc(n.id),
+    'baslik: '+yamlEsc(n.baslik),
+    'tarih: '+yamlEsc(n.tarih),
+    n.caseKey?'caseKey: '+yamlEsc(n.caseKey):null,
+    n.esasNo?'esasNo: '+yamlEsc(n.esasNo):null,
+    n.clientId?'clientId: '+yamlEsc(n.clientId):null,
+    n.muvekkil?'muvekkil: '+yamlEsc(n.muvekkil):null,
+    'kaynak: '+yamlEsc(n.kaynak),
+    n.sesDosyasi?'sesDosyasi: '+yamlEsc(n.sesDosyasi):null,
+    'etiketler: ['+n.etiketler.map(yamlEsc).join(', ')+']',
+    'updatedAt: '+yamlEsc(n.updatedAt),
+    '---',
+    ''
+  ].filter(x=>x!==null).join('\n');
+  return fm+String(n.icerikMd||'');
+}
+function parseMarkdownFile(text,fileName=''){
+  const raw=String(text||'').replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+  const meta={};
+  let body=raw;
+  const fmM=raw.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
+  if(fmM){
+    for(const line of fmM[1].split('\n')){
+      const kv=line.match(/^([a-zA-Z0-9_]+)\s*:\s*(.*)$/);
+      if(!kv)continue;
+      const k=kv[1],v=kv[2].trim();
+      if(k==='etiketler'&&v.startsWith('[')&&v.endsWith(']')){
+        meta[k]=v.slice(1,-1).split(',').map(x=>x.trim().replace(/^['"]|['"]$/g,'')).filter(Boolean);
+      }else{
+        meta[k]=v.replace(/^['"]|['"]$/g,'');
+      }
+    }
+    body=fmM[2]||'';
+  }
+  const fallbackTitle=String(fileName||'').replace(/\.md$/i,'')||(body.match(/^#\s+(.+)$/m)||[])[1]||'İçe aktarılan not';
+  const cleanStem=String(fileName||'').replace(/^not[-_]/i,'').replace(/\.md$/i,'').replace(/[^a-zA-Z0-9_-]/g,'');
+  const id=meta.id||(cleanStem?'not_'+cleanStem:'not_'+uid());
+  return normalizeNoteObj({
+    id,
+    baslik:meta.baslik||fallbackTitle,
+    tarih:meta.tarih||todayS(),
+    caseKey:meta.caseKey||'',
+    esasNo:meta.esasNo||'',
+    clientId:meta.clientId||'',
+    muvekkil:meta.muvekkil||'',
+    etiketler:Array.isArray(meta.etiketler)?meta.etiketler:[],
+    kaynak:meta.kaynak||'md-dosya',
+    sesDosyasi:meta.sesDosyasi||'',
+    updatedAt:meta.updatedAt||new Date().toISOString(),
+    icerikMd:body.trim()
+  });
+}
+async function writeNoteToFolder(note){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!folder.writeFile||!uri||!note||note.archived)return {skipped:true};
+  return folder.writeFile({uri,fileName:noteFileName(note),mimeType:'text/markdown',content:noteToMarkdownFile(note)});
+}
+async function syncNotesWithFolder(){
+  const folder=getFolderPlugin();
+  ensureSettingsDefaults(S);
+  const uri=S.settings.folderUri;
+  if(!folder||!folder.listFiles||!folder.readFile||!uri)return {skipped:true,reason:'unbound'};
+  try{
+    const res=await folder.listFiles({uri,pattern:'not-*.md'});
+    const files=Array.isArray(res&&res.files)?res.files:[];
+    let imported=0,updated=0;
+    for(const f of files){
+      if(!f||!f.name)continue;
+      const rd=await folder.readFile({uri,fileName:f.name});
+      if(!rd||!rd.found)continue;
+      const parsed=parseMarkdownFile(rd.content||'',f.name);
+      if(!parsed)continue;
+      const ex=(S.notes||[]).find(n=>n&&n.id===parsed.id);
+      if(!ex){
+        S.notes.unshift(parsed);
+        imported++;
+      }else if(String(parsed.updatedAt||'')>String(ex.updatedAt||'')||ex.durum==='transkript_bekleniyor'){
+        Object.assign(ex,parsed,{durum:'hazir'});
+        updated++;
+      }
+    }
+    if(imported||updated){save();render();}
+    return {ok:true,imported,updated,total:files.length};
+  }catch(err){
+    return {err:err&&err.message?err.message:String(err)};
+  }
+}
+
 function migrateState(s,force=false){
   if(!s||typeof s!=='object')return false;
   if(!Array.isArray(s.items))s.items=[];
   if(!s.cases||typeof s.cases!=='object')s.cases={};
+  if(!s.clients||typeof s.clients!=='object')s.clients={};
+  if(!Array.isArray(s.notes))s.notes=[];
   if(!s.directory||typeof s.directory!=='object')s.directory={items:[],lastImport:null};
   if(!Array.isArray(s.directory.items))s.directory.items=[];
   if(!('lastImport' in s.directory))s.directory.lastImport=null;
@@ -986,6 +1419,8 @@ function migrateState(s,force=false){
       }
     }
   }
+  migrateClientsFromCases(s);
+  s.notes=s.notes.map(n=>normalizeNoteObj(n)).filter(Boolean);
   if(s.backup&&typeof s.backup==='object'){
     if(s.backup.cases&&typeof s.backup.cases==='object')s.backup.cases=migrateCases(s.backup.cases);
     if(Array.isArray(s.backup.items)){
@@ -1010,7 +1445,7 @@ function load(){
       return s;
     }
   }catch(e){}
-  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
+  return {schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,pendingShare:null,settings:defaultSettings()};
 }
 S=load();
 
@@ -1742,8 +2177,165 @@ function renderVeri(){
   $('#undoImport').disabled=!S.backup;
 }
 
+function renderMuvekkiller(){
+  const q=norm($('#clientQ')?$('#clientQ').value:'');
+  if(!S.clients||typeof S.clients!=='object')S.clients={};
+  const arr=Object.values(S.clients)
+    .filter(cl=>cl&&!cl.archived)
+    .map(cl=>{normalizeClientObj(cl);const cs=casesForClient(cl.id);const hay=[cl.ad,...cl.telefonlar,...cl.epostalar,cl.adres,cl.vekaletname.noter,cl.vekaletname.yevmiye,cl.notMd].join(' ');return {cl,cs,hay};})
+    .filter(x=>!q||norm(x.hay).includes(q))
+    .sort((a,b)=>a.cl.ad.localeCompare(b.cl.ad,'tr'));
+  const box=$('#clientList');if(!box)return;
+  box.innerHTML=arr.length?arr.map(({cl,cs})=>`<div class="card client-card" data-client="${esc(cl.id)}">
+    <div style="font-weight:600">${esc(cl.ad||'İsimsiz müvekkil')}</div>
+    <div class="note">${cs.length} bağlı dava${cl.iletisimTercihi?' · Tercih: '+esc(cl.iletisimTercihi):''}</div>
+    ${cl.telefonlar.length?`<div style="font-size:13px;margin-top:4px">Tel: ${esc(cl.telefonlar.join(', '))}</div>`:''}
+    ${cl.epostalar.length?`<div style="font-size:13px">E-posta: ${esc(cl.epostalar.join(', '))}</div>`:''}
+    ${cl.vekaletname.noter||cl.vekaletname.yevmiye?`<div class="note mt" style="margin-top:4px">Vekâletname: ${esc([cl.vekaletname.noter,cl.vekaletname.tarih,cl.vekaletname.yevmiye?'Yev. '+cl.vekaletname.yevmiye:''].filter(Boolean).join(' · '))}</div>`:''}
+  </div>`).join(''):'<div class="empty">Henüz müvekkil kartı yok. "+ Yeni müvekkil" ile ekleyebilir veya davalara müvekkil eklediğinizde otomatik oluşmasını sağlayabilirsiniz.</div>';
+}
+
+function openClient(clientId){
+  if(!S.clients||typeof S.clients!=='object')S.clients={};
+  const existing=clientId?S.clients[clientId]:null;
+  const cl=existing?normalizeClientObj(existing):emptyClient('');
+  const cs=existing?casesForClient(cl.id):[];
+  const cliNotes=existing?(S.notes||[]).filter(n=>n&&!n.archived&&(n.clientId===cl.id||(n.muvekkil&&clientNameKey(n.muvekkil)===clientNameKey(cl.ad)))):[];
+  const telLinks=cl.telefonlar.map(t=>`<a class="btn ghost sm" href="tel:${esc(t.replace(/[^\d+]/g,''))}">Ara: ${esc(t)}</a>`).join('');
+  const mailLinks=cl.epostalar.map(m=>`<a class="btn ghost sm" href="mailto:${esc(m)}">E-posta: ${esc(m)}</a>`).join('');
+  const casesHtml=cs.length?cs.map(({k,c})=>`<div class="party-row" style="cursor:pointer" data-case="${esc(k)}">
+    <div><b>${esc(c.court||'Mahkeme')}</b> <span class="note">E. ${esc(c.no||'—')}</span></div>
+    <span class="tag">${esc(caseVekalet(c)||'Dava')}</span>
+  </div>`).join(''):'<div class="note">Bağlı dava yok.</div>';
+  const notesHtml=cliNotes.length?cliNotes.map(n=>`<div class="rep-item">
+    <div class="row" style="justify-content:space-between"><b>${esc(n.baslik)}</b><span class="note">${esc(shortDate(n.tarih))}</span></div>
+    ${renderMarkdown(n.icerikMd,{noteId:n.id})}
+    <div class="row mt" style="margin-top:6px"><button type="button" class="btn ghost xs" data-note-edit="${esc(n.id)}">Düzenle</button><button type="button" class="btn ghost xs" data-note-export="${esc(n.id)}">.md İndir</button></div>
+  </div>`).join(''):'<div class="note">Müvekkile bağlı .md not yok.</div>';
+
+  $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${existing?'Müvekkil Kartı: '+esc(cl.ad):'Yeni Müvekkil Kartı'}</h2>
+  ${(telLinks||mailLinks)?`<div class="row" style="margin-bottom:8px">${telLinks}${mailLinks}</div>`:''}
+  <div class="form">
+    <label>Ad / Unvan<input id="clAd" value="${esc(cl.ad)}" placeholder="Ad Soyad veya Şirket Unvanı"></label>
+    <label>İletişim tercihi<select id="clPref">${['','Telefon','WhatsApp','E-posta','SMS'].map(x=>`<option value="${esc(x)}" ${x===cl.iletisimTercihi?'selected':''}>${esc(x||'(belirtilmedi)')}</option>`).join('')}</select></label>
+  </div>
+  <div class="form mt">
+    <label>Telefonlar (virgülle)<input id="clTel" value="${esc(cl.telefonlar.join(', '))}" placeholder="05xx xxx xx xx"></label>
+    <label>E-postalar (virgülle)<input id="clMail" value="${esc(cl.epostalar.join(', '))}" placeholder="ornek@alan.com"></label>
+  </div>
+  <label class="mt">Adres<input id="clAdres" value="${esc(cl.adres)}"></label>
+  <div class="form mt">
+    <label>Vekâletname Noter<input id="clNoter" value="${esc(cl.vekaletname.noter)}" placeholder="ör. Kadıköy 5. Noterliği"></label>
+    <label>Vekâletname Tarihi<input type="date" id="clVekTarih" value="${esc(cl.vekaletname.tarih)}"></label>
+    <label>Yevmiye No<input id="clYevmiye" value="${esc(cl.vekaletname.yevmiye)}" placeholder="12345"></label>
+  </div>
+  <label class="mt">Müvekkil Notu (Markdown)<textarea id="clNotMd" placeholder="# Notlar&#10;- [ ] Yapılacak iş">${esc(cl.notMd)}</textarea></label>
+  ${existing&&cl.notMd?`<div class="rep-details mt"><div class="note" style="margin-bottom:4px">Önizleme</div>${renderMarkdown(cl.notMd,{noteId:'client:'+cl.id})}</div>`:''}
+  ${existing?`<div class="mt"><b style="font-size:13px">Bağlı Davalar (${cs.length})</b>${casesHtml}</div>`:''}
+  ${existing?`<div class="mt"><div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${cliNotes.length})</b><button type="button" class="btn ghost sm" id="clAddNote">+ Not ekle</button></div>${notesHtml}</div>`:''}
+  <div class="row mt"><button class="btn" id="clSave">Kaydet</button>${existing?'<button class="btn danger" id="clArchive">Arşivle</button>':''}<button class="btn ghost" data-close>Kapat</button></div>`;
+  if(!dlg.open)dlg.showModal();
+  $('#clSave').onclick=()=>{
+    const ad=$('#clAd').value.trim();
+    if(!ad){alertBox('Müvekkil adını yazın.');return;}
+    upsertClient({
+      id:existing?cl.id:undefined,
+      ad,
+      iletisimTercihi:$('#clPref').value,
+      telefonlar:$('#clTel').value,
+      epostalar:$('#clMail').value,
+      adres:$('#clAdres').value,
+      vekaletname:{noter:$('#clNoter').value,tarih:$('#clVekTarih').value,yevmiye:$('#clYevmiye').value},
+      notMd:$('#clNotMd').value
+    });
+    dlg.close();render();
+  };
+  if($('#clAddNote'))$('#clAddNote').onclick=()=>openNoteDialog(null,{clientId:cl.id,muvekkil:cl.ad});
+  if($('#clArchive'))$('#clArchive').onclick=()=>confirmBox('Bu müvekkil kartı arşivlensin mi?',()=>{cl.archived=true;cl.updatedAt=new Date().toISOString();save();render();});
+}
+
+function renderNotlar(){
+  const q=norm($('#noteQ')?$('#noteQ').value:'');
+  if(!Array.isArray(S.notes))S.notes=[];
+  const arr=S.notes
+    .filter(n=>n&&!n.archived)
+    .map(n=>normalizeNoteObj(n))
+    .filter(n=>{
+      if(!q)return true;
+      const hay=[n.baslik,n.icerikMd,n.esasNo,n.muvekkil,...(n.etiketler||[])].join(' ');
+      return norm(hay).includes(q);
+    })
+    .sort((a,b)=>String(b.updatedAt||b.tarih||'').localeCompare(String(a.updatedAt||a.tarih||'')));
+  const box=$('#noteList');if(!box)return;
+  box.innerHTML=arr.length?arr.map(n=>{
+    const tags=(n.etiketler||[]).map(t=>`<span class="tag">${esc(t)}</span>`).join('');
+    const durumTag=n.durum==='transkript_bekleniyor'?'<span class="tag amber">⏳ Transkript bekleniyor</span>':'';
+    const meta=[shortDate(n.tarih),n.esasNo?'E. '+n.esasNo:'',n.muvekkil||''].filter(Boolean).join(' · ');
+    return `<div class="card note-card">
+      <div class="row" style="justify-content:space-between"><b>${esc(n.baslik)}</b>${durumTag}</div>
+      <div class="note">${esc(meta)} ${tags}</div>
+      <div class="mt">${renderMarkdown(n.icerikMd,{noteId:n.id})}</div>
+      <div class="row mt"><button type="button" class="btn ghost sm" data-note-edit="${esc(n.id)}">Düzenle</button><button type="button" class="btn ghost sm" data-note-export="${esc(n.id)}">.md İndir</button></div>
+    </div>`;
+  }).join(''):'<div class="empty">Henüz Markdown notu yok. "+ Yeni not (.md)" ile oluşturabilir veya .md dosyası içe aktarabilirsiniz.</div>';
+}
+
+function openNoteDialog(noteId=null,preset={}){
+  const existing=noteId?(S.notes||[]).find(n=>n&&n.id===noteId):null;
+  const n=existing?normalizeNoteObj(existing):normalizeNoteObj({
+    baslik:preset.baslik||'',
+    icerikMd:preset.icerikMd||'',
+    caseKey:preset.caseKey||'',
+    esasNo:preset.esasNo||'',
+    clientId:preset.clientId||'',
+    muvekkil:preset.muvekkil||'',
+    tarih:preset.tarih||todayS(),
+    etiketler:preset.etiketler||[]
+  });
+  const clientOpts='<option value="">(müvekkil seçilmedi)</option>'+Object.values(S.clients||{})
+    .filter(cl=>cl&&!cl.archived)
+    .sort((a,b)=>a.ad.localeCompare(b.ad,'tr'))
+    .map(cl=>`<option value="${esc(cl.id)}" ${cl.id===n.clientId?'selected':''}>${esc(cl.ad)}</option>`).join('');
+
+  $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${existing?'Notu düzenle (.md)':'Yeni Markdown Notu (.md)'}</h2>
+  <div class="form">
+    <label>Başlık<input id="nBaslik" value="${esc(existing?n.baslik:(preset.baslik||''))}" placeholder="ör. Duruşma zaptı notu"></label>
+    <label>Tarih<input type="date" id="nTarih" value="${esc(n.tarih)}"></label>
+  </div>
+  <div class="form mt">
+    <label>Bağlı Dava<select id="nCase"></select></label>
+    <label>Bağlı Müvekkil<select id="nClient">${clientOpts}</select></label>
+  </div>
+  <label class="mt">Etiketler (virgülle)<input id="nTags" value="${esc((n.etiketler||[]).join(', '))}" placeholder="duruşma, ara-karar, strateji"></label>
+  <label class="mt">İçerik (Markdown — # başlık, - [ ] yapılacak, 2025/142 esas linki)<textarea id="nBody" style="min-height:140px">${esc(n.icerikMd)}</textarea></label>
+  <div class="rep-details mt"><div class="note" style="margin-bottom:4px">Canlı Önizleme</div><div id="nPreview">${renderMarkdown(n.icerikMd)}</div></div>
+  <div class="row mt"><button class="btn" id="nSave">Kaydet</button>${existing?'<button class="btn ghost" id="nExport">.md İndir</button><button class="btn danger" id="nArchive">Arşivle</button>':''}<button class="btn ghost" data-close>Kapat</button></div>`;
+  fillCaseSelect($('#nCase'),n.caseKey||'');
+  if(!dlg.open)dlg.showModal();
+  $('#nBody').oninput=()=>{$('#nPreview').innerHTML=renderMarkdown($('#nBody').value);};
+  $('#nSave').onclick=()=>{
+    const baslik=$('#nBaslik').value.trim()||'Başlıksız not';
+    const ck=$('#nCase').value||'';
+    const cid=$('#nClient').value||'';
+    upsertNote({
+      id:existing?n.id:undefined,
+      baslik,
+      tarih:$('#nTarih').value||todayS(),
+      caseKey:ck,
+      esasNo:(ck&&S.cases[ck])?S.cases[ck].no:'',
+      clientId:cid,
+      muvekkil:(cid&&S.clients&&S.clients[cid])?S.clients[cid].ad:'',
+      etiketler:$('#nTags').value,
+      icerikMd:$('#nBody').value
+    });
+    dlg.close();render();
+  };
+  if($('#nExport'))$('#nExport').onclick=()=>download(noteFileName(n),noteToMarkdownFile(n),'text/markdown');
+  if($('#nArchive'))$('#nArchive').onclick=()=>confirmBox('Bu not arşivlensin mi?',()=>{archiveNote(n.id);render();});
+}
+
 let view='ozet';
-function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,sureler:renderSureler,veri:renderVeri})[view]();renderOzet();}
+function render(){({ozet:renderOzet,takvim:renderTakvim,davalar:renderDavalar,muvekkiller:renderMuvekkiller,notlar:renderNotlar,sureler:renderSureler,veri:renderVeri})[view]();renderOzet();}
 function setView(v){
   view=v;
   document.querySelectorAll('#nav button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));
@@ -1858,9 +2450,18 @@ function openCase(k,editIdx=-1){
     <div class="what"><div class="t" style="font-weight:500">${esc(a.desc)}${a.undone?' <span class="tag amber">geri alındı</span>':''}</div>
     ${a.itemTitle?`<div class="s">İlgili süre: ${esc(a.itemTitle)}</div>`:''}</div>
   </div>`).join(''):'<div class="note">Henüz yapılan işlem kaydı yok.</div>';
+  const linkedClients=c.parties.filter(p=>p&&p.muvekkil&&p.ad).map(p=>findClientByName(p.ad)).filter(Boolean);
+  const linkedClientsHtml=linkedClients.length?`<div class="row mt" style="margin-top:6px">${linkedClients.map(cl=>`<button type="button" class="btn ghost xs" data-client="${esc(cl.id)}">Müvekkil kartı: ${esc(cl.ad)}</button>`).join('')}</div>`:'';
+  const caseNotes=(S.notes||[]).filter(n=>n&&!n.archived&&(n.caseKey===k||(c.no&&n.esasNo&&String(n.esasNo).trim()===String(c.no).trim())));
+  const caseNotesHtml=caseNotes.length?caseNotes.map(n=>`<div class="rep-item">
+    <div class="row" style="justify-content:space-between"><b>${esc(n.baslik)}</b><span class="note">${esc(shortDate(n.tarih))}</span></div>
+    ${renderMarkdown(n.icerikMd,{noteId:n.id})}
+    <div class="row mt" style="margin-top:6px"><button type="button" class="btn ghost xs" data-note-edit="${esc(n.id)}">Düzenle</button><button type="button" class="btn ghost xs" data-note-export="${esc(n.id)}">.md İndir</button></div>
+  </div>`).join(''):'<div class="note">Bu dosyaya bağlı Markdown not yok.</div>';
 
   $('#dlgBody').innerHTML=`<h2 style="margin-top:0;font-size:16px">${esc(c.court)}${c.code?` <span class="code-badge">${esc(c.code)}</span>`:''}</h2>
   <div class="note">Esas no ${esc(c.no||'—')} · ${kindOf(c.court)}${vek?' · <b>'+esc(vek)+'</b>':''}</div>
+  ${linkedClientsHtml}
   ${bridgeRowHtml(c.court,c.no)}
   ${c.dejure?`<div class="note mt">De Jure: ${esc(c.dejure.uyapDurumu||'')} · son senkron ${esc(shortDate(String(c.dejure.sonSenkron||'').slice(0,10)))}${Array.isArray(c.dejure.vekiller)&&c.dejure.vekiller.length?' · '+c.dejure.vekiller.map(v=>'<b>'+esc(v.ad||'')+'</b>').join(', '):''}</div>`:''}
   ${c.dejureTarafYok?`<div class="note">De Jure'de taraf kaydı yok (UYAP senkronu eski)</div>`:''}
@@ -1913,6 +2514,11 @@ function openCase(k,editIdx=-1){
     <label>Konu<input id="cSub" value="${esc(c.subject)}"></label>
   </div>
   <label class="mt">Dosya notu<textarea id="cNotes">${esc(c.notes)}</textarea></label>
+
+  <div class="mt">
+    <div class="row" style="justify-content:space-between"><b style="font-size:13px">Markdown Notlar (${caseNotes.length})</b><button type="button" class="btn ghost sm" id="cAddMdNote">+ Markdown not ekle</button></div>
+    ${caseNotesHtml}
+  </div>
 
   <div class="mt">
     <div class="row" style="justify-content:space-between"><b style="font-size:13px">Yapılan işlemler (${c.actions.length})</b><button class="btn sm" id="cDoAction">İşlemi yaptım</button></div>
@@ -2012,6 +2618,7 @@ function openCase(k,editIdx=-1){
     const ad=$('#pName').value.trim();if(!ad){alertBox('Taraf adını yazın.');return;}
     const p={ad,rol:normalizeRole($('#pRole').value),muvekkil:$('#pClient').checked};
     if(editIdx>=0&&c.parties[editIdx])c.parties[editIdx]=p;else c.parties.push(p);
+    if(p.muvekkil)upsertClient({ad:p.ad});
     syncCaseLegacyFields(c);save();render();openCase(k);
   };
   if($('#pCancelEdit'))$('#pCancelEdit').onclick=()=>{readMeta();openCase(k);};
@@ -2024,6 +2631,7 @@ function openCase(k,editIdx=-1){
     save();render();openCase(k);
   };
   $('#dlgBody').querySelectorAll('[data-opdel]').forEach(b=>b.onclick=()=>{readMeta();c.otherParties.splice(+b.dataset.opdel,1);save();render();openCase(k);});
+  if($('#cAddMdNote'))$('#cAddMdNote').onclick=()=>{readMeta();save();openNoteDialog(null,{caseKey:k,esasNo:c.no||'',muvekkil:primaryClientName(c)||''});};
   $('#cDoAction').onclick=()=>{readMeta();save();openActionDialog({caseKey:k,onDone:()=>openCase(k)});};
   $('#cSave').onclick=()=>{readMeta();save();dlg.close();render();};
   $('#cAdd').onclick=()=>{readMeta();save();editItem(null);$('#eCourt').value=c.court;$('#eNo').value=c.no;};
@@ -3215,7 +3823,7 @@ async function syncFromCalendar({reason='elle',interactive=true,nowMs=Date.now()
   return rep;
 }
 
-const exportBackupObj=()=>({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings});
+const exportBackupObj=()=>({v:1,schemaVersion:S.schemaVersion,exported:new Date().toISOString(),items:S.items,cases:S.cases,clients:S.clients||{},notes:S.notes||[],directory:S.directory,log:S.log,lastSync:S.lastSync,settings:S.settings});
 const backupRecordCount=stateObj=>Object.keys((stateObj&&stateObj.cases)||{}).length+((stateObj&&Array.isArray(stateObj.items))?stateObj.items.filter(i=>i&&i.type==='sure').length:0);
 
 async function bindDocumentFolder(){
@@ -3705,9 +4313,10 @@ async function handleAppResume({nowMs=Date.now(),force=false}={}){
   }
   const dir=await syncDirectoryFromFolder({reason:'öne gelme'});
   const auto=await syncAutoDeadlinesFromFolder({reason:'öne gelme'});
+  const notes=await syncNotesWithFolder();
   await refreshFolderInfo();
   await syncNotifications({askPermission:false});
-  return {skipped:false,cal,dir,auto,backup};
+  return {skipped:false,cal,dir,auto,notes,backup};
 }
 
 function refreshNativeUI(){
@@ -3792,6 +4401,7 @@ async function initNative(){
   if(getFolderPlugin()&&S.settings&&S.settings.folderUri){
     await syncDirectoryFromFolder({reason:'açılış'});
     await syncAutoDeadlinesFromFolder({reason:'açılış'});
+    await syncNotesWithFolder();
     await refreshFolderInfo();
   }
   await syncWidgetSummary();
@@ -3897,13 +4507,37 @@ document.addEventListener('click',e=>{
   const da=e.target.closest('[data-do-action]');if(da){openActionDialog({itemId:da.dataset.doAction});return;}
   const ud=e.target.closest('[data-undo-done]');if(ud){undoDoneItem(ud.dataset.undoDone);render();return;}
   const ed=e.target.closest('[data-edit]');if(ed){editItem(ed.dataset.edit);return;}
+  const clBtn=e.target.closest('[data-client]');if(clBtn){openClient(clBtn.dataset.client);return;}
+  const neBtn=e.target.closest('[data-note-edit]');if(neBtn){openNoteDialog(neBtn.dataset.noteEdit);return;}
+  const nxBtn=e.target.closest('[data-note-export]');if(nxBtn){const nt=(S.notes||[]).find(x=>x&&x.id===nxBtn.dataset.noteExport);if(nt)download(noteFileName(nt),noteToMarkdownFile(nt),'text/markdown');return;}
   const cs=e.target.closest('[data-case]');if(cs){openCase(cs.dataset.case);return;}
   const dd=e.target.closest('[data-day]');if(dd){selDay=dd.dataset.day;renderTakvim();}
+});
+document.addEventListener('change',e=>{
+  const cb=e.target&&e.target.matches&&e.target.matches('input[data-md-note]')?e.target:null;
+  if(!cb)return;
+  if(toggleNoteCheckbox(cb.dataset.mdNote,cb.dataset.mdLine)){
+    const lbl=cb.closest('.md-task');
+    if(lbl)lbl.classList.toggle('checked',cb.checked);
+  }
 });
 $('#prevM').onclick=()=>{calM.setMonth(calM.getMonth()-1);renderTakvim();};
 $('#nextM').onclick=()=>{calM.setMonth(calM.getMonth()+1);renderTakvim();};
 $('#todayM').onclick=()=>{calM=new Date();calM.setDate(1);selDay=todayS();renderTakvim();};
 $('#caseQ').oninput=renderDavalar;$('#caseKind').onchange=renderDavalar;$('#caseMissingParties').onchange=renderDavalar;$('#caseKapsamDisi').onchange=renderDavalar;$('#showDone').onchange=renderSureler;
+if($('#clientQ'))$('#clientQ').oninput=renderMuvekkiller;
+if($('#clientAddBtn'))$('#clientAddBtn').onclick=()=>openClient(null);
+if($('#noteQ'))$('#noteQ').oninput=renderNotlar;
+if($('#noteAddBtn'))$('#noteAddBtn').onclick=()=>openNoteDialog(null);
+if($('#mdImportFile'))$('#mdImportFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const txt=await f.text();
+  const parsed=parseMarkdownFile(txt,f.name);
+  upsertNote(parsed);
+  e.target.value='';
+  render();
+  showToast('Markdown notu içe aktarıldı');
+};
 initRegimeSelectors();
 ['sStart','sN','sUnit','sLaw','sHmk103Reason'].forEach(id=>{const el=$('#'+id);if(el)el.addEventListener('input',calcPreview);});
 ['sIyukTekMahkeme','sIyukIvedi'].forEach(id=>{const el=$('#'+id);if(el)el.addEventListener('change',calcPreview);});
@@ -3960,7 +4594,7 @@ $('#dirFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;const tx
   renderDirectoryReport(rep);render();};
 if($('#bindFolderBtn'))$('#bindFolderBtn').onclick=()=>bindDocumentFolder();
 if($('#pickTeamBtn'))$('#pickTeamBtn').onclick=()=>openTeamPicker({firstRun:false});
-if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await refreshFolderInfo();};
+if($('#scanFolderBtn'))$('#scanFolderBtn').onclick=async()=>{await syncDirectoryFromFolder({reason:'elle'});await syncAutoDeadlinesFromFolder({reason:'elle'});await syncNotesWithFolder();await refreshFolderInfo();};
 if($('#backupNowBtn'))$('#backupNowBtn').onclick=()=>backupToFolder({reason:'elle'});
 if($('#restoreFromFolderBtn'))$('#restoreFromFolderBtn').onclick=()=>restoreFromFolder();
 if($('#forceBackupBtn'))$('#forceBackupBtn').onclick=()=>backupToFolder({force:true,reason:'elle (onaylı)'});
@@ -4039,6 +4673,8 @@ function applyBackupPayload(d){
   S.backup={at:new Date().toISOString(),items:S.items,cases:S.cases};
   S.items=d.items;
   S.cases=d.cases||{};
+  S.clients=(d.clients&&typeof d.clients==='object')?d.clients:{};
+  S.notes=Array.isArray(d.notes)?d.notes:[];
   S.directory=d.directory||{items:[],lastImport:null};
   S.log=[{at:new Date().toISOString(),msg:'Yedekten geri yüklendi ('+d.items.length+' kayıt)'}].concat(d.log||[]).slice(0,30);
   S.lastSync=d.lastSync||null;
@@ -4078,7 +4714,7 @@ async function restoreFromFolder({interactive=true}={}){
 $('#jsonFile').onchange=async e=>{const f=e.target.files[0];if(!f)return;try{const d=JSON.parse(await f.text());if(!Array.isArray(d.items))throw 0;
   confirmBox('Mevcut ajanda bu yedekle değiştirilsin mi? ('+d.items.length+' kayıt)',()=>applyBackupPayload(d));}catch(x){alertBox('Yedek dosyası okunamadı.');}e.target.value='';};
 $('#undoImport').onclick=()=>{if(!S.backup)return;confirmBox('Ajanda '+new Date(S.backup.at).toLocaleString('tr-TR')+' öncesindeki hâline döndürülsün mü?',()=>{S.items=S.backup.items;S.cases=S.backup.cases;S.log.unshift({at:new Date().toISOString(),msg:'Son içe aktarma geri alındı'});S.backup=null;migrateState(S,true);lastReport=null;renderImportReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});};
-$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
+$('#wipe').onclick=()=>confirmBox('Bu tarayıcıdaki tüm ajanda verisi silinsin mi? Önce yedek indirmeniz önerilir.',()=>{S={schemaVersion:SCHEMA_VERSION,items:[],cases:{},clients:{},notes:[],directory:{items:[],lastImport:null},log:[],lastSync:null,backup:null,settings:defaultSettings()};lastReport=null;renderImportReport(null);renderDirectoryReport(null);save();syncNotifications({askPermission:false}).catch(()=>{});render();});
 $('#demo').onclick=()=>{const r=demo();lastReport=r;renderImportReport(r);render();};
 $('#theme').value=document.documentElement.dataset.theme||'';
 $('#theme').onchange=e=>{const v=e.target.value;if(v)document.documentElement.dataset.theme=v;else delete document.documentElement.dataset.theme;try{v?localStorage.setItem(KEY+'.theme',v):localStorage.removeItem(KEY+'.theme');}catch(x){}};
@@ -4108,7 +4744,7 @@ if(statsEl)statsEl.addEventListener('click',e=>{
 try{backfillPartiesFromDirectory();}catch(e){}
 render();
 initNative();
-window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
+window.__ajanda={caseKey,importRows,parseCSV,calcDeadline,conflicts,itemKey,kindOf,caseType,migrateState,backfillPartiesFromDirectory,courtsMatch,renderImportReport,buildNotifications,syncNotifications,loadCalendars,syncFromCalendar,refreshNativeUI,importDirectoryRows,clearDirectory,deriveVekalet,caseVekalet,casePartySummary,recordAction,undoDoneItem,courtsMatch,renderDirectoryReport,HOLIDAY_TABLE,hasHolidayYear,SURE_REJIMLERI,HMK_103_REASONS,suggestRegime,initNative,handleAppResume,bindDocumentFolder,syncDirectoryFromFolder,syncAutoDeadlinesFromFolder,importAutoDeadlines,confirmAutoItem,isSafeSourceUrl,AUTO_SOURCE_LABELS,backupToFolder,restoreFromFolder,ensureDailyBackup,backupRecordCount,buildWidgetSummary,syncWidgetSummary,buildMorningSummaryNotifications,sha256Hex,APP_BRIDGES,refreshAppBridges,refreshFolderInfo,openBridgeUrl,copyEsasNo,bridgeCopyText,launchBridge,isHttpsUrl,normPersonName,matchClientContacts,resolveCaseClientEmail,loadEmailContacts,clearCachedContacts,openTeamPicker,renderTeamCard,buildEmailDraft,buildMailtoUrl,sendEmailDraft,getLastEmailDraft,parseSharedText,consumeShared,setupShareListeners,openShareDialog,findTurBelirsiz,completeTurBelirsiz,PAYLASIM_EVRAK_TURLERI,knownShareCourts,setView,clientNameKey,emptyClient,normalizeClientObj,findClientByName,upsertClient,migrateClientsFromCases,casesForClient,findCaseKeyByEsasNo,renderMarkdown,toggleNoteCheckbox,normalizeNoteObj,upsertNote,archiveNote,noteFileName,noteToMarkdownFile,parseMarkdownFile,writeNoteToFolder,syncNotesWithFolder,renderMuvekkiller,openClient,renderNotlar,openNoteDialog,exportBackupObj,applyBackupPayload,get shareSeed(){return shareSeed;},get S(){return S;},get bridgeApps(){return bridgeApps;},buttonPalette:buttonPalette,bridgeLaunchStyle:bridgeLaunchStyle,bridgeLaunchBtnHtml:bridgeLaunchBtnHtml,contrastRatio:contrastRatio,refreshEmailApps:refreshEmailApps,openEmailApp:openEmailApp,EMAIL_APPS:EMAIL_APPS,refreshAppBridges:refreshAppBridges};
 })();
 </script>
 </body>
