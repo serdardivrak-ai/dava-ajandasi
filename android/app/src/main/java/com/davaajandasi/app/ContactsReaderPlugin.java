@@ -2,7 +2,10 @@ package com.davaajandasi.app;
 
 import android.Manifest;
 import android.content.ActivityNotFoundException;
+import android.content.ContentProviderOperation;
+import android.content.ContentProviderResult;
 import android.content.ContentResolver;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
@@ -15,6 +18,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
@@ -22,10 +26,50 @@ import java.util.Set;
 @CapacitorPlugin(
     name = "ContactsReader",
     permissions = {
-        @Permission(alias = "contacts", strings = { Manifest.permission.READ_CONTACTS })
+        @Permission(alias = "contacts", strings = { Manifest.permission.READ_CONTACTS }),
+        @Permission(alias = "contactsYazma", strings = { Manifest.permission.WRITE_CONTACTS })
     }
 )
 public class ContactsReaderPlugin extends Plugin {
+
+    // SAF-BLOK-BASLA — saf yöntem: Android bağımlılığı yoktur, javac ile derlenip test edilir.
+    static final String BLOK_BAS = "[Dava Ajandası]";
+    static final String BLOK_SON = "[/Dava Ajandası]";
+
+    /**
+     * Not alanında yalnız [Dava Ajandası] ... [/Dava Ajandası] bloğunu değiştirir.
+     * Kullanıcının blok dışındaki metni birebir korunur; blok yoksa notun sonuna eklenir.
+     * icerik, blok etiketlerinin içine yazılacak metindir (bkz. E1 madde 7).
+     */
+    public static String ajandaBlounuGuncelle(String mevcutNot, String icerik) {
+        String not = mevcutNot == null ? "" : mevcutNot;
+        String yeniBlok = BLOK_BAS + "\n" + (icerik == null ? "" : icerik) + "\n" + BLOK_SON;
+
+        int bas = not.indexOf(BLOK_BAS);
+        if (bas < 0) {
+            return not.isEmpty() ? yeniBlok : not + (not.endsWith("\n") ? "\n" : "\n\n") + yeniBlok;
+        }
+        int son = not.indexOf(BLOK_SON, bas + BLOK_BAS.length());
+        if (son < 0) {
+            // Eşleşmeyen açılış etiketi kullanıcı metni sayılır; bozulmadan sonuna ekle.
+            return not + (not.endsWith("\n") ? "\n" : "\n\n") + yeniBlok;
+        }
+
+        int bitis = son + BLOK_SON.length();
+        String sonrasi = not.substring(bitis);
+        // Yinelenen ajanda bloklarını kaldır; yalnızca bizim etiketlerimiz silinir.
+        int ekBas = sonrasi.indexOf(BLOK_BAS);
+        while (ekBas >= 0) {
+            int ekSon = sonrasi.indexOf(BLOK_SON, ekBas + BLOK_BAS.length());
+            if (ekSon < 0) {
+                break;
+            }
+            sonrasi = sonrasi.substring(0, ekBas) + sonrasi.substring(ekSon + BLOK_SON.length());
+            ekBas = sonrasi.indexOf(BLOK_BAS);
+        }
+        return not.substring(0, bas) + yeniBlok + sonrasi;
+    }
+    // SAF-BLOK-BITIS
 
     @PluginMethod
     public void listEmailContacts(PluginCall call) {
@@ -116,6 +160,251 @@ public class ContactsReaderPlugin extends Plugin {
             call.resolve();
         } catch (ActivityNotFoundException ex) {
             call.reject("Cihazda e-posta uygulaması bulunamadı.", ex);
+        }
+    }
+
+    // E1 madde 6: rehber arama ve Not alanına ajanda bloğu yazma.
+    // Eşleşen kişiler için ham kişi kimliği, hesap bilgisi, görünen ad ve mevcut not döndürülür.
+    // Google hesabındaki ham kişiler (com.google) varsa yalnızca onlar tercih edilir.
+    @PluginMethod
+    public void findContacts(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED) {
+            call.reject("Kişiler okuma izni verilmedi.");
+            return;
+        }
+        String arama = call.getString("name", "");
+        if (arama == null || arama.trim().isEmpty()) {
+            call.reject("Aranacak kişi adı boş olamaz.");
+            return;
+        }
+
+        ContentResolver resolver = getContext().getContentResolver();
+        String[] projection = new String[] {
+            ContactsContract.Contacts._ID,
+            ContactsContract.Contacts.DISPLAY_NAME_PRIMARY
+        };
+        String selection = ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " LIKE ?";
+        String[] args = new String[] { "%" + arama.trim() + "%" };
+        String sortOrder = ContactsContract.Contacts.DISPLAY_NAME_PRIMARY + " COLLATE NOCASE ASC";
+
+        JSArray contacts = new JSArray();
+        try (Cursor cursor = resolver.query(
+            ContactsContract.Contacts.CONTENT_URI, projection, selection, args, sortOrder
+        )) {
+            if (cursor != null) {
+                int idxContactId = cursor.getColumnIndexOrThrow(ContactsContract.Contacts._ID);
+                int idxName = cursor.getColumnIndexOrThrow(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY);
+                while (cursor.moveToNext()) {
+                    String contactId = String.valueOf(cursor.getLong(idxContactId));
+                    String ad = cursor.getString(idxName);
+                    contacts.put(rawKayitlar(resolver, contactId, ad == null ? "" : ad));
+                }
+            }
+        } catch (SecurityException ex) {
+            call.reject("Kişiler okuma izni gerekli.", ex);
+            return;
+        }
+
+        JSObject ret = new JSObject();
+        ret.put("contacts", contacts);
+        call.resolve(ret);
+    }
+
+    private JSArray rawKayitlar(ContentResolver resolver, String contactId, String ad) {
+        String[] projection = new String[] {
+            ContactsContract.RawContacts._ID,
+            ContactsContract.RawContacts.ACCOUNT_TYPE,
+            ContactsContract.RawContacts.ACCOUNT_NAME
+        };
+        String selection = ContactsContract.RawContacts.CONTACT_ID + " = ?";
+        String[] args = new String[] { contactId };
+
+        ArrayList<JSObject> google = new ArrayList<>();
+        ArrayList<JSObject> diger = new ArrayList<>();
+        try (Cursor cursor = resolver.query(
+            ContactsContract.RawContacts.CONTENT_URI, projection, selection, args,
+            ContactsContract.RawContacts._ID + " ASC"
+        )) {
+            if (cursor != null) {
+                int idxRawId = cursor.getColumnIndexOrThrow(ContactsContract.RawContacts._ID);
+                int idxTur = cursor.getColumnIndexOrThrow(ContactsContract.RawContacts.ACCOUNT_TYPE);
+                int idxHesap = cursor.getColumnIndexOrThrow(ContactsContract.RawContacts.ACCOUNT_NAME);
+                while (cursor.moveToNext()) {
+                    String rawId = String.valueOf(cursor.getLong(idxRawId));
+                    String tur = cursor.getString(idxTur);
+                    String hesap = cursor.getString(idxHesap);
+                    tur = tur == null ? "" : tur;
+                    hesap = hesap == null ? "" : hesap;
+
+                    JSObject o = new JSObject();
+                    o.put("contactId", contactId);
+                    o.put("rawContactId", rawId);
+                    o.put("accountType", tur);
+                    o.put("accountName", hesap);
+                    o.put("displayName", ad);
+                    o.put("not", rawNot(resolver, rawId));
+                    if ("com.google".equals(tur)) {
+                        google.add(o);
+                    } else {
+                        diger.add(o);
+                    }
+                }
+            }
+        }
+
+        JSArray sonuc = new JSArray();
+        for (JSObject o : google) {
+            sonuc.put(o);
+        }
+        if (google.isEmpty()) {
+            for (JSObject o : diger) {
+                sonuc.put(o);
+            }
+        }
+        return sonuc;
+    }
+
+    private String rawNot(ContentResolver resolver, String rawContactId) {
+        String[] projection = new String[] { ContactsContract.Data.DATA1 };
+        String selection = ContactsContract.Data.RAW_CONTACT_ID + " = ? AND "
+            + ContactsContract.Data.MIMETYPE + " = ?";
+        String[] args = new String[] { rawContactId, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE };
+        try (Cursor cursor = resolver.query(
+            ContactsContract.Data.CONTENT_URI, projection, selection, args, null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                String deger = cursor.getString(cursor.getColumnIndexOrThrow(ContactsContract.Data.DATA1));
+                return deger == null ? "" : deger;
+            }
+        }
+        return "";
+    }
+
+    // Geri al için işlem öncesindeki not değeri "oncekiNot" alanında döndürülür (E1 madde 9).
+    @PluginMethod
+    public void upsertAjandaBlock(PluginCall call) {
+        if (getPermissionState("contacts") != PermissionState.GRANTED
+            || getPermissionState("contactsYazma") != PermissionState.GRANTED) {
+            call.reject("Kişiler okuma/yazma izni verilmedi.");
+            return;
+        }
+        String rawId = call.getString("rawContactId", "");
+        if (rawId == null || rawId.trim().isEmpty()) {
+            call.reject("Kişi kimliği boş olamaz.");
+            return;
+        }
+        String rawContactId = rawId.trim();
+        String icerik = call.getString("block", "");
+
+        ContentResolver resolver = getContext().getContentResolver();
+        try {
+            String oncekiNot = rawNot(resolver, rawContactId);
+            String yeniNot = ajandaBlounuGuncelle(oncekiNot, icerik);
+
+            String selection = ContactsContract.Data.RAW_CONTACT_ID + " = ? AND "
+                + ContactsContract.Data.MIMETYPE + " = ?";
+            String[] args = new String[] { rawContactId, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE };
+            ContentValues degerler = new ContentValues();
+            degerler.put(ContactsContract.Data.DATA1, yeniNot);
+            int guncellenen = resolver.update(ContactsContract.Data.CONTENT_URI, degerler, selection, args);
+            if (guncellenen == 0) {
+                degerler.put(ContactsContract.Data.RAW_CONTACT_ID, rawContactId);
+                degerler.put(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE);
+                resolver.insert(ContactsContract.Data.CONTENT_URI, degerler);
+            }
+
+            JSObject ret = new JSObject();
+            ret.put("oncekiNot", oncekiNot);
+            ret.put("yeniNot", yeniNot);
+            call.resolve(ret);
+        } catch (SecurityException ex) {
+            call.reject("Rehbere yazma izni gerekli.", ex);
+        }
+    }
+
+    // Yeni kişi yalnızca kullanıcı tek tek onayladığında oluşturulur (onay=true).
+    @PluginMethod
+    public void createContact(PluginCall call) {
+        if (getPermissionState("contactsYazma") != PermissionState.GRANTED) {
+            call.reject("Kişiler yazma izni verilmedi.");
+            return;
+        }
+        if (!call.getBoolean("onay", false)) {
+            call.reject("Yeni kişi oluşturmak için kullanıcı onayı gerekli.");
+            return;
+        }
+        String accountName = call.getString("accountName", "");
+        String ad = call.getString("name", "");
+        if (accountName == null || accountName.trim().isEmpty()) {
+            call.reject("Google hesabı adı boş olamaz.");
+            return;
+        }
+        if (ad == null || ad.trim().isEmpty()) {
+            call.reject("Kişi adı boş olamaz.");
+            return;
+        }
+
+        String icerik = call.getString("block", "");
+        String yeniNot = ajandaBlounuGuncelle("", icerik);
+        ArrayList<ContentProviderOperation> ops = new ArrayList<>();
+        int rawIndex = ops.size();
+        ops.add(ContentProviderOperation.newInsert(ContactsContract.RawContacts.CONTENT_URI)
+            .withValue(ContactsContract.RawContacts.ACCOUNT_TYPE, "com.google")
+            .withValue(ContactsContract.RawContacts.ACCOUNT_NAME, accountName.trim())
+            .build());
+        ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.StructuredName.CONTENT_ITEM_TYPE)
+            .withValue(ContactsContract.CommonDataKinds.StructuredName.DISPLAY_NAME, ad.trim())
+            .build());
+
+        JSArray phones = call.getArray("phones");
+        if (phones != null) {
+            for (int i = 0; i < phones.length(); i++) {
+                String tel = phones.optString(i, "").trim();
+                if (!tel.isEmpty()) {
+                    ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.NUMBER, tel)
+                        .withValue(ContactsContract.CommonDataKinds.Phone.TYPE, ContactsContract.CommonDataKinds.Phone.TYPE_MOBILE)
+                        .build());
+                }
+            }
+        }
+        JSArray emails = call.getArray("emails");
+        if (emails != null) {
+            for (int i = 0; i < emails.length(); i++) {
+                String eposta = emails.optString(i, "").trim();
+                if (!eposta.isEmpty()) {
+                    ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+                        .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+                        .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Email.CONTENT_ITEM_TYPE)
+                        .withValue(ContactsContract.CommonDataKinds.Email.ADDRESS, eposta)
+                        .withValue(ContactsContract.CommonDataKinds.Email.TYPE, ContactsContract.CommonDataKinds.Email.TYPE_WORK)
+                        .build());
+                }
+            }
+        }
+        ops.add(ContentProviderOperation.newInsert(ContactsContract.Data.CONTENT_URI)
+            .withValueBackReference(ContactsContract.Data.RAW_CONTACT_ID, rawIndex)
+            .withValue(ContactsContract.Data.MIMETYPE, ContactsContract.CommonDataKinds.Note.CONTENT_ITEM_TYPE)
+            .withValue(ContactsContract.Data.DATA1, yeniNot)
+            .build());
+
+        try {
+            ContentProviderResult[] sonuclar = getContext().getContentResolver().applyBatch(
+                ContactsContract.AUTHORITY, ops
+            );
+            String rawContactId = sonuclar.length > 0 && sonuclar[0].uri != null
+                ? sonuclar[0].uri.getLastPathSegment() : "";
+            JSObject ret = new JSObject();
+            ret.put("rawContactId", rawContactId);
+            ret.put("oncekiNot", "");
+            ret.put("yeniNot", yeniNot);
+            call.resolve(ret);
+        } catch (Exception ex) {
+            call.reject("Yeni kişi oluşturulamadı.", ex);
         }
     }
 }
