@@ -18,6 +18,8 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const MOTOR_KOPRU = path.join(REPO_ROOT, 'bot', 'motor_kopru.mjs');
+const ARSIV_INDEKS_DOSYASI = 'ajanda-indeks-arsiv.json';
+const ARSIV_DURUM_ONCEK = ['karara çıkmış', 'kapalı', 'arşivde'];
 
 // Paket B tek şema + gerçek karşılığı olan botlar/eylemler.
 // `taraf_gorevi` (bot yok) ve `tam_tarama` (gerçek karşılık yok) kaldırıldı.
@@ -26,6 +28,56 @@ const ALLOWED_BOT_ACTIONS = new Set(['simdi_calistir', 'duraklat', 'devam_et']);
 
 function normTr(s) {
   return String(s ?? '').normalize('NFC').toLocaleLowerCase('tr').replace(/\s+/g, ' ').trim();
+}
+
+function arsivDurumuMu(caseData) {
+  const durum = normTr(caseData?.uyapDurumu || caseData?.uyapStatus || caseData?.takip || '');
+  return ARSIV_DURUM_ONCEK.some((oncek) => durum.startsWith(normTr(oncek)));
+}
+
+function caseAktifMi(caseData, items) {
+  if (caseData && caseData.aktif !== undefined && caseData.aktif !== null) {
+    if (typeof caseData.aktif === 'boolean') return caseData.aktif;
+    return ['true', '1', 'aktif', 'evet'].includes(normTr(caseData.aktif));
+  }
+  if (!arsivDurumuMu(caseData)) return true;
+  const today = todayStr();
+  return (items || []).some((it) => {
+    if (!it || it.done || it.archived) return false;
+    const tarih = String(it.date || it.sonGun || '').slice(0, 10);
+    if (!tarih || tarih < today) return false;
+    if (it.type === 'sure') return true;
+    return ['durusma', 'on_inceleme', 'kesif'].includes(String(it.type || ''));
+  });
+}
+
+function maskeleKimlik(deger) {
+  return String(deger || '').split(' ; ').map((parca) => {
+    const s = String(parca).trim();
+    if (!s) return '';
+    if (s.length <= 4) return '*'.repeat(s.length);
+    return '*'.repeat(s.length - 4) + s.slice(-4);
+  }).join(' ; ');
+}
+
+function kimlikAlanlari(client) {
+  const kimlik = client && typeof client.kimlik === 'object' ? client.kimlik : {};
+  const al = (...adlar) => {
+    for (const ad of adlar) {
+      const deger = client?.[ad] ?? kimlik[ad];
+      if (deger) return String(deger);
+    }
+    return '';
+  };
+  return {
+    tur: al('tur', 'mukellefTuru', 'müvekkilTuru'),
+    tckn: al('tckn', 'TCKN', 'müvekkilTCKN'),
+    vkn: al('vkn', 'VKN', 'müvekkilVKN'),
+    vergiDairesi: al('vergiDairesi', 'vergi_dairesi'),
+    vekaletnameler: al('vekaletnameler', 'vekaletname'),
+    kimlikDurumu: al('kimlikDurumu', 'kimlik_durumu', 'identityStatus') || 'Doğrulanmadı',
+    kaynakDosya: al('kimlikKaynakDosyasi', 'kaynakDosya', 'kimlikDosyasi') || 'dava-ajandasi-yedek.json',
+  };
 }
 
 function getDataDir(overrideDir) {
@@ -89,10 +141,32 @@ function todayStr() {
 
 export function handleToolCall(name, args = {}, dataDirOverride = null) {
   const { dir, backup, indeks, isListesi, botDurum } = loadState(dataDirOverride);
-  const items = (backup.items || []).filter((x) => x && !x.archived);
-  const cases = backup.cases || {};
-  const clients = backup.clients || {};
-  const notes = (backup.notes || []).filter((n) => n && !n.archived);
+  const tumItems = (backup.items || []).filter((x) => x && !x.archived);
+  const tumCases = (backup.cases && typeof backup.cases === 'object') ? backup.cases : {};
+  const tumClients = (backup.clients && typeof backup.clients === 'object') ? backup.clients : {};
+  const tumNotes = (backup.notes || []).filter((n) => n && !n.archived);
+
+  // Varsayılan katman yalnızca aktif kayıtları görür; arşiv dosyası açıkça istenince okunur.
+  const aktifCaseKeys = indeks && Array.isArray(indeks.davalar)
+    ? new Set(indeks.davalar.filter((d) => d && d.aktif !== false).map((d) => d.caseKey))
+    : null;
+  const cases = Object.fromEntries(Object.entries(tumCases).filter(([key, c]) => (
+    aktifCaseKeys ? aktifCaseKeys.has(key) : caseAktifMi(c, tumItems)
+  )));
+  const items = tumItems.filter((i) => !i.caseKey || Boolean(cases[i.caseKey]));
+  const aktifClientIds = indeks && Array.isArray(indeks.muvekkiller)
+    ? new Set(indeks.muvekkiller.map((m) => m && m.id))
+    : null;
+  const clients = Object.fromEntries(Object.entries(tumClients).filter(([id, c]) => (
+    c && (aktifClientIds ? aktifClientIds.has(id) : !c.archived)
+  )));
+  const aktifNoteIds = indeks && Array.isArray(indeks.notlar)
+    ? new Set(indeks.notlar.map((n) => n && n.id))
+    : null;
+  const notes = tumNotes.filter((n) => (
+    (!n.caseKey || Boolean(cases[n.caseKey]))
+    && (!aktifNoteIds || aktifNoteIds.has(n.id))
+  ));
 
   // --- KATMAN 1: Tek merkezî indeks ve hazır günlük iş listesi (düşük token) ---
   if (name === 'ajanda_ozet') {
@@ -207,6 +281,93 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
     return { katman: 2, toplam: open.length, sureler: open };
   }
 
+  // --- ARŞİV: yalnızca bu araç çağrıldığında ayrı arşiv indeksini yükler ---
+  if (name === 'arsiv_ara') {
+    const q = normTr(args.sorgu || '');
+    if (!q) return { hata: 'sorgu parametresi gerekli.' };
+    const arsivIndeks = readJsonSafe(path.join(dir, ARSIV_INDEKS_DOSYASI), null);
+    const davaKaynaklari = arsivIndeks
+      ? (arsivIndeks.davalar || [])
+      : Object.entries(tumCases)
+        .filter(([key, c]) => !cases[key] && arsivDurumuMu(c))
+        .map(([key, c]) => ({
+          caseKey: key,
+          kod: c.code || '',
+          mahkeme: c.court || c.mahkeme || '',
+          esasNo: c.no || c.esasNo || '',
+          muvekkiller: (c.parties || []).filter((p) => p && p.muvekkil && p.ad).map((p) => p.ad),
+        }));
+    const muvekkilKaynaklari = arsivIndeks
+      ? (arsivIndeks.muvekkiller || [])
+      : Object.entries(tumClients)
+        .filter(([, c]) => c && c.archived)
+        .map(([id, c]) => ({ id, kod: c.kod || c.mkod || '', mkod: c.mkod || '', ad: c.ad || '', dosyalar: [] }));
+    const eslesir = (kayit) => normTr([
+      kayit.ad, kayit.kod, kayit.mkod, kayit.mahkeme, kayit.esasNo,
+      ...(Array.isArray(kayit.muvekkiller) ? kayit.muvekkiller : []),
+      ...(Array.isArray(kayit.dosyalar) ? kayit.dosyalar.map((d) => `${d.mahkeme || ''} ${d.esasNo || ''}`) : []),
+    ].join(' ')).includes(q);
+    return {
+      katman: 1,
+      kaynak: arsivIndeks ? 'arsiv-indeks' : 'yedek-arsiv',
+      etiket: 'Arşiv',
+      davalar: davaKaynaklari.filter(eslesir).slice(0, 20).map((d) => ({ ...d, etiket: 'Arşiv' })),
+      muvekkiller: muvekkilKaynaklari.filter(eslesir).slice(0, 20).map((m) => ({
+        id: m.id, kod: m.kod || '', mkod: m.mkod || '', ad: m.ad,
+        dosyaSayisi: (m.dosyalar || []).length, etiket: 'Arşiv',
+      })),
+    };
+  }
+
+  if (name === 'muvekkil_kimlik') {
+    const qAd = normTr(args.ad || '');
+    const qKod = normTr(args.mkod || args.kod || '');
+    if (!qAd && !qKod) return { hata: 'ad veya mkod parametresi gerekli.' };
+    const tamGoster = args.tamGoster === true || args.tamGoster === 'true';
+    const arsivIndeks = readJsonSafe(path.join(dir, ARSIV_INDEKS_DOSYASI), null);
+    let bulunan = null;
+    let kaynak = 'yedek';
+    // Önce aktif müvekkil, sonra (yalnız bu araç istendiyse okunan) arşiv katmanı.
+    for (const [id, c] of Object.entries(tumClients)) {
+      if (!c || c.archived) continue;
+      if ((qAd && normTr(c.ad).includes(qAd))
+        || (qKod && [c.mkod, c.Mkod, c.kod].some((k) => k && normTr(k) === qKod))) {
+        bulunan = { id, ad: c.ad, kod: c.kod || '', mkod: c.mkod || c.Mkod || '', kimlik: kimlikAlanlari(c) };
+        break;
+      }
+    }
+    if (!bulunan) {
+      for (const m of (arsivIndeks && arsivIndeks.muvekkiller) || []) {
+        if ((qAd && normTr(m.ad).includes(qAd))
+          || (qKod && [m.mkod, m.kod].some((k) => k && normTr(k) === qKod))) {
+          bulunan = { ...m, kimlik: m._kimlik || m.kimlik || {} };
+          kaynak = 'arsiv-indeks';
+          break;
+        }
+      }
+    }
+    if (!bulunan) return { hata: 'Müvekkil bulunamadı.' };
+    const kimlik = bulunan.kimlik || {};
+    const kimlikDurumu = kimlik.kimlikDurumu || kimlik.kimlik_durumu || 'Doğrulanmadı';
+    return {
+      katman: 2,
+      kaynak,
+      kaynakDosya: kimlik.kaynakDosya || 'dava-ajandasi-yedek.json',
+      kimlik_durumu: kimlikDurumu,
+      kimlikDurumu,
+      id: bulunan.id || '',
+      ad: bulunan.ad || '',
+      kod: bulunan.kod || '',
+      mkod: bulunan.mkod || '',
+      tur: kimlik.tur || '',
+      tckn: tamGoster ? (kimlik.tckn || '') : maskeleKimlik(kimlik.tckn),
+      vkn: tamGoster ? (kimlik.vkn || '') : maskeleKimlik(kimlik.vkn),
+      vergiDairesi: kimlik.vergiDairesi || '',
+      vekaletnameler: kimlik.vekaletnameler || '',
+      ...(tamGoster ? {} : { uyari: 'TCKN/VKN maskeli; tam göstermek için tamGoster:true.' }),
+    };
+  }
+
   if (name === 'bot_durum') {
     return { katman: 2, mevcut: Boolean(botDurum), durum: botDurum || { uyari: 'bot-durum.json henüz oluşmadı.' } };
   }
@@ -294,13 +455,15 @@ export function handleToolCall(name, args = {}, dataDirOverride = null) {
 }
 
 export const MCP_TOOLS = [
-  { name: 'ajanda_ozet', description: 'Katman 1: Merkezî indeksten ajanda özeti, yaklaşan süreler ve duruşmalar', inputSchema: { type: 'object', properties: {} } },
+  { name: 'ajanda_ozet', description: 'Katman 1: Aktif merkezî indeksten ajanda özeti, yaklaşan süreler ve duruşmalar (arşiv hariç)', inputSchema: { type: 'object', properties: {} } },
   { name: 'gunluk_is_listesi', description: 'Katman 1: Python tarafından derlenen hazır günlük iş listesi (süreler, ara kararlar, duruşmalar, tamamlanmamış işler)', inputSchema: { type: 'object', properties: {} } },
-  { name: 'muvekkil_ozet', description: 'Katman 1: Müvekkil kodu, adı, dosya sayısı ve kart bağlantıları (tek merkezî indeksten)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } } } },
-  { name: 'ajanda_ara', description: 'Katman 1: Merkezî indekste müvekkil, dava ve not başlıklarında hızlı arama', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } }, required: ['sorgu'] } },
+  { name: 'muvekkil_ozet', description: 'Katman 1: Aktif müvekkil kodu, adı, dosya sayısı ve kart bağlantıları (arşiv hariç)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } } } },
+  { name: 'ajanda_ara', description: 'Katman 1: Aktif merkezî indekste müvekkil, dava ve not başlıklarında hızlı arama (arşiv hariç)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } }, required: ['sorgu'] } },
   { name: 'dava_detay', description: 'Katman 2: Dava kartı, taraflar, kayıtlar ve bağlı not başlıkları', inputSchema: { type: 'object', properties: { caseKey: { type: 'string' }, esasNo: { type: 'string' } } } },
   { name: 'muvekkil_detay', description: 'Katman 2: Müvekkil kartı, iletişim bilgileri, vekâletname ve bağlı davalar', inputSchema: { type: 'object', properties: { clientId: { type: 'string' }, ad: { type: 'string' } } } },
-  { name: 'acik_sureler', description: 'Katman 2: Tamamlanmamış tüm açık süreler', inputSchema: { type: 'object', properties: {} } },
+  { name: 'acik_sureler', description: 'Katman 2: Tamamlanmamış tüm açık süreler (yalnızca aktif dosyalar)', inputSchema: { type: 'object', properties: {} } },
+  { name: 'arsiv_ara', description: 'Arşiv: Arşiv katmanında ad/esas/mahkeme araması yapar (varsayılan araçlar arşiv kaydı döndürmez)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } }, required: ['sorgu'] } },
+  { name: 'muvekkil_kimlik', description: 'Kimlik: Müvekkil kimlik alanlarını döndürür; tamGoster true değilse TCKN/VKN maskeli', inputSchema: { type: 'object', properties: { ad: { type: 'string' }, mkod: { type: 'string' }, tamGoster: { type: 'boolean' } } } },
   { name: 'bot_durum', description: 'Katman 2: PC tarafındaki botların (ajanda_botu, ses_notu_botu) canlı durumu', inputSchema: { type: 'object', properties: {} } },
   { name: 'not_ara', description: 'Katman 2: Markdown notlarında arama (özet meta döndürür)', inputSchema: { type: 'object', properties: { sorgu: { type: 'string' } } } },
   { name: 'evrak_veya_not_oku', description: 'Katman 3: Hukuki inceleme gerektiğinde tam .md not veya evrak içeriğini okur', inputSchema: { type: 'object', properties: { noteId: { type: 'string' }, dosyaAdi: { type: 'string' } } } },

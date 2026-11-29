@@ -14,6 +14,10 @@ Beş temel mimari ilke:
    Katman 3 (tam `.md` / evrak metni yalnızca dosya bağlantısıyla gerektiğinde okunur).
 5. Artımlı güncelleme (`indeks-durum.json`): SHA-256 + mtime + boyut manifesti ile yalnızca
    değişen/eklenen/silinen dosyalar işlenir (`--tam` ile tam yenileme desteklenir).
+6. İki katmanlı arşiv (`ajanda-indeks.json` = aktif / `ajanda-indeks-arsiv.json` = arşiv):
+   Varsayılan özet ve arama yalnızca aktif katmanı okur; arşiv katmanı ayrı dosyada tutulur ve
+   yalnızca açıkça istendiğinde (MCP `arsiv_ara`) yüklenir. Aktiflik kuralı `bot/aktiflik.py`'den
+   alınır (Paket F); `aktif` / `durumKaynak` dava kartında, `archived` müvekkilde tanımlıdır.
 
 Yalnızca Python standart kütüphanesi kullanır; harici paket ve ağ çağrısı yoktur.
 """
@@ -32,12 +36,27 @@ from pathlib import Path
 from typing import Any
 
 INDEKS_DOSYASI = "ajanda-indeks.json"
+ARSIV_INDEKS_DOSYASI = "ajanda-indeks-arsiv.json"
 IS_LISTESI_JSON = "gunluk-is-listesi.json"
 IS_LISTESI_MD = "gunluk-is-listesi.md"
 DURUM_MANIFESTI = "indeks-durum.json"
 YEDEK_DOSYASI = "dava-ajandasi-yedek.json"
+SURELER_DOSYASI = "otomatik-sureler.json"
 
 _TR_LOWER_MAP = str.maketrans({"I": "ı", "İ": "i"})
+
+try:
+    # Aktiflik kuralının tek kaynağı Paket F'dir; geçici kopya da aynı imzayı taşır.
+    from aktiflik import (  # type: ignore
+        ARSIV_ONCEK as _ARSIV_ONCEK,
+        dosya_aktif_mi as _dosya_aktif_mi,
+        dosya_anahtari as _dosya_anahtari,
+        norm_text as _norm_text_aktiflik,
+    )
+except ImportError as exc:  # pragma: no cover - kurulum hatası açıkça görünür
+    raise RuntimeError(
+        "bot/aktiflik.py bulunamadı. Paket F imzası (dosya_aktif_mi) gereklidir."
+    ) from exc
 
 
 def tr_lower(s: str) -> str:
@@ -52,6 +71,207 @@ def client_name_key(ad: str) -> str:
     t = tr_lower(ad).replace("'", " ").replace("’", " ")
     t = re.sub(r"(?:^|[\s.])(?:av|dr)(?=[\s.]|$)", " ", t)
     return re.sub(r"[\s.]+", "", t).strip()
+
+
+def _durum_kaynak(case: dict[str, Any], aktif: bool) -> str:
+    """Sınıflandırmanın kaynağını dava kartındaki `durumKaynak` alanıyla uyumlu döndürür."""
+    if case.get("durumKaynak"):
+        return str(case["durumKaynak"])
+    if case.get("aktif") is not None:
+        return "davaKarti"
+    durum = _norm_text_aktiflik(
+        case.get("uyapDurumu") or case.get("uyapStatus") or case.get("takip") or ""
+    )
+    if not aktif and any(durum.startswith(oncek) for oncek in _ARSIV_ONCEK):
+        return "uyapDurumu"
+    if aktif and any(durum.startswith(oncek) for oncek in _ARSIV_ONCEK):
+        return "acikIs"
+    return "uyapDurumu" if durum else "varsayilanAktif"
+
+
+def _case_open_isler(
+    case_key: str,
+    case: dict[str, Any],
+    items: list[dict[str, Any]],
+    sure_kayitlari: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """F imzasındaki `acik_isler` listesini yedek kayıtlarından ve süre dosyasından kurar."""
+    out: list[dict[str, Any]] = []
+    for it in items:
+        if it.get("done") or str(it.get("caseKey") or "") != case_key:
+            continue
+        tip = str(it.get("type") or "")
+        tarih = str(it.get("date") or "")
+        out.append({
+            "sonGun": tarih if tip == "sure" else "",
+            "durum": "durusma" if tip in ("durusma", "on_inceleme", "kesif") else "",
+            "tarih": tarih if tip in ("durusma", "on_inceleme", "kesif") else "",
+        })
+    anahtar = _dosya_anahtari(case.get("court") or case.get("mahkeme"), case.get("no") or case.get("esasNo"))
+    if anahtar and not anahtar.endswith("|"):
+        for k in sure_kayitlari:
+            k_anahtar = _dosya_anahtari(k.get("mahkeme"), k.get("esasNo") or k.get("esas"))
+            if k_anahtar != anahtar:
+                continue
+            durum = str(k.get("durum") or "")
+            if k.get("tarih") and durum != "hesaplandi":
+                durum = "durusma"
+            out.append({
+                "sonGun": str(k.get("sonGun") or ""),
+                "durum": durum,
+                "tarih": str(k.get("tarih") or ""),
+            })
+    return out
+
+
+def case_aktif(
+    case: dict[str, Any],
+    acik_isler: list[dict[str, Any]],
+    bugun: date,
+) -> tuple[bool, str]:
+    """Dava kartı ve açık işlerden (paket F kuralı) aktif/arşiv kararı verir."""
+    if case.get("aktif") is not None:
+        ham = case["aktif"]
+        aktif = ham if isinstance(ham, bool) else tr_lower(str(ham)) in ("true", "1", "aktif", "evet")
+        return bool(aktif), _durum_kaynak(case, bool(aktif))
+    durum = case.get("uyapDurumu") or case.get("uyapStatus") or case.get("takip") or ""
+    aktif = bool(_dosya_aktif_mi({"uyapDurumu": durum}, acik_isler, bugun=bugun))
+    return aktif, _durum_kaynak({**case, "uyapDurumu": durum}, aktif)
+
+
+def _client_case_keys(client: dict[str, Any], cid: str, cases: dict[str, dict[str, Any]]) -> set[str]:
+    """Bir müvekkilin bağlı olduğu dosya anahtarlarını dava kartlarından türetir."""
+    ad = str(client.get("ad") or "")
+    ad_key = client_name_key(ad)
+    keys: set[str] = set()
+    for case_key, c in cases.items():
+        parties = c.get("parties") or []
+        eslesdi = (
+            (isinstance(c.get("clientIds"), list) and cid in c["clientIds"])
+            or any(isinstance(p, dict) and p.get("muvekkil") and client_name_key(p.get("ad", "")) == ad_key for p in parties)
+            or any(client_name_key(n) == ad_key for n in str(c.get("client") or "").split(";") if n.strip())
+        )
+        if eslesdi:
+            keys.add(case_key)
+    return keys
+
+
+def _kimlik_alanlari(client: dict[str, Any]) -> dict[str, Any]:
+    """E2/F kimlik alanlarını tek biçime indirger (yalnız arşiv katmanında tutulur)."""
+    kimlik = client.get("kimlik") if isinstance(client.get("kimlik"), dict) else {}
+
+    def al(*adlar: str) -> str:
+        for ad in adlar:
+            deger = client.get(ad) or kimlik.get(ad)
+            if deger:
+                return str(deger)
+        return ""
+
+    return {
+        "tur": al("tur", "mukellefTuru", "müvekkilTuru"),
+        "tckn": al("tckn", "TCKN", "müvekkilTCKN"),
+        "vkn": al("vkn", "VKN", "müvekkilVKN"),
+        "vergiDairesi": al("vergiDairesi", "vergi_dairesi"),
+        "vekaletnameler": al("vekaletnameler", "vekaletname"),
+        "kimlikDurumu": al("kimlikDurumu", "kimlik_durumu", "identityStatus") or "Doğrulanmadı",
+        "kaynakDosya": al("kimlikKaynakDosyasi", "kaynakDosya", "kimlikDosyasi") or "dava-ajandasi-yedek.json",
+    }
+
+
+def build_arsiv_indeks(
+    cases: dict[str, dict[str, Any]],
+    clients: dict[str, dict[str, Any]],
+    notes: dict[str, dict[str, Any]],
+    aktif_case_keys: set[str],
+    durum_kaynaklari: dict[str, str],
+    today_s: str,
+    now_iso: str,
+) -> dict[str, Any]:
+    """Yalnız istenince yüklenecek ayrı arşiv katmanını üretir."""
+    arsiv_keys = set(cases) - set(aktif_case_keys)
+    arsiv_davalar: list[dict[str, Any]] = []
+    for case_key in sorted(arsiv_keys):
+        c = cases[case_key]
+        arsiv_davalar.append({
+            "caseKey": case_key,
+            "kod": str(c.get("code") or ""),
+            "mahkeme": str(c.get("court") or c.get("mahkeme") or ""),
+            "esasNo": str(c.get("no") or c.get("esasNo") or ""),
+            "muvekkiller": [p["ad"] for p in (c.get("parties") or []) if isinstance(p, dict) and p.get("muvekkil") and p.get("ad")],
+            "takipDurumu": str(c.get("takip") or c.get("uyapStatus") or ""),
+            "aktif": False,
+            "durumKaynak": durum_kaynaklari.get(case_key, "uyapDurumu"),
+            "etiket": "Arşiv",
+            "kartBaglantisi": f"case://{case_key}",
+        })
+
+    arsiv_muvekkiller: list[dict[str, Any]] = []
+    for cid, cl in sorted(clients.items(), key=lambda kv: tr_lower(kv[1].get("ad", ""))):
+        linked = _client_case_keys(cl, cid, cases)
+        arsiv_linked = sorted(linked & arsiv_keys)
+        if not cl.get("archived") and not arsiv_linked:
+            continue
+        kod = str(cl.get("kod") or cl.get("mkod") or "")
+        if not kod:
+            for case_key in sorted(linked):
+                aday = str(cases[case_key].get("code") or "")
+                m = re.match(r"^([A-Za-zÇĞİÖŞÜçğıöşü]{1,4}\d{2,6})", aday)
+                if m:
+                    kod = m.group(1).upper()
+                    break
+        arsiv_muvekkiller.append({
+            "kod": kod,
+            "mkod": str(cl.get("mkod") or cl.get("Mkod") or kod or ""),
+            "id": cid,
+            "ad": str(cl.get("ad") or ""),
+            "archived": True,
+            "dosyalar": [
+                {
+                    "caseKey": case_key,
+                    "kod": str(cases[case_key].get("code") or ""),
+                    "mahkeme": str(cases[case_key].get("court") or ""),
+                    "esasNo": str(cases[case_key].get("no") or ""),
+                    "aktif": False,
+                    "durumKaynak": durum_kaynaklari.get(case_key, "uyapDurumu"),
+                }
+                for case_key in arsiv_linked
+            ],
+            "kartBaglantisi": f"client://{cid}",
+            "_kimlik": _kimlik_alanlari(cl),
+        })
+
+    arsiv_muvekkil_idleri = {m["id"] for m in arsiv_muvekkiller}
+    arsiv_notlar = [
+        {
+            "id": nt["id"],
+            "dosyaAdi": nt["dosyaAdi"],
+            "baslik": nt["baslik"],
+            "tarih": nt["tarih"],
+            "caseKey": nt["caseKey"],
+            "esasNo": nt["esasNo"],
+            "muvekkil": nt["muvekkil"],
+            "etiket": "Arşiv",
+        }
+        for nt in sorted(notes.values(), key=lambda x: str(x.get("updatedAt") or x.get("tarih") or ""), reverse=True)
+        if nt.get("archived") or str(nt.get("caseKey") or "") in arsiv_keys
+        or any(client_name_key(nt.get("muvekkil", "")) == client_name_key(m.get("ad", "")) for m in arsiv_muvekkiller)
+        or str(nt.get("clientId") or "") in arsiv_muvekkil_idleri
+    ]
+
+    return {
+        "surum": 1,
+        "katman": "arsiv",
+        "uretim": now_iso,
+        "tarih": today_s,
+        "ozetSayilar": {
+            "muvekkil": len(arsiv_muvekkiller),
+            "dava": len(arsiv_davalar),
+            "not": len(arsiv_notlar),
+        },
+        "muvekkiller": arsiv_muvekkiller,
+        "davalar": arsiv_davalar,
+        "notlar": arsiv_notlar,
+    }
 
 
 def atomic_write_text(target: Path, text: str) -> None:
@@ -181,6 +401,7 @@ def build_index_and_worklist(
 
     manifest_path = veri_klasoru / DURUM_MANIFESTI
     indeks_path = veri_klasoru / INDEKS_DOSYASI
+    arsiv_indeks_path = veri_klasoru / ARSIV_INDEKS_DOSYASI
     is_json_path = veri_klasoru / IS_LISTESI_JSON
     is_md_path = veri_klasoru / IS_LISTESI_MD
 
@@ -199,6 +420,9 @@ def build_index_and_worklist(
     yedek_path = veri_klasoru / YEDEK_DOSYASI
     if yedek_path.exists():
         watched[YEDEK_DOSYASI] = yedek_path
+    sureler_path = veri_klasoru / SURELER_DOSYASI
+    if sureler_path.exists():
+        watched[SURELER_DOSYASI] = sureler_path
     for md_file in sorted(veri_klasoru.glob("not-*.md")):
         if md_file.is_file():
             watched[md_file.name] = md_file
@@ -225,7 +449,10 @@ def build_index_and_worklist(
                 changed_files.append(name)
 
     tarih_degisti = prev_manifest.get("sonTarih") != today_s
-    cikti_eksik = not (indeks_path.exists() and is_json_path.exists() and is_md_path.exists())
+    cikti_eksik = not (
+        indeks_path.exists() and arsiv_indeks_path.exists()
+        and is_json_path.exists() and is_md_path.exists()
+    )
 
     if not tam_yenile and not changed_files and not removed_files and not tarih_degisti and not cikti_eksik:
         return {
@@ -234,6 +461,7 @@ def build_index_and_worklist(
             "degisenDosyalar": [],
             "silinenDosyalar": [],
             "indeksYolu": str(indeks_path),
+            "arsivIndeksYolu": str(arsiv_indeks_path),
             "isListesiYolu": str(is_json_path),
         }
 
@@ -247,12 +475,45 @@ def build_index_and_worklist(
         except Exception:
             pass
 
-    items: list[dict[str, Any]] = [x for x in (backup_data.get("items") or []) if isinstance(x, dict) and not x.get("archived")]
-    cases_map: dict[str, dict[str, Any]] = {
+    sure_kayitlari: list[dict[str, Any]] = []
+    if sureler_path.exists():
+        try:
+            sure_data = json.loads(sureler_path.read_text(encoding="utf-8"))
+            if isinstance(sure_data, dict):
+                sure_kayitlari = [k for k in (sure_data.get("kayitlar") or []) if isinstance(k, dict)]
+        except Exception:
+            sure_kayitlari = []
+
+    tum_items: list[dict[str, Any]] = [
+        x for x in (backup_data.get("items") or []) if isinstance(x, dict) and not x.get("archived")
+    ]
+    tum_cases: dict[str, dict[str, Any]] = {
         k: v for k, v in (backup_data.get("cases") or {}).items() if isinstance(v, dict)
     }
+    tum_clients: dict[str, dict[str, Any]] = {
+        k: v for k, v in (backup_data.get("clients") or {}).items() if isinstance(v, dict)
+    }
+
+    # Aktif/arşiv kararı: dava kartındaki `aktif`/`durumKaynak` alanları prioritize edilir;
+    # aksi halde Paket F'nin `dosya_aktif_mi` kuralı uygulanır.
+    aktif_case_keys: set[str] = set()
+    durum_kaynaklari: dict[str, str] = {}
+    for case_key, c in tum_cases.items():
+        acik_isler = _case_open_isler(case_key, c, tum_items, sure_kayitlari)
+        aktif, kaynak = case_aktif(c, acik_isler, today)
+        durum_kaynaklari[case_key] = kaynak
+        if aktif:
+            aktif_case_keys.add(case_key)
+
+    items: list[dict[str, Any]] = [
+        i for i in tum_items
+        if not str(i.get("caseKey") or "") or str(i.get("caseKey")) in aktif_case_keys
+    ]
+    cases_map: dict[str, dict[str, Any]] = {
+        k: v for k, v in tum_cases.items() if k in aktif_case_keys
+    }
     clients_map: dict[str, dict[str, Any]] = {
-        k: v for k, v in (backup_data.get("clients") or {}).items() if isinstance(v, dict) and not v.get("archived")
+        k: v for k, v in tum_clients.items() if not v.get("archived")
     }
 
     # Markdown dosyalarını artımlı ayrıştır (yalnızca değişen .md dosyaları yeniden okunur)
@@ -270,9 +531,9 @@ def build_index_and_worklist(
                 continue
 
     # Yedekteki notları ve .md dosyalarını id bazında tekilleştir (mükerrerliği önle)
-    notes_by_id: dict[str, dict[str, Any]] = {}
+    tum_notlar: dict[str, dict[str, Any]] = {}
     for n in (backup_data.get("notes") or []):
-        if not isinstance(n, dict) or n.get("archived"):
+        if not isinstance(n, dict):
             continue
         nid = str(n.get("id") or "").strip()
         if not nid:
@@ -289,14 +550,21 @@ def build_index_and_worklist(
             "etiketler": n.get("etiketler") if isinstance(n.get("etiketler"), list) else parsed["etiketler"],
             "kaynak": str(n.get("kaynak") or parsed["kaynak"]),
             "updatedAt": str(n.get("updatedAt") or parsed["updatedAt"]),
+            "archived": bool(n.get("archived")),
         })
-        notes_by_id[nid] = parsed
+        tum_notlar[nid] = parsed
 
     for md_entry in new_md_cache.values():
         nid = md_entry["id"]
-        ex = notes_by_id.get(nid)
+        ex = tum_notlar.get(nid)
         if not ex or str(md_entry.get("updatedAt", "")) >= str(ex.get("updatedAt", "")):
-            notes_by_id[nid] = md_entry
+            tum_notlar[nid] = {**md_entry, "archived": bool(ex and ex.get("archived"))}
+
+    notes_by_id: dict[str, dict[str, Any]] = {
+        nid: nt for nid, nt in tum_notlar.items()
+        if not nt.get("archived")
+        and (not str(nt.get("caseKey") or "") or str(nt.get("caseKey")) in aktif_case_keys)
+    }
 
     # Dava bazlı dinamik ilişkilendirme (mükerrer sayı tutulmaz, tek kaynaktan hesaplanır)
     items_by_case: dict[str, list[dict[str, Any]]] = {}
@@ -363,6 +631,8 @@ def build_index_and_worklist(
                 "mahkeme": str(c.get("court") or ""),
                 "esasNo": str(c.get("no") or ""),
                 "takipDurumu": str(c.get("takip") or c.get("uyapStatus") or ("kapsam_disi" if c.get("kapsamDisi") else "aktif")),
+                "aktif": True,
+                "durumKaynak": durum_kaynaklari.get(case_k, "uyapDurumu"),
                 "vekalet": str(c.get("vekalet") or ""),
                 "acikSureSayisi": len(open_deadlines),
                 "sonrakiDurusma": f"{next_hearing[0]['date']} {next_hearing[0].get('time','')}".strip() if next_hearing else "",
@@ -427,6 +697,8 @@ def build_index_and_worklist(
             "esasNo": str(c.get("no") or ""),
             "muvekkiller": [p["ad"] for p in (c.get("parties") or []) if isinstance(p, dict) and p.get("muvekkil") and p.get("ad")],
             "takipDurumu": str(c.get("takip") or c.get("uyapStatus") or ("kapsam_disi" if c.get("kapsamDisi") else "aktif")),
+            "aktif": True,
+            "durumKaynak": durum_kaynaklari.get(case_k, "uyapDurumu"),
             "kartBaglantisi": f"case://{case_k}",
             "notIdleri": [nt["id"] for nt in c_notes],
             "acikSureSayisi": sum(1 for i in c_items if i.get("type") == "sure" and not i.get("done")),
@@ -451,8 +723,10 @@ def build_index_and_worklist(
 
     indeks_payload = {
         "surum": 1,
+        "katman": "aktif",
         "uretim": now_iso,
         "tarih": today_s,
+        "arsivIndeksYolu": str(arsiv_indeks_path),
         "artimliBilgi": {
             "tamYenileme": tam_yenile,
             "degisenDosyalar": changed_files,
@@ -595,7 +869,18 @@ def build_index_and_worklist(
     else:
         md_lines.append("- Tamamlanmamış not görevi yok.")
 
+    arsiv_payload = build_arsiv_indeks(
+        tum_cases,
+        tum_clients,
+        tum_notlar,
+        aktif_case_keys,
+        durum_kaynaklari,
+        today_s,
+        now_iso,
+    )
+
     atomic_write_json(indeks_path, indeks_payload)
+    atomic_write_json(arsiv_indeks_path, arsiv_payload)
     atomic_write_json(is_json_path, is_listesi_payload)
     atomic_write_text(is_md_path, "\n".join(md_lines) + "\n")
     atomic_write_json(
@@ -615,7 +900,9 @@ def build_index_and_worklist(
         "degisenDosyalar": changed_files,
         "silinenDosyalar": removed_files,
         "indeksYolu": str(indeks_path),
+        "arsivIndeksYolu": str(arsiv_indeks_path),
         "isListesiYolu": str(is_json_path),
+        "arsivSayilari": arsiv_payload["ozetSayilar"],
         "tutarsizlikSayisi": len(tutarsizliklar),
         "sayilar": is_listesi_payload["sayilar"],
     }

@@ -11,6 +11,9 @@
  *   node mcp/ajanda_cli.mjs ara <sorgu>
  *   node mcp/ajanda_cli.mjs dava <esasNo>
  *   node mcp/ajanda_cli.mjs sureler
+ *   node mcp/ajanda_cli.mjs arsiv "<sorgu>"
+ *   node mcp/ajanda_cli.mjs kimlik "<ad>" [--tam]
+ *   node mcp/ajanda_cli.mjs kimlik --mkod <mkod> [--tam]
  *   node mcp/ajanda_cli.mjs bot-durum
  *   node mcp/ajanda_cli.mjs bot-kontrol <bot> <eylem>
  *   node mcp/ajanda_cli.mjs komut <islem> '<jsonVeri>'
@@ -27,6 +30,19 @@ function run() {
   else if (cmd === 'ara') res = handleToolCall('ajanda_ara', { sorgu: rest.join(' ') });
   else if (cmd === 'dava') res = handleToolCall('dava_detay', { esasNo: rest[0] || '' });
   else if (cmd === 'sureler') res = handleToolCall('acik_sureler', {});
+  else if (cmd === 'arsiv') res = handleToolCall('arsiv_ara', { sorgu: rest.join(' ') });
+  else if (cmd === 'kimlik') {
+    const tamGoster = rest.includes('--tam');
+    const mkodIndex = rest.indexOf('--mkod');
+    const args = { tamGoster };
+    if (mkodIndex >= 0) {
+      args.mkod = rest[mkodIndex + 1] || '';
+      args.ad = rest.filter((x, i) => i !== mkodIndex && i !== mkodIndex + 1 && x !== '--tam').join(' ');
+    } else {
+      args.ad = rest.filter((x) => x !== '--tam').join(' ');
+    }
+    res = handleToolCall('muvekkil_kimlik', args);
+  }
   else if (cmd === 'not-oku') res = handleToolCall('evrak_veya_not_oku', { noteId: rest[0] || '', dosyaAdi: rest[0] || '' });
   else if (cmd === 'bot-durum') res = handleToolCall('bot_durum', {});
   else if (cmd === 'bot-kontrol') res = handleToolCall('bot_kontrol', { bot: rest[0] || '', eylem: rest[1] || '' });

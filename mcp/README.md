@@ -7,10 +7,14 @@ Sıfır harici bağımlılıklı Node.js (`>=18`) stdio MCP sunucusu. Hiçbir ha
 1. **Tek merkezî indeks (`ajanda-indeks.json`)**: `python3 bot/indeks_olustur.py --veri-klasoru <KLASOR>` komutuyla artımlı olarak güncellenir. Müvekkil kodu, adı, dosyaları, takip durumu ve kart bağlantıları tek dosyadadır.
 2. **Otomatik günlük iş listesi (`gunluk-is-listesi.json` & `.md`)**: Süreler, ara kararlar, duruşmalar ve tamamlanmamış `- [ ]` işler hazır liste olarak sunulur (`gunluk_is_listesi` aracı).
 3. **Katmanlı okuma**:
-   - **Katman 1**: `ajanda_ozet`, `gunluk_is_listesi`, `muvekkil_ozet`, `ajanda_ara` (düşük token, hızlı özet)
-   - **Katman 2**: `dava_detay`, `muvekkil_detay`, `acik_sureler`, `not_ara`, `bot_durum`
+   - **Katman 1**: `ajanda_ozet`, `gunluk_is_listesi`, `muvekkil_ozet`, `ajanda_ara` (düşük token, hızlı özet — yalnızca aktif dosyalar)
+   - **Katman 2**: `dava_detay`, `muvekkil_detay`, `acik_sureler`, `not_ara`, `bot_durum` (yalnızca aktif dosyalar)
    - **Katman 3**: `evrak_veya_not_oku` (tam `.md` / evrak metni yalnız hukuki inceleme gerektiğinde okunur)
+   - **Arşiv**: `arsiv_ara` yalnızca çağrıldığında `ajanda-indeks-arsiv.json` dosyasını okur; sonuçlar "Arşiv" etiketlidir. Varsayılan araçlar arşiv kaydı döndürmez.
+   - **Kimlik**: `muvekkil_kimlik({ad|mkod, tamGoster?})` kimlik alanlarını, kaynak dosyayı ve `kimlik_durumu` değerini döndürür; `tamGoster` true değilse TCKN/VKN maskeli gelir.
 4. **Güvenli yazma**: `komut_gonder` atomik `komut-*.json` yazar (`sure_ekle` için `bot/motor_kopru.mjs` ile ön hesap yapar); `bot_kontrol` yalnızca beyaz listeli bot ve eylemlere izin verir.
+
+> **Arşiv varsayılan kapalıdır.** İki katmanlı indeks `python3 bot/indeks_olustur.py --veri-klasoru <KLASOR>` ile üretilir: `ajanda-indeks.json` aktif, `ajanda-indeks-arsiv.json` arşiv kayıtlarını tutar. Aktiflik `bot/aktiflik.py` kuralından (Paket F) gelir; arşiv durumlu dosyada açık süre/ileri duruşma varsa dosya aktif sayılır.
 
 ## Kurulum Örnekleri
 
@@ -49,5 +53,8 @@ AJANDA_VERI_KLASORU = "<VERI_KLASORU>"
 AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs ozet
 AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs is-listesi
 AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs muvekkil "Örnek"
+AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs arsiv "2026/101"
+AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs kimlik "Örnek Müvekkil"
+AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs kimlik --mkod M001 --tam
 AJANDA_VERI_KLASORU="<VERI_KLASORU>" node mcp/ajanda_cli.mjs bot-kontrol ajanda_botu simdi_calistir
 ```
