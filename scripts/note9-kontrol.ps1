@@ -31,22 +31,13 @@ while ($i -lt $argv.Count) {
     $i++
 }
 
-# esas/karar no maskeleme
-function Maskele2 {
+function Maskele {
     param([string]$Metin)
     $Metin = [regex]::Replace($Metin, '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}', '***@***')
-    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{11}([^0-9]|$)', '${1}***********${2}')
-    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{10}([^0-9]|$)', '${1}**********${2}')
-    $Metin = [regex]::Replace($Metin, '(^|[^0-9])[0-9]{4}/[0-9]+([^0-9]|$)', '${1}****/***${2}')
+    $Metin = [regex]::Replace($Metin, '(?<![0-9])[0-9]{11}(?![0-9])', '***********')
+    $Metin = [regex]::Replace($Metin, '(?<![0-9])[0-9]{10}(?![0-9])', '**********')
+    $Metin = [regex]::Replace($Metin, '(?<![0-9])[0-9]{4}/[0-9]+(?![0-9])', '****/***')
     return $Metin
-}
-
-# Use Maskele2 as the real one
-Set-Alias -Name MaskeleReal -Value Maskele2 2>$null | Out-Null
-
-function DoMaskele {
-    param([string]$Metin)
-    return (Maskele2 $Metin)
 }
 
 # --maske-testi: adb'den ÖNCE
@@ -60,7 +51,10 @@ if ($MaskeTesti) {
         'rakamli a1b2@c3.com',
         'esas 2026/1234 E.',
         'Karar 2025/77',
-        'tel 05321234567'
+        'tel 05321234567',
+        '12345678901 12345678901',
+        'VKN 1234567890,1234567890',
+        '2024/485 2025/12'
     )
     $exLines = @(
         'TCKN *********** müvekkil',
@@ -71,12 +65,15 @@ if ($MaskeTesti) {
         'rakamli ***@***',
         'esas ****/*** E.',
         'Karar ****/***',
-        'tel ***********'
+        'tel ***********',
+        '*********** ***********',
+        'VKN **********,**********',
+        '****/*** ****/***'
     )
     $passed = 0
     $total = $exLines.Count
     for ($k = 0; $k -lt $total; $k++) {
-        $ac = DoMaskele $inLines[$k]
+        $ac = Maskele $inLines[$k]
         if ($ac -eq $exLines[$k]) { $passed++ }
         else { Write-Host "KALDI: '$($exLines[$k])' != '$ac'" }
     }
@@ -156,9 +153,14 @@ if ($Log -gt 0) {
         Write-Host "Log toplanamadı: adb logcat çıktı üretmedi."
         exit 1
     }
+    $ham = (Get-Content $rawOut -ErrorAction SilentlyContinue).Count
     $filtered = (Get-Content $rawOut -ErrorAction SilentlyContinue | Where-Object { $_ -match "$Package|chromium|Capacitor|AndroidRuntime" })
     Remove-Item $rawOut -ErrorAction SilentlyContinue
-    $masked = $filtered | ForEach-Object { DoMaskele $_ }
+    if ($ham -eq 0) {
+        Write-Host "Log toplanamadı: adb logcat çıktı üretmedi."
+        exit 1
+    }
+    $masked = $filtered | ForEach-Object { Maskele $_ }
     if ($masked.Count -eq 0) {
         Write-Host "Uygulamaya ait log satırı yok (uygulama açık mıydı?)"
         exit 0

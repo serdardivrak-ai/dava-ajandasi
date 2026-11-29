@@ -19,11 +19,12 @@ REQUIRED_PERMS_BASE="android.permission.READ_CALENDAR android.permission.READ_CO
 
 maskele() {
   # sırayla: e-posta → 11 hane (TCKN/telefon) → 10 hane (VKN) → esas/karar no
+  # Döngü her turda bir eşleşmeyi değiştirir; ardışık numaralar da yakalanır.
   sed -E \
-    -e 's/([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})/***@***/g' \
-    -e 's/(^|[^0-9])[0-9]{11}([^0-9]|$)/\1***********\2/g' \
-    -e 's/(^|[^0-9])[0-9]{10}([^0-9]|$)/\1**********\2/g' \
-    -e 's/(^|[^0-9])[0-9]{4}\/[0-9]+([^0-9]|$)/\1****\/\*\*\*\2/g'
+    -e 's/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/***@***/g' \
+    -e ':a' -e 's/(^|[^0-9*])[0-9]{11}([^0-9]|$)/\1***********\2/' -e 'ta' \
+    -e ':b' -e 's/(^|[^0-9*])[0-9]{10}([^0-9]|$)/\1**********\2/' -e 'tb' \
+    -e ':c' -e 's/(^|[^0-9*\/])[0-9]{4}\/[0-9]+([^0-9]|$)/\1****\/\*\*\*\2/' -e 'tc'
 }
 
 # --- argümanlar ---
@@ -53,8 +54,8 @@ fi
 
 # --maske-testi: adb'den ÖNCE (cihaz/adb gerekmez)
 if [[ "$MODE" == "maske" ]]; then
-  input=$'TCKN 12345678901 müvekkil\nVKN 1234567890\nVergi No: 1234567890\nsayi 123456789012 korunsun\nmail: foo.bar@example.com\nrakamli a1b2@c3.com\nesas 2026/1234 E.\nKarar 2025/77\ntel 05321234567\n'
-  expected=$'TCKN *********** müvekkil\nVKN **********\nVergi No: **********\nsayi 123456789012 korunsun\nmail: ***@***\nrakamli ***@***\nesas ****/*** E.\nKarar ****/***\ntel ***********\n'
+  input=$'TCKN 12345678901 müvekkil\nVKN 1234567890\nVergi No: 1234567890\nsayi 123456789012 korunsun\nmail: foo.bar@example.com\nrakamli a1b2@c3.com\nesas 2026/1234 E.\nKarar 2025/77\ntel 05321234567\n12345678901 12345678901\nVKN 1234567890,1234567890\n2024/485 2025/12\n'
+  expected=$'TCKN *********** müvekkil\nVKN **********\nVergi No: **********\nsayi 123456789012 korunsun\nmail: ***@***\nrakamli ***@***\nesas ****/*** E.\nKarar ****/***\ntel ***********\n*********** ***********\nVKN **********,**********\n****/*** ****/***\n'
   actual="$(printf '%s' "$input" | maskele)"
   passed=0
   total=0
@@ -153,25 +154,36 @@ if [[ "$MODE" == "log" ]]; then
     echo "Zaman aşımı yöntemi: arka plan + sleep + kill"
   fi
 
+  COUNTER="$HOME/note 9/.note9-sayac-$$"
   umask 077
+  : > "$COUNTER"
   if [[ -n "$TMO" ]]; then
-    $TMO "$DUR" adb logcat -v threadtime 2>/dev/null | grep -E "$PATTERN" | maskele > "$OUT"
-    ps=("${PIPESTATUS[@]}")
+    $TMO "$DUR" adb logcat -v threadtime 2>/dev/null | tee >(wc -l > "$COUNTER") | grep -E "$PATTERN" | maskele > "$OUT"
   else
-    ( adb logcat -v threadtime 2>/dev/null | grep -E "$PATTERN" | maskele > "$OUT" ) &
+    ( adb logcat -v threadtime 2>/dev/null | tee >(wc -l > "$COUNTER") | grep -E "$PATTERN" | maskele > "$OUT" ) &
     BG=$!
     sleep "$DUR"
     kill "$BG" 2>/dev/null
     pkill -P "$BG" 2>/dev/null
     wait "$BG" 2>/dev/null
-    ps=(0 0 0)
+    sleep 1
   fi
 
-  # ham/boş kontrol
+  ham=$(cat "$COUNTER" 2>/dev/null || echo 0)
+  rm -f "$COUNTER"
+  ham=${ham:-0}
+
+  # ham satır 0 → log toplanamadı
+  if [[ "$ham" -eq 0 ]]; then
+    rm -f "$OUT"
+    echo "Log toplanamadı: adb logcat çıktı üretmedi."
+    exit 1
+  fi
+  # ham > 0 ama süzülmüş dosya boş → uygulama açık mıydı?
   if [[ ! -s "$OUT" ]]; then
     rm -f "$OUT"
-    echo "Log toplanamadı: adb logcat çıktı üretmedi (uygulama/adb sorunu)."
-    exit 1
+    echo "Uygulamaya ait log satırı yok (uygulama açık mıydı?)"
+    exit 0
   fi
   lines=$(wc -l < "$OUT")
   if [[ "$lines" -eq 0 ]]; then
