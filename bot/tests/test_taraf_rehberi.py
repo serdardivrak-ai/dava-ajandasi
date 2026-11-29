@@ -203,3 +203,58 @@ class ArsivListesiOpsiyonelTestleri(unittest.TestCase):
                 self.assertEqual(satir[kart_i], "", "Kart boş kalmalı")
                 self.assertEqual(satir[klasor_i], "", "Klasör boş kalmalı")
                 self.assertEqual(satir[kod_i], "", "Kod boş kalmalı")
+
+
+class ArsivListesiKucukEksiklikTestleri(unittest.TestCase):
+    """Küçük eksiklikleri kapat: boş `--arsiv-listesi`, kimlik opsiyonel, dosya yoksa hata + çıktı değişmez."""
+
+    def _sureler(self, d: Path) -> Path:
+        sureler = d / "otomatik-sureler.json"
+        sureler.write_text(json.dumps(_sureler_fixture(), ensure_ascii=False), encoding="utf-8")
+        return sureler
+
+    def test_arsiv_listesi_bos_dizge_verilince_arsivsiz_yazilir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler = self._sureler(d)
+            cikti = d / "dava-taraflari.csv"
+            rc = tr.main(["--sureler", str(sureler), "--cikti", str(cikti),
+                          "--arsiv-listesi", "", "--tarih", BUGUN])
+            self.assertEqual(rc, 0)
+            self.assertTrue(cikti.exists())
+            with cikti.open(encoding="utf-8-sig", newline="") as fh:
+                rows = list(csv.reader(fh))
+            hdr = rows[0]
+            for satir in rows[1:]:
+                self.assertEqual(satir[hdr.index("Mkod")], "")
+                self.assertEqual(satir[hdr.index("Kart")], "")
+
+    def test_kimlik_verilmezse_kimlik_sutunlari_bos_ama_rehber_yazilir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler = self._sureler(d)
+            cikti = d / "dava-taraflari.csv"
+            rc = tr.main(["--sureler", str(sureler), "--cikti", str(cikti), "--tarih", BUGUN])
+            self.assertEqual(rc, 0)
+            with cikti.open(encoding="utf-8-sig", newline="") as fh:
+                rows = list(csv.reader(fh))
+            hdr = rows[0]
+            for kim in ("Müvekkil Tür", "Müvekkil TCKN", "Müvekkil VKN", "Vergi Dairesi", "Vekâletname", "Kimlik Durumu"):
+                self.assertTrue(all(r[hdr.index(kim)] == "" for r in rows[1:]), kim)
+
+    def test_arsiv_listesi_dosya_yoksa_rc2_ve_onceki_cikti_korunur(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            sureler = self._sureler(d)
+            cikti = d / "dava-taraflari.csv"
+            cikti.write_text("ONCEKI-ICERIK\n", encoding="utf-8")
+            rc = tr.main(["--sureler", str(sureler), "--cikti", str(cikti),
+                          "--arsiv-listesi", str(d / "YOK-Dava_Arsiv_Listesi.tsv"), "--tarih", BUGUN])
+            self.assertEqual(rc, 2)
+            self.assertEqual(cikti.read_text(encoding="utf-8"), "ONCEKI-ICERIK\n", "çıktı değiştirilmemeli")
+
+    def test_oku_arsiv_listesi_yoksa_FileNotFoundError(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(FileNotFoundError):
+                tr.oku_arsiv_listesi(Path(tmp) / "YOK.tsv")
+        self.assertEqual(tr.oku_arsiv_listesi(None), {})
