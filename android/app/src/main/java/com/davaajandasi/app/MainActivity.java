@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(DocumentFolderPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
         registerPlugin(AppLauncherPlugin.class);
+        registerPlugin(ClipboardWriterPlugin.class);
         registerPlugin(ShareReceiverPlugin.class);
         super.onCreate(savedInstanceState);
     }
